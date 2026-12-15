@@ -4,6 +4,7 @@ import { persist } from "zustand/middleware";
 import { buildBookPageMarkdown } from "../lib/vault-sync";
 import { deferredJsonStorage, memoizePartialize } from "../lib/persist-storage";
 import { scheduleMutationSync } from "../lib/sync-orchestrator";
+import { cancelDocsWrite, syncRuntime, tombstoneEntryKey } from "../lib/sync-runtime-state";
 import { deleteBookStorage } from "../lib/storage-manager";
 import { deleteGeneratedAudiobookFile } from "../lib/audiobook-files";
 import { persistBookLocations } from "../lib/book-locations";
@@ -121,6 +122,7 @@ interface LibraryStore {
     removeBooksFromCollection: (bookIds: string[], collectionId: string) => void;
 
     addAnnotation: (annotation: Annotation) => void;
+    restoreAnnotation: (annotation: Annotation) => void;
     addHighlightWithNote: (cfi: string, text: string, color: HighlightColor, note?: string) => Annotation;
     updateAnnotation: (annotationId: string, updates: Partial<Annotation>) => void;
     removeAnnotation: (annotationId: string) => void;
@@ -1022,6 +1024,48 @@ export const useLibraryStore = create<LibraryStore>()(
                         annotation.id,
                         annotation.bookId,
                         JSON.stringify(annotation),
+                    ).catch((e) => console.error("[catch]", e));
+                }
+            },
+
+            restoreAnnotation: (annotation) => {
+                const state = get();
+                const matchingTombstones = state.deletionTombstones.filter(
+                    (t) => t.entityType === "annotation" && t.entityId === annotation.id,
+                );
+                let deletedMs = -1;
+                for (const t of matchingTombstones) {
+                    const ms = new Date(t.deletedAt).getTime();
+                    if (Number.isFinite(ms) && ms > deletedMs) deletedMs = ms;
+                }
+                const updatedAt = new Date(Math.max(Date.now(), deletedMs + 1));
+                const restored: Annotation = {
+                    ...annotation,
+                    updatedAt,
+                    ...(annotation.updatedAt ? { baseUpdatedAt: new Date(annotation.updatedAt) } : {}),
+                };
+                cancelDocsWrite(tombstoneEntryKey({
+                    entityId: annotation.id,
+                    entityType: "annotation",
+                    deletedAt: updatedAt.toISOString(),
+                }));
+                syncRuntime.purgedTombstonesKey = "";
+                if (matchingTombstones.length > 0) {
+                    syncRuntime.purgedTombstonesDirty = true;
+                }
+                set((current) => ({
+                    annotations: [...current.annotations.filter((a) => a.id !== restored.id), restored],
+                    deletionTombstones: current.deletionTombstones.filter(
+                        (t) => !(t.entityType === "annotation" && t.entityId === restored.id),
+                    ),
+                }));
+                queueVaultSync();
+                scheduleMutationSync();
+                if (isTauri()) {
+                    void sqliteUpsertAnnotation(
+                        restored.id,
+                        restored.bookId,
+                        JSON.stringify(restored),
                     ).catch((e) => console.error("[catch]", e));
                 }
             },

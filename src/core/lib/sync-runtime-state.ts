@@ -58,6 +58,7 @@ export const syncRuntime = {
     bridgePaused: true,
     dataDirty: false,
     purgedTombstonesKey: "",
+    purgedTombstonesDirty: false,
     lastFullHydrateAt: 0,
     pendingDocsEntries: new Map<string, string>(),
     docsDebounceTimers: new Map<string, ReturnType<typeof setTimeout>>(),
@@ -238,6 +239,14 @@ export function scheduleDocsWrite(domain: string, fn: () => void): void {
         syncRuntime.docsDebounceTimers.delete(domain);
         fn();
     }, DOCS_DEBOUNCE_MS));
+}
+
+export function cancelDocsWrite(domain: string): void {
+    const existing = syncRuntime.docsDebounceTimers.get(domain);
+    if (existing) {
+        clearTimeout(existing);
+        syncRuntime.docsDebounceTimers.delete(domain);
+    }
 }
 
 export async function docsCreateSyncDoc(peerDeviceId: string): Promise<string | null> {

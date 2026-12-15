@@ -6,6 +6,7 @@ import { localSettingsTimestamp, mergeIncomingData, tombstonesForDocDeletions } 
 import {
     alreadyProvisioned,
     annotationEntryKey,
+    cancelDocsWrite,
     clearProvisionedFlag,
     type DocDeletion,
     docsAckEntries,
@@ -42,7 +43,7 @@ export function markProvisioningNeeded(): void {
  */
 async function purgeDeletedDocEntries(tombstones: DeletionTombstone[]): Promise<void> {
     const key = tombstones.map((t) => `${t.entityType}:${t.entityId}`).sort().join("|");
-    if (key === syncRuntime.purgedTombstonesKey) return;
+    if (!syncRuntime.purgedTombstonesDirty && key === syncRuntime.purgedTombstonesKey) return;
     try {
         const { invoke } = await import("@tauri-apps/api/core");
         await invoke<number>("docs_purge_entities", {
@@ -53,6 +54,7 @@ async function purgeDeletedDocEntries(tombstones: DeletionTombstone[]): Promise<
             keep: tombstones.map(tombstoneEntryKey),
         });
         syncRuntime.purgedTombstonesKey = key;
+        syncRuntime.purgedTombstonesDirty = false;
     } catch (e) {
         if (import.meta.env.DEV) console.warn("[sync] could not remove deleted items from the sync doc", e);
     }
@@ -449,7 +451,18 @@ export function subscribeZustandToIrohDocs(): () => void {
         }
         if (state.deletionTombstones !== prevTombstones) {
             const before = new Set(prevTombstones.map(tombstoneEntryKey));
+            const current = new Set(state.deletionTombstones.map(tombstoneEntryKey));
             prevTombstones = state.deletionTombstones;
+            let removedTombstone = false;
+            for (const key of before) {
+                if (current.has(key)) continue;
+                cancelDocsWrite(key);
+                removedTombstone = true;
+            }
+            if (removedTombstone) {
+                syncRuntime.purgedTombstonesKey = "";
+                syncRuntime.purgedTombstonesDirty = true;
+            }
             if (!fromPeer) {
                 for (const t of state.deletionTombstones) {
                     const key = tombstoneEntryKey(t);
