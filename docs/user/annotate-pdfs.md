@@ -29,7 +29,7 @@ PDF highlights are kept per page and are not merged when they overlap, unlike hi
 3. Drag on the page to draw. Release to finish the stroke.
 4. Click **Done**, press `Escape`, or choose another tool to stop drawing.
 
-Only the primary mouse button or a single finger/stylus draws; right-click and pen barrel buttons do not create strokes. A stroke is saved as soon as you lift the pointer. Strokes too short to be a line (about 2 px) are discarded. Pressure is ignored. Cancelling the pointer, leaving the surface, the window losing focus, or a page/layout/rotation/mode change during a stroke discards the unfinished stroke. A stroke stays on the page where it began.
+Only the primary mouse button or a single finger/stylus draws; right-click and pen barrel buttons do not create strokes. Drawing mode also suppresses the context menu and text selection, including the long-press menu on touch screens. A stroke is saved as soon as you lift the pointer. Strokes too short to be a line (about 2 px) are discarded. Pressure is ignored. Cancelling the pointer, leaving the surface, the window losing focus, or a page/layout/rotation/mode change during a stroke discards the unfinished stroke. A stroke stays on the page where it began.
 
 New PDF ink is stored in normalised page coordinates so it follows zoom and rotation, including presentation modes. Older strokes that only have the legacy drawing points are still displayed and preserved, but they do not follow page rotation (best-effort legacy limitation). New builds render a new stroke once and older builds can still draw its legacy data.
 

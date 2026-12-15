@@ -318,6 +318,118 @@ describe("PDFAnnotationLayer pen strokes", () => {
         expect(ink.points[1]).toEqual({ x: 0.25, y: 0.75 });
     });
 
+    it("discards a 1 CSS px drag at any zoom scale", () => {
+        for (const scale of [1, 2]) {
+            const harness = renderLayer({ mode: "pen", scale });
+            const start = harness.toClient(100, 100);
+            // Scale 2: 0.5 layer-local units equals one displayed CSS pixel.
+            const end = harness.toClient(100 + 1 / scale, 100);
+            dispatchPointer(harness.layer, "pointerdown", { ...start, buttons: 1, pointerId: 7 });
+            dispatchPointer(harness.layer, "pointermove", { ...end, buttons: 1, pointerId: 7 });
+            dispatchPointer(harness.layer, "pointerup", { ...end, buttons: 0, pointerId: 7 });
+            expect(harness.onAnnotationAdd, `scale ${scale}`).not.toHaveBeenCalled();
+            expect(harness.releasePointerCapture).toHaveBeenCalledWith(7);
+        }
+    });
+
+    it("simplifies dense PDF strokes, caps points at 1024 and preserves endpoints", () => {
+        const harness = renderLayer({ mode: "pen", scale: 1 });
+        const points = Array.from({ length: 1100 }, (_, index) => ({
+            x: 20 + index * 0.5,
+            y: index % 2 === 0 ? -8 : 8,
+        }));
+        const first = harness.toClient(points[0].x, points[0].y + 100);
+        const last = harness.toClient(points.at(-1)!.x, points.at(-1)!.y + 100);
+        dispatchPointer(harness.layer, "pointerdown", { ...first, buttons: 1, pointerId: 11 });
+        for (const point of points.slice(1, -1)) {
+            dispatchPointer(harness.layer, "pointermove", {
+                ...harness.toClient(point.x, point.y + 100),
+                buttons: 1,
+                pointerId: 11,
+            });
+        }
+        dispatchPointer(harness.layer, "pointermove", { ...last, buttons: 1, pointerId: 11 });
+        dispatchPointer(harness.layer, "pointerup", { ...last, buttons: 0, pointerId: 11 });
+
+        expect(harness.onAnnotationAdd).toHaveBeenCalledTimes(1);
+        const added = harness.onAnnotationAdd.mock.calls[0][0] as Partial<Annotation>;
+        const legacyPoints = JSON.parse(added.drawingData!) as Array<{ x: number; y: number }>;
+        expect(legacyPoints.length).toBeGreaterThan(1);
+        expect(legacyPoints.length).toBeLessThanOrEqual(1024);
+        expect(legacyPoints[0]).toEqual({ x: 20, y: 92 });
+        expect(legacyPoints.at(-1)).toEqual({ x: 20 + 1099 * 0.5, y: 108 });
+        const ink = added.ink as InkPagePayload;
+        expect(ink.points.length).toBe(legacyPoints.length);
+        expect(ink.points[0].x).toBeCloseTo(20 / 600, 5);
+        expect(ink.points.at(-1)!.x).toBeCloseTo((20 + 1099 * 0.5) / 600, 5);
+    });
+
+    it("quantizes committed legacy drawing points to two decimals", () => {
+        const harness = renderLayer({ mode: "pen", scale: 1, pageWidth: 600, pageHeight: 800 });
+        const start = harness.toClient(100.1234, 200.5678);
+        const end = harness.toClient(150.9876, 250.4321);
+        dispatchPointer(harness.layer, "pointerdown", { ...start, buttons: 1, pointerId: 13 });
+        dispatchPointer(harness.layer, "pointermove", { ...end, buttons: 1, pointerId: 13 });
+        dispatchPointer(harness.layer, "pointerup", { ...end, buttons: 0, pointerId: 13 });
+
+        expect(harness.onAnnotationAdd).toHaveBeenCalledTimes(1);
+        const added = harness.onAnnotationAdd.mock.calls[0][0] as Partial<Annotation>;
+        expect(JSON.parse(added.drawingData!)).toEqual([
+            { x: 100.12, y: 200.57 },
+            { x: 150.99, y: 250.43 },
+        ]);
+        const ink = added.ink as InkPagePayload;
+        expect(ink.points[0].x).toBeCloseTo(100.12 / 600, 10);
+        expect(ink.points[0].y).toBeCloseTo(200.57 / 800, 10);
+        expect(ink.points[1].x).toBeCloseTo(150.99 / 600, 10);
+        expect(ink.points[1].y).toBeCloseTo(250.43 / 800, 10);
+    });
+
+    it("suppresses context menus, selection and right-click strokes only in drawing modes", () => {
+        for (const mode of ["pen", "erase"] as const) {
+            const harness = renderLayer({ mode });
+            const point = harness.toClient(100, 100);
+            const rightDown = dispatchPointer(harness.layer, "pointerdown", {
+                ...point,
+                button: 2,
+                buttons: 2,
+                pointerId: 15,
+            });
+            expect(rightDown.defaultPrevented, `${mode} right pointerdown`).toBe(true);
+            dispatchPointer(harness.layer, "pointermove", { ...point, button: 2, buttons: 2, pointerId: 15 });
+            dispatchPointer(harness.layer, "pointerup", { ...point, button: 2, buttons: 0, pointerId: 15 });
+            expect(harness.onAnnotationAdd, `${mode} right stroke`).not.toHaveBeenCalled();
+
+            const menu = new Event("contextmenu", { bubbles: true, cancelable: true });
+            act(() => { harness.layer.dispatchEvent(menu); });
+            expect(menu.defaultPrevented, `${mode} contextmenu`).toBe(true);
+            const selectStart = new Event("selectstart", { bubbles: true, cancelable: true });
+            act(() => { harness.layer.dispatchEvent(selectStart); });
+            expect(selectStart.defaultPrevented, `${mode} selection`).toBe(true);
+            expect(harness.layer.className).toContain("select-none");
+
+            // Left-button drawing still commits a normal stroke in the same layer.
+            const start = harness.toClient(120, 120);
+            const end = harness.toClient(180, 180);
+            dispatchPointer(harness.layer, "pointerdown", { ...start, buttons: 1, pointerId: 16 });
+            dispatchPointer(harness.layer, "pointermove", { ...end, buttons: 1, pointerId: 16 });
+            dispatchPointer(harness.layer, "pointerup", { ...end, buttons: 0, pointerId: 16 });
+            if (mode === "pen") {
+                expect(harness.onAnnotationAdd).toHaveBeenCalledTimes(1);
+            } else {
+                expect(harness.onAnnotationAdd).not.toHaveBeenCalled();
+            }
+        }
+
+        for (const mode of ["highlight", "text", "none"] as const) {
+            const harness = renderLayer({ mode });
+            const menu = new Event("contextmenu", { bubbles: true, cancelable: true });
+            act(() => { harness.layer.dispatchEvent(menu); });
+            expect(menu.defaultPrevented, `${mode} contextmenu`).toBe(false);
+            expect(harness.layer.className).not.toContain("select-none");
+        }
+    });
+
     it("discards the unfinished stroke on pointercancel without adding annotation", () => {
         const harness = renderLayer({ mode: "pen", scale: 1 });
         const start = harness.toClient(100, 100);

@@ -14,6 +14,7 @@ import {
 import { cn } from "../../../core/lib/utils";
 import type { Annotation, HighlightColor, InkPagePayload } from "../../../core/types";
 import { viewRotation } from "../engines/pdf-rotation";
+import { quantize, simplifyStroke } from "../lib/ink-stroke";
 import {
     canonicalPointToDisplay,
     clampCanonicalPoint,
@@ -265,6 +266,27 @@ export function PDFAnnotationLayer({
         }
     }, [mode]);
 
+    // Drawing modes own pointer input and must not begin a text selection or
+    // drag from the PDF layer; non-drawing modes keep normal selection intact.
+    useEffect(() => {
+        if (mode !== "pen" && mode !== "erase") {
+            return;
+        }
+        const layerNode = layerRef.current;
+        if (!layerNode) {
+            return;
+        }
+        const suppressSelection = (event: Event) => {
+            event.preventDefault();
+        };
+        layerNode.addEventListener("selectstart", suppressSelection);
+        layerNode.addEventListener("dragstart", suppressSelection);
+        return () => {
+            layerNode.removeEventListener("selectstart", suppressSelection);
+            layerNode.removeEventListener("dragstart", suppressSelection);
+        };
+    }, [mode]);
+
     const clearTempCanvas = useCallback(() => {
         const context = canvasRef.current?.getContext("2d");
         if (!context) {
@@ -351,14 +373,30 @@ export function PDFAnnotationLayer({
         releasePointerCaptureSafe(event.currentTarget, event.pointerId);
         clearTempCanvas();
 
-        if (path.length <= 1) {
+        if (path.length <= 1 || !(scale > 0)) {
             return;
         }
 
-        const canonicalPoints = path.map((point) => (
+        // Pointer points are layer-local (CSS px at zoom 1); process them in
+        // displayed CSS pixels so the 2 px minimum and 0.75 px simplification
+        // tolerance stay screen-scale independent, then persist quantized
+        // layer-local legacy points alongside canonical page ink.
+        const displayPoints = path.map((point) => ({
+            x: point.x * scale,
+            y: point.y * scale,
+        }));
+        const simplifiedDisplayPoints = simplifyStroke(displayPoints);
+        if (simplifiedDisplayPoints.length < 2) {
+            return;
+        }
+        const localPoints = simplifiedDisplayPoints.map((point) => ({
+            x: quantize(point.x / scale),
+            y: quantize(point.y / scale),
+        }));
+        const canonicalPoints = localPoints.map((point) => (
             clampCanonicalPoint(displayPointToCanonical(point, pageViewport, effectiveRotation))
         ));
-        if (canonicalPoints.length <= 1) {
+        if (canonicalPoints.length < 2) {
             return;
         }
 
@@ -366,7 +404,7 @@ export function PDFAnnotationLayer({
         onAnnotationAdd({
             type: "note",
             pdfAnnotationType: "drawing",
-            drawingData: JSON.stringify(path),
+            drawingData: JSON.stringify(localPoints),
             ink: {
                 version: 1,
                 kind: "page",
@@ -389,6 +427,7 @@ export function PDFAnnotationLayer({
         pageViewport,
         penColor,
         penWidth,
+        scale,
     ]);
 
     const releaseEraserPointer = useCallback((target: Element | null | undefined) => {
@@ -708,27 +747,18 @@ export function PDFAnnotationLayer({
     }, [captureHighlightFromSelection, mode]);
 
     const handleLayerPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-        if (event.button !== 0) {
-            return;
-        }
-
-        if (mode === "pen") {
+        if (mode === "pen" || mode === "erase") {
+            // Suppress right-click / pen-barrel / non-primary pointer actions
+            // and never start a stroke from them.
             event.preventDefault();
             event.stopPropagation();
-            startDrawing(event);
-            return;
-        }
-
-        if (mode === "text") {
-            event.preventDefault();
-            event.stopPropagation();
-            openTextNoteEditor(event);
-            return;
-        }
-
-        if (mode === "erase") {
-            event.preventDefault();
-            event.stopPropagation();
+            if (event.button !== 0) {
+                return;
+            }
+            if (mode === "pen") {
+                startDrawing(event);
+                return;
+            }
             if (eraserPointerIdRef.current !== null || activePointerIdRef.current !== null) {
                 return;
             }
@@ -739,8 +769,35 @@ export function PDFAnnotationLayer({
             eraserPointerIdRef.current = event.pointerId;
             setPointerCaptureSafe(event.currentTarget, event.pointerId);
             eraseAnnotationAtPoint(localPoint);
+            return;
+        }
+
+        if (event.button !== 0) {
+            return;
+        }
+
+        if (mode === "text") {
+            event.preventDefault();
+            event.stopPropagation();
+            openTextNoteEditor(event);
         }
     }, [eraseAnnotationAtPoint, getLocalPoint, mode, openTextNoteEditor, startDrawing]);
+
+    const handleLayerContextMenu = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+        if (mode !== "pen" && mode !== "erase") {
+            return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+    }, [mode]);
+
+    const handleLayerDragStart = useCallback((event: React.DragEvent<HTMLDivElement>) => {
+        if (mode !== "pen" && mode !== "erase") {
+            return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+    }, [mode]);
 
     const handleLayerPointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
         if (mode === "pen") {
@@ -857,8 +914,11 @@ export function PDFAnnotationLayer({
                 mode === "pen" && "cursor-crosshair touch-none",
                 mode === "text" && "cursor-copy touch-none",
                 mode === "erase" && "cursor-not-allowed touch-none",
+                (mode === "pen" || mode === "erase") && "select-none",
                 (mode === "none" || mode === "highlight") && "pointer-events-none",
             )}
+            onContextMenu={handleLayerContextMenu}
+            onDragStart={handleLayerDragStart}
             onPointerDown={handleLayerPointerDown}
             onPointerMove={handleLayerPointerMove}
             onPointerUp={handleLayerPointerUp}
