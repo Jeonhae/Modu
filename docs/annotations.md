@@ -10,6 +10,8 @@ Three annotation types share a single data model:
 | `note` | A standalone note (or attached to a highlight). |
 | `bookmark` | A saved position with a label. No text selection. |
 
+Freehand ink is a separate ink category carried by these records. Reflowable, comic and PDF ink records use the `note` envelope with placeholder `selectedText` and an optional versioned `ink` payload; legacy PDF drawings use the `note` envelope with `pdfAnnotationType: "drawing"` and `drawingData`. Shared `isInkAnnotation` / `isTextAnnotation` predicates keep ink out of every text-only surface (`annotationsByLocation`, selection merge, Daily Review, Workbench text cards, statistics, share text and Markdown export).
+
 ## Data Model
 
 Annotations are stored in two places simultaneously:
@@ -112,7 +114,7 @@ CREATE TABLE book_annotations (
 CREATE INDEX idx_book_annotations_book_id ON book_annotations(book_id);
 ```
 
-The `annotation_json` column stores the full annotation object because the annotation schema varies by type (highlights have `selectedText` and `color`, notes have `noteContent`, PDF annotations have `rect` arrays and `drawingData`). A fixed schema would require nullable columns for every variant.
+The `annotation_json` column stores the full annotation object because the annotation schema varies by type (highlights have `selectedText` and `color`, notes have `noteContent`, PDF annotations have `rect` arrays and `drawingData`, and ink records carry the versioned `ink` payload). Unknown or malformed ink payloads and extra fields are kept verbatim for forward compatibility. A fixed schema would require nullable columns for every variant.
 
 ## Rendering Differences Between Engines
 

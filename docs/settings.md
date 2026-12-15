@@ -6,7 +6,7 @@ Settings live in `settingsStore` (Zustand, version 16, persisted). `AppSettings`
 
 | Sub-store | What it controls |
 |-----------|-----------------|
-| `ReaderSettings` | Theme, font, layout, margins, zoom, animations |
+| `ReaderSettings` | Theme, font, layout, margins, zoom, animations, ink colour/width defaults (`blue`, medium) |
 | `VocabularySettings` | Toggle vocabulary lookups, pronunciation |
 | `TtsSettings` | Voice, speed, enable/disable |
 | `VaultIntegrationSettings` | Vault path, auto-export, filenames |
@@ -89,7 +89,7 @@ three-column, two-row grid with every tab visible.
 
 ## Migration Strategy
 
-Settings have the longest migration chain (v0 → v16). Each migration maps the previous schema to the next. The pattern:
+Settings have the longest migration chain (v0 → v16). Each migration maps the previous schema to the next. `readerSettings.inkColor` and `readerSettings.inkWidth` are optional in `ReaderSettingsSchema` (so older peers may drop the preference without affecting ink annotations); new stores and migrations default them to blue and width level 2 (medium). The pattern:
 
 ```typescript
 migrate: (persisted, version) => {

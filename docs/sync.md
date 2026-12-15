@@ -126,7 +126,7 @@ With several paired devices, each key's copies are combined in Rust (annotations
 |---|---|
 | Book details (title, author, description, publisher, language, ISBN, date, category, favourite, tags, rating, completion, series) | Edits are stamped (`metadataUpdatedAt`, set by the library actions when one of these changes). The newer stamp wins them as a unit, removals included. Without stamps on either side (older versions): union of tags, favourite if either, highest rating. |
 | Reading position (progress, location) | The newer `lastReadAt` wins both together; on a tie, the higher progress with its own location. |
-| Annotations | Newer `updatedAt` wins (also in SQLite). A restored annotation strictly newer than its annotation tombstone supersedes that tombstone; on a tie the deletion wins. |
+| Annotations (including ink) | Newer `updatedAt` wins (also in SQLite). Annotations are opaque JSON: additive `ink` payloads and legacy PDF drawings merge and forward unchanged. A restored annotation strictly newer than its annotation tombstone supersedes that tombstone; on a tie the deletion wins. |
 | Collections | Union of book IDs; newer name/description wins. |
 | Vocabulary | By normalized term + language; newer `updatedAt` wins in SQLite, earliest creation date kept. |
 | Settings | Newer `_settingsUpdatedAt` wins, on every path (rounds and live). Local `deviceSync` config is kept. |
@@ -178,7 +178,7 @@ Every edit records the version it was made on: books carry `metadataUpdatedAt` a
 
 ### 5. Deletions
 
-A deletion creates a tombstone (deletion record, `tomb:` entry) that syncs and stops the item being re-inserted, including by the native merge, which skips tombstoned books and annotations even when the same batch still carries their entries. For annotations the timestamp decides: a record strictly newer than its tombstone (an undo restore, or an edit made after the deletion) wins and removes the superseded annotation tombstone locally, while a tie keeps the deletion. Tombstones expire after 90 days; their `tomb:` entries leave the doc with them, and an empty tombstone set still runs retention once after start/peer-reset so a removed annotation deletion record leaves the doc too.
+A deletion creates a tombstone (deletion record, `tomb:` entry) that syncs and stops the item being re-inserted, including by the native merge, which skips tombstoned books and annotations even when the same batch still carries their entries. For annotations the timestamp decides: a record strictly newer than its tombstone (an undo restore, or an edit made after the deletion) wins and removes the superseded annotation tombstone locally, while a tie keeps the deletion. Tombstones expire after 90 days; their `tomb:` entries leave the doc with them, and retention runs once after start, peer reset, or any tombstone removal (including when the tombstone set becomes empty) so a removed annotation deletion record leaves the doc too.
 
 Deletions also live in the docs themselves, and those never expire. `docs_purge_entities` removes this device's entries for every tombstoned item (a book takes its cover and annotations with it); iroh-docs records each removal as an empty entry, kept and synced like any other. Annotations are not removed but marked: in this device's book entry, the record of a deleted annotation (every annotation, for a deleted book) becomes a deletion marker, read back as `deleted` like an empty entry. Markers never expire either, so the 90-day case below holds for highlights too. They are also sturdier than empty entries: when an entry arrives, iroh-docs 0.101 stores it unless its author already holds a *non-empty* entry as new or newer at that key or at a key above it (`ranger::Store::put` checks `prefixes_of`, which leaves empty entries out); a book entry is never emptied, and an older copy of it never replaces a newer one.
 
@@ -262,6 +262,68 @@ Through a local relay with no direct addresses (`devices_sync_through_a_relay_al
 | Security check | Result |
 |---|---|
 | Unpaired stranger fetching `../theorem.db`, `../iroh-key`, the docs protocol | refused at the handshake, never reaches a handler |
+
+## Freehand ink annotations
+
+Freehand ink rides on ordinary annotation records as an additive, optional,
+versioned `ink` object; no sync protocol or schema version bump is required.
+Rust annotation groups (`annos:` and legacy `anno:` entries) store each
+annotation's raw JSON as `RawValue`, and the TypeScript annotation schema keeps
+`ink` as an opaque value with `.passthrough()`, so peers that do not understand
+ink forward the record unchanged. Records without `ink` stay valid.
+
+- Reflowable ink (`kind: "reflow"`, EPUB/MOBI/AZW/AZW3/FB2 and RSS articles)
+  stores per-point content anchors: `text` (character CFI + `dx`/`dy`), `block`
+  (locator + `dx`/`dy`) or `section` (`fx`/`fy`), plus the source
+  `sectionIndex`, `color` and `widthLevel`.
+- Page ink (`kind: "page"`) stores normalized `{x, y}` points, `color`,
+  `widthLevel` and `pageNumber`: canonical unrotated page coordinates for PDFs,
+  and normalized page-image coordinates for CBZ/CBR comic pages
+  (`pageNumber = sectionIndex + 1`). A supported page `ink` payload is the
+  authoritative page identity.
+- `isInkAnnotation` recognizes both the new `ink` payload and legacy PDF
+  `pdfAnnotationType: "drawing"` records. New PDF strokes dual-write the legacy
+  `drawing`, `drawingData`, `color` and `strokeWidth` fields alongside `ink`, so
+  older builds render the legacy stroke while current builds render the `ink`
+  payload once and never draw the legacy copy a second time. Unsupported or
+  incomplete `ink` payloads with legacy `drawingData` present fall back to the
+  legacy stroke.
+- Ink is a distinct category: sync stores and forwards it like any annotation,
+  while text-only surfaces, text indexes and Markdown/vault export exclude ink.
+
+### Unknown and malformed ink
+
+Unknown `ink.version`, missing fields, malformed anchors or extra annotation
+fields are preserved verbatim through the stores, SQLite `annotation_json`,
+annotation group JSON, schema validation and `.theorem-backup` archives. Ink
+renderers skip unknown or malformed records safely without blocking other
+annotations and never rewrite or downgrade the record. A backup is a raw SQLite
+archive copy: restore preserves `annotation_json` byte-for-byte (including ink
+payloads and unknown fields), and an older backup without ink restores cleanly.
+
+### Ink deletion and undo restore
+
+Erasing or deleting an ink entry removes the annotation and records a deletion
+tombstone / annotation-group deletion marker (`deleted` map or `tomb:` entry).
+Merges compare the record's change time (`updatedAt`, falling back to
+`createdAt`) with the tombstone's `deletedAt` in Rust group resolution, the
+native SQLite merge, TypeScript merges and hydration. A record strictly newer
+than its tombstone (an Undo restore or a later edit) supersedes and prunes the
+local annotation tombstone; an equal timestamp loses to the deletion (deletion
+wins ties). Undo restoration (`restoreAnnotation`) reuses the original
+annotation id and sets `updatedAt = max(now, deletedAt + 1 ms)` so a
+same-millisecond undo is strictly newer, cancels pending debounced tombstone
+writes, and prunes the local tombstone.
+
+The retention sentinel `purgedTombstonesKey` starts as `null` ("never purged")
+and resets to `null` whenever a tombstone is removed (undo, prune or peer
+merge). Provisioning therefore runs doc purge/retention once even when the
+tombstone set is empty, removing a superseded `tomb:` entry from this device's
+docs and retaining only live annotation tombstones. `docs_purge_entities`
+leaves iroh-docs' empty-entry deletion marker behind, so a device returning
+later still learns of the deletion. Restoring an undone record also makes it
+newer than old doc deletion sentinels, so stale provisioning does not re-delete
+or resurrect it.
 
 ## Reading rhythm extension (protocol 4)
 

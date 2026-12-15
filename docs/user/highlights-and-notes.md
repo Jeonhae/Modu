@@ -74,7 +74,7 @@ Reflowable books (EPUB, MOBI, AZW, AZW3, FB2), RSS articles and CBZ/CBR comics s
 5. Use **Undo** and **Redo** in the panel, or `Ctrl/Cmd+Z` and `Ctrl/Cmd+Shift+Z` / `Ctrl+Y` when focus is not in a text field. These shortcuts and `Escape` also work while focus is inside the book page. History covers drawing, erasing and deleting ink from the Ink tab for the current reading session; it survives hiding the panel and turning pages, and clears when you close the book.
 6. Click **Done**, the Pen button again, press `Escape`, or use Android back to leave drawing mode.
 
-While drawing mode is active, text selection, tap-to-turn and swipe-to-turn are suspended so drags only draw ink. The bottom progress bar, the panel's Prev/Next page controls on comics, and keyboard navigation remain usable and keep drawing mode active. Starting a stroke then turning the page, loading another section, resizing or rotating the window, changing zoom/layout/flow or switching between Paged and Scroll on a comic, or leaving drawing mode discards the unfinished stroke. A stroke stays clipped to the section or comic page where it began.
+While drawing mode is active, text selection, tap-to-turn and swipe-to-turn are suspended so drags only draw ink. The bottom progress bar, the panel's Prev/Next page controls on PDFs and comics, and keyboard navigation remain usable and keep drawing mode active. Starting a stroke then turning the page, loading another section, resizing or rotating the window, changing zoom/layout/flow or switching between Paged and Scroll on a comic, or leaving drawing mode discards the unfinished stroke. A stroke stays clipped to the section or comic page where it began.
 
 Each reflowable stroke point is anchored to the nearby text character, or to the nearest paragraph/content block, or to the overall section position when there is no text or block. Font, zoom, margin, window size, line-wrap and paginated/scroll changes relocate the stroke with its content. Ink stays with its section when you turn pages, leave, return or reopen the book. On RSS articles the same drawing, erasing, Ink tab and undo behaviour works.
 
@@ -90,7 +90,7 @@ PDFs use the same top-bar **Pen** icon button and unified annotation panel, with
    - **Pen** draws freehand lines.
    - **Text** adds a note on the page. The button tooltip reads Add note.
    - **Eraser** removes highlights, pen strokes and text notes touched by a click or drag.
-3. Pick a colour swatch and width (**Thin**, **Medium** or **Thick**). The Highlight tool keeps its own colour; Pen and Text use the remembered ink colour (default blue, medium width).
+3. Pick a colour swatch and width (**Thin**, **Medium** or **Thick**). The Highlight tool keeps its own colour; Pen and Text use the remembered ink colour (default blue), and the pen width (default medium) is remembered. Width buttons are disabled while Highlight or Text is active.
 4. Click **Done** or press `Escape` to leave annotation tools.
 
 While the annotation panel is open its Prev/Next controls and page indicator remain usable without leaving drawing mode. For more detail, including rotation and export notes, see [Annotate PDFs with Highlights and a Pen](annotate-pdfs.md).

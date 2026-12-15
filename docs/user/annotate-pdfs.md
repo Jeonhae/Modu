@@ -25,7 +25,7 @@ PDF highlights are kept per page and are not merged when they overlap, unlike hi
 ## How do I draw on a PDF with the pen?
 
 1. Click the top-bar **Pen** icon (the panel opens with Pen active by default) or choose **Pen** in the panel.
-2. Pick a colour and width in the panel: **Thin**, **Medium** or **Thick**. New ink defaults to blue and medium; Pen and Text remember the ink colour and width across books and restarts, while Highlight keeps its own colour.
+2. Pick a colour and width in the panel: **Thin**, **Medium** or **Thick**. New ink defaults to blue and medium; Pen and Text use the remembered ink colour across books and restarts, the pen stroke width is remembered too, and Highlight keeps its own colour. Width buttons are disabled while Highlight or Text is active.
 3. Drag on the page to draw. Release to finish the stroke.
 4. Click **Done**, press `Escape`, or choose another tool to stop drawing.
 
