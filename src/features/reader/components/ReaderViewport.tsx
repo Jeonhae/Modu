@@ -26,6 +26,7 @@ export interface ReaderViewportHandle {
     goToFraction: (fraction: number) => void;
     goTo: (location: string) => Promise<void>;
     goToAnnotation: (annotation: Annotation) => Promise<void>;
+    goToInkAnnotation: (annotation: Annotation) => Promise<void>;
     goBack: () => void;
     goForward: () => void;
     canGoBack: boolean;
@@ -36,6 +37,9 @@ export interface ReaderViewportHandle {
     addHighlight: (cfi: string, text: string, color: HighlightColor) => Promise<Annotation>;
     addAnnotation: (annotation: Annotation) => Promise<void>;
     removeHighlight: (id: string) => Promise<void>;
+    addInkAnnotation: (annotation: Annotation) => Promise<void>;
+    removeInkAnnotation: (id: string) => Promise<void>;
+    updateInkAnnotation: (annotation: Annotation) => Promise<void>;
     /** Text a CFI covers in a loaded section; '' when unresolved. */
     resolveCfiText: (cfi: string) => Promise<string>;
     loadAnnotations: (annotations: Annotation[]) => Promise<void>;
@@ -133,6 +137,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         prev,
         goTo,
         goToAnnotation,
+        goToInkAnnotation,
         goToFraction,
         goBack,
         goForward,
@@ -149,6 +154,9 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         addHighlight,
         addAnnotation,
         removeHighlight,
+        addInkAnnotation,
+        removeInkAnnotation,
+        updateInkAnnotation,
         loadAnnotations,
         clearSelection,
         getSelection,
@@ -180,6 +188,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         goToFraction: (fraction) => goToFraction(fraction),
         goTo: async (location) => { await goTo(location); },
         goToAnnotation: async (annotation) => { await goToAnnotation(annotation); },
+        goToInkAnnotation: async (annotation) => { await goToInkAnnotation(annotation); },
         goBack: () => goBack(),
         goForward: () => goForward(),
         canGoBack,
@@ -189,6 +198,9 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         addHighlight: (cfi: string, text: string, color: HighlightColor) => addHighlight(cfi, text, color),
         addAnnotation: (annotation: Annotation) => addAnnotation(annotation),
         removeHighlight: (id: string) => removeHighlight(id),
+        addInkAnnotation: (annotation: Annotation) => addInkAnnotation(annotation),
+        removeInkAnnotation: (id: string) => removeInkAnnotation(id),
+        updateInkAnnotation: (annotation: Annotation) => updateInkAnnotation(annotation),
         resolveCfiText: async (cfi: string) => (await getEngine()?.resolveCfiText(cfi)) ?? '',
         loadAnnotations: (annotations: Annotation[]) => loadAnnotations(annotations),
         clearSelection: () => clearSelection(),
@@ -198,7 +210,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         getSectionFractions: () => getEngine()?.getSectionFractions() ?? [],
         getMediaOverlay: () => getEngine()?.getMediaOverlay() ?? null,
         startMediaOverlay: async () => { await getEngine()?.startMediaOverlay(); },
-    }), [next, prev, goToFraction, goTo, goToAnnotation, goBack, goForward, canGoBack, canGoForward, search, clearSearch, addHighlight, addAnnotation, removeHighlight, loadAnnotations, clearSelection, getVisibleTextForTts, getAllSectionsForAudio, getNextPageTextForTts, getEngine]);
+    }), [next, prev, goToFraction, goTo, goToAnnotation, goToInkAnnotation, goBack, goForward, canGoBack, canGoForward, search, clearSearch, addHighlight, addAnnotation, removeHighlight, addInkAnnotation, removeInkAnnotation, updateInkAnnotation, loadAnnotations, clearSelection, getVisibleTextForTts, getAllSectionsForAudio, getNextPageTextForTts, getEngine]);
 
     const onHistoryChangeRef = useRef(onHistoryChange);
     onHistoryChangeRef.current = onHistoryChange;

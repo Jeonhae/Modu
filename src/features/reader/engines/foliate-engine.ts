@@ -18,7 +18,8 @@ import type {
 import { isFixedLayout } from '../../../core/types';
 import { computeTextSelectionRects } from '../foliate/selection-rects';
 import { isNativeRangeFile, openNativeRangeFile, type BookSource } from '../../../core/lib/native-range-file';
-import { isTextAnnotation } from '../../../core/lib/ink-annotation';
+import { isInkAnnotation, isTextAnnotation } from '../../../core/lib/ink-annotation';
+import { getInkLocationTarget } from '../../../core/lib/ink-navigation';
 import { 
     registerEngineStyleCallback,
     getCurrentReaderSettings,
@@ -105,6 +106,8 @@ export class FoliateEngine {
     private options: FoliateEngineOptions = {};
     private annotations: Map<string, Annotation> = new Map();
     private annotationLocations: Map<string, Annotation> = new Map();
+    /** Dedicated ink records; kept out of the text-highlight overlay path. */
+    private inkAnnotations: Map<string, Annotation> = new Map();
     /** location → spine index, resolved once through foliate (null = unresolvable). */
     private annotationSectionCache: Map<string, number | null> = new Map();
     /** Overlayers that already hold every annotation of their section. */
@@ -1311,6 +1314,54 @@ export class FoliateEngine {
         await this.removeHighlight(id);
     }
 
+    async addInkAnnotation(annotation: Annotation): Promise<void> {
+        if (!isInkAnnotation(annotation)) return;
+        this.inkAnnotations.set(annotation.id, annotation);
+    }
+
+    async updateInkAnnotation(annotation: Annotation): Promise<void> {
+        if (!isInkAnnotation(annotation)) return;
+        this.inkAnnotations.set(annotation.id, annotation);
+    }
+
+    async removeInkAnnotation(id: string): Promise<void> {
+        this.inkAnnotations.delete(id);
+    }
+
+    getInkAnnotations(): Annotation[] {
+        return Array.from(this.inkAnnotations.values());
+    }
+
+    /**
+     * Jump to an ink stroke through its dedicated page/anchor identity. Never
+     * falls back to a placeholder-text search.
+     */
+    async goToInkAnnotation(annotation: Annotation): Promise<void> {
+        if (!this.view || !isInkAnnotation(annotation)) return;
+        this.inkAnnotations.set(annotation.id, annotation);
+        const target = getInkLocationTarget(annotation);
+        if (target.kind === "unknown") return;
+
+        this._navigationInProgress = true;
+        try {
+            if (target.kind === "cfi") {
+                await this.view.goTo(target.cfi);
+            } else if (target.kind === "section") {
+                await this.view.goTo({ index: target.sectionIndex, fraction: 0 });
+            } else {
+                // Fixed-layout comic pages use one section per image page,
+                // addressed from zero while the persisted identity is 1-based.
+                await this.view.goTo(Math.max(0, target.pageNumber - 1));
+            }
+            this.applyZoomSync();
+            this.scheduleSettingsUpdate();
+        } catch {
+            // Dedicated ink navigation never falls back to text search.
+        } finally {
+            this._navigationInProgress = false;
+        }
+    }
+
     getAnnotations(): Annotation[] {
         return Array.from(this.annotations.values());
     }
@@ -1457,6 +1508,13 @@ export class FoliateEngine {
 
         this.annotations.clear();
         this.annotationLocations.clear();
+        this.inkAnnotations.clear();
+
+        for (const annotation of annotations) {
+            if (isInkAnnotation(annotation)) {
+                this.inkAnnotations.set(annotation.id, annotation);
+            }
+        }
 
         const toRender = annotations.filter(
             (a) => a.location && isTextAnnotation(a),
@@ -1818,6 +1876,7 @@ export class FoliateEngine {
         }
         this.annotations.clear();
         this.annotationLocations.clear();
+        this.inkAnnotations.clear();
         this.annotationSectionCache.clear();
         this.sectionPageCounts.clear();
         if (this.book && !isBookInModelCache(this.book)) {

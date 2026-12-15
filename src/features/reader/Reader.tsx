@@ -76,6 +76,14 @@ import { immersionSource, immersionUsesTts } from "./lib/immersion-source";
 import { buildAnnotationsByLocation, resolveTextAnnotationAtLocation } from "./lib/annotation-index";
 import { INK_WIDTH_VALUES, isInkAnnotation } from "../../core/lib/ink-annotation";
 import {
+    navigateToInkAnnotation,
+    removeAnnotationFromPanel,
+} from "./lib/ink-reader";
+import {
+    useActiveDocumentAnnotations,
+    useInkEngineSync,
+} from "./hooks/useReactiveDocumentAnnotations";
+import {
     applyAnnotationColorChange,
     isReaderChromeVisible,
     mapAnnotationToolToPdfMode,
@@ -107,6 +115,7 @@ const BookReaderPage = memo(function BookReaderPage() {
     const currentArticle = useRssStore((state) => state.currentArticle);
     const closeArticleViewer = useRssStore((state) => state.closeArticleViewer);
     const activeDocId = currentBookId || (currentArticle ? `rss:${currentArticle.id}` : null);
+    const activeDocAnnotations = useActiveDocumentAnnotations(activeDocId);
 
     const getBook = useLibraryStore((state) => state.getBook);
     const recordBookOpened = useLibraryStore(state => state.recordBookOpened);
@@ -217,6 +226,12 @@ const BookReaderPage = memo(function BookReaderPage() {
     type ReaderPanel = 'toc' | 'settings' | 'bookmarks' | 'search' | 'info' | 'menu' | null;
     const [activePanel, setActivePanel] = useState<ReaderPanel>(null);
     const [annotations, setAnnotations] = useState<Annotation[]>([]);
+    // Reactive store snapshot for the open book/RSS article replaces the old
+    // one-time load so drawing, undo/redo, panel deletes, and incoming sync
+    // update props, panel, and engine without reopening.
+    useEffect(() => {
+        setAnnotations(activeDocAnnotations);
+    }, [activeDocAnnotations]);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [loadAttempt, setLoadAttempt] = useState(0);
     const [downloadProgress, setDownloadProgress] = useState<{
@@ -368,6 +383,12 @@ const BookReaderPage = memo(function BookReaderPage() {
     }, [immersionMode, audioTrack, mediaOverlay]);
 
     const isPdfFormat = currentBook?.format === 'pdf';
+    useInkEngineSync({
+        activeDocId,
+        annotations: activeDocAnnotations,
+        enabled: isBookReady && !isPdfFormat,
+        engineRef: readerRef,
+    });
     const pdfAnnotationMode = useMemo(
         () => mapAnnotationToolToPdfMode(annotationController.activeTool, isPdfFormat),
         [annotationController.activeTool, isPdfFormat],
@@ -1184,6 +1205,18 @@ const BookReaderPage = memo(function BookReaderPage() {
     }, [isPdfFormat]);
 
     const goToAnnotation = useCallback(async (annotation: Annotation) => {
+        // Ink uses its dedicated page/anchor identity and never the text
+        // annotation search fallback (which would search the placeholder text).
+        const handledInk = await navigateToInkAnnotation(annotation, {
+            isPdfFormat,
+            pdfGoToPage: (pageNumber) => pdfReaderRef.current?.goToPage(pageNumber),
+            viewportGoToInkAnnotation: (inkAnnotation) => readerRef.current?.goToInkAnnotation(inkAnnotation),
+        });
+        if (handledInk) {
+            setActivePanel(null);
+            return;
+        }
+
         if (isPdfFormat) {
             const pageNumber = annotation.pageNumber ?? resolvePdfTargetPage(annotation.location);
             if (pageNumber) {
@@ -1296,6 +1329,7 @@ const BookReaderPage = memo(function BookReaderPage() {
         showToolbar,
         activePanel,
         annotationController.panelOpen,
+        annotationController.drawingMode,
     );
     const readerPopoverPadding = useMemo(() => {
         const defaultInset = 12;
@@ -1691,7 +1725,8 @@ const BookReaderPage = memo(function BookReaderPage() {
     ]);
 
     const handlePdfAnnotationRemove = useCallback((annotationId: string) => {
-        const existing = annotations.find((annotation) => annotation.id === annotationId);
+        const existing = annotations.find((annotation) => annotation.id === annotationId)
+            ?? (activeDocId ? getBookAnnotations(activeDocId).find((annotation) => annotation.id === annotationId) : undefined);
         if (existing && isInkAnnotation(existing)) {
             // Single history operation for a user-initiated ink removal; Undo
             // restoration runs through applyInkAnnotationRestore, which does not record.
@@ -1701,7 +1736,36 @@ const BookReaderPage = memo(function BookReaderPage() {
         setAnnotations((previousAnnotations) => previousAnnotations.filter(
             (annotation) => annotation.id !== annotationId,
         ));
-    }, [annotations, recordInkHistory, removeAnnotation]);
+    }, [activeDocId, annotations, getBookAnnotations, recordInkHistory, removeAnnotation]);
+
+    const handleAnnotationPanelDelete = useCallback((annotationId: string) => {
+        removeAnnotationFromPanel({
+            annotationId,
+            annotations,
+            activeDocId,
+            isPdfFormat,
+            getBookAnnotations,
+            onPdfRemove: handlePdfAnnotationRemove,
+            onTextRemove: (id) => {
+                readerRef.current?.removeHighlight?.(id);
+                removeAnnotation(id);
+                setAnnotations((previousAnnotations) => previousAnnotations.filter(
+                    (annotation) => annotation.id !== id,
+                ));
+            },
+            applyInkRemove: applyInkAnnotationRemove,
+            recordInkHistory,
+        });
+    }, [
+        activeDocId,
+        annotations,
+        applyInkAnnotationRemove,
+        getBookAnnotations,
+        handlePdfAnnotationRemove,
+        isPdfFormat,
+        recordInkHistory,
+        removeAnnotation,
+    ]);
 
     const handlePdfAddBookmark = useCallback(() => {
         if (!currentBookId) return;
@@ -2317,19 +2381,7 @@ const BookReaderPage = memo(function BookReaderPage() {
                         goTo(location);
                     }
                 }}
-                onDelete={(id) => {
-                    if (isPdfFormat) {
-                        handlePdfAnnotationRemove(id);
-                        return;
-                    }
-                    // Task 10: non-PDF Ink tab deletion should route ink through
-                    // applyInkAnnotationRemove + recordInkHistory for session Undo.
-                    readerRef.current?.removeHighlight?.(id);
-                    removeAnnotation(id);
-                    setAnnotations((previousAnnotations) =>
-                        previousAnnotations.filter((annotation) => annotation.id !== id)
-                    );
-                }}
+                onDelete={handleAnnotationPanelDelete}
             />
 
             {isPdfFormat ? (

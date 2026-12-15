@@ -10,7 +10,12 @@ import { useShallow } from 'zustand/react/shallow';
 import { Backdrop, FloatingPanel } from "../../../ui";
 import { ShareMenu } from "../../library/components/ShareMenu";
 import { resolveAnnotationSource } from "../../../core/lib/annotation-source";
-import { isTextAnnotation } from "../../../core/lib/ink-annotation";
+import {
+    getAnnotationPageNumber,
+    getInkColor,
+    isInkAnnotation,
+    isTextAnnotation,
+} from "../../../core/lib/ink-annotation";
 import type { Annotation, HighlightColor } from "../../../core/types";
 
 interface ReaderAnnotationsPanelProps {
@@ -22,7 +27,25 @@ interface ReaderAnnotationsPanelProps {
     className?: string;
 }
 
-type TabType = 'bookmarks' | 'highlights';
+type TabType = 'bookmarks' | 'highlights' | 'ink';
+
+export function filterInkAnnotations(annotations: readonly Annotation[]): Annotation[] {
+    return annotations.filter(isInkAnnotation);
+}
+
+export function filterTextAnnotations(annotations: readonly Annotation[]): Annotation[] {
+    return annotations.filter(isTextAnnotation);
+}
+
+export function getInkRowLocation(annotation: Annotation): string {
+    const chapterTitle = annotation.chapterTitle?.trim();
+    if (chapterTitle) return chapterTitle;
+    const pageNumber = getAnnotationPageNumber(annotation);
+    if (typeof pageNumber === "number" && Number.isFinite(pageNumber) && pageNumber > 0) {
+        return `Page ${pageNumber}`;
+    }
+    return "Ink";
+}
 
 const TAB_BUTTON_CLASS =
     "border border-[var(--color-border)] bg-[var(--color-surface)] text-[color:var(--color-text-secondary)] transition-[background-color,border-color,color] duration-200 ease-out hover:text-[color:var(--color-accent)] data-[active=true]:border-[var(--color-accent)] data-[active=true]:bg-[var(--color-accent)] data-[active=true]:text-[color:var(--color-accent-contrast)] cursor-pointer focus-visible:outline-2 focus-visible:outline-[color:var(--color-focus-ring)] focus-visible:outline-offset-2 flex w-full min-h-10 items-center justify-between px-3 py-2 text-xs transition-colors";
@@ -54,7 +77,11 @@ export function ReaderAnnotationsPanel({
         [annotations],
     );
     const highlights = useMemo(
-        () => annotations.filter(isTextAnnotation),
+        () => filterTextAnnotations(annotations),
+        [annotations],
+    );
+    const inkAnnotations = useMemo(
+        () => filterInkAnnotations(annotations),
         [annotations],
     );
     const vaultStatusText = {
@@ -67,6 +94,18 @@ export function ReaderAnnotationsPanel({
     const handleNavigate = (annotation: Annotation) => {
         onNavigate(annotation.location, annotation);
         onClose();
+    };
+
+    const handleDelete = (annotation: Annotation) => {
+        if (isInkAnnotation(annotation)) {
+            // Reader owns ink deletion so it can record exactly one session
+            // history operation and undo through restoreAnnotation.
+            if (onDelete) onDelete(annotation.id);
+            else removeAnnotationAction(annotation.id);
+            return;
+        }
+        removeAnnotationAction(annotation.id);
+        onDelete?.(annotation.id);
     };
 
     const handleEdit = (id: string) => {
@@ -123,8 +162,7 @@ export function ReaderAnnotationsPanel({
             <button
                 onClick={(e) => {
                     e.stopPropagation();
-                    removeAnnotationAction(annotation.id);
-                    onDelete?.(annotation.id);
+                    handleDelete(annotation);
                     closeMenu();
                 }}
                 className="flex w-full items-center gap-2 whitespace-nowrap px-3 py-2 text-left font-sans text-[11px] text-[color:var(--color-error)] hover:bg-[var(--color-surface-muted)] touch-manipulation"
@@ -273,11 +311,79 @@ export function ReaderAnnotationsPanel({
         </div>
     );
 
+    const renderInkItem = (inkAnnotation: Annotation) => {
+        const inkColor = getInkColor(inkAnnotation);
+        const locationLabel = getInkRowLocation(inkAnnotation);
+        const dateLabel = format(new Date(inkAnnotation.createdAt), 'MMM d, yyyy');
+        return (
+            <div
+                key={inkAnnotation.id}
+                data-ink-row={inkAnnotation.id}
+                data-ink-color={inkColor}
+                className="group flex cursor-pointer items-center gap-2 border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 transition-colors hover:border-[var(--color-accent)]"
+                onClick={() => handleNavigate(inkAnnotation)}
+            >
+                <span
+                    aria-hidden="true"
+                    data-ink-swatch
+                    className="h-3 w-3 shrink-0 border border-[var(--color-border)]"
+                    style={{
+                        backgroundColor: getHighlightColor(inkColor),
+                        opacity: 0.75,
+                    }}
+                />
+                <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center gap-2">
+                        <span className="shrink-0 text-[var(--font-size-caption)] text-[color:var(--color-text-primary)]">
+                            Ink
+                        </span>
+                        <span className="truncate font-mono text-[10px] text-[color:var(--color-text-secondary)]">
+                            {locationLabel}
+                        </span>
+                    </div>
+                    <span className="block font-mono text-[10px] text-[color:var(--color-text-secondary)]">
+                        {dateLabel}
+                    </span>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                    <button
+                        type="button"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            handleNavigate(inkAnnotation);
+                        }}
+                        className="flex min-h-6 items-center gap-1 px-1 text-[10px] text-[color:var(--color-accent)] transition-colors touch-manipulation"
+                        aria-label="Jump to this ink annotation"
+                    >
+                        <span>Jump</span>
+                        <ExternalLink className="w-2.5 h-2.5" />
+                    </button>
+                    <button
+                        type="button"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            handleDelete(inkAnnotation);
+                        }}
+                        className="flex min-h-6 items-center gap-1 px-1 text-[10px] text-[color:var(--color-error)] transition-colors touch-manipulation"
+                        aria-label="Delete ink annotation"
+                    >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Delete</span>
+                    </button>
+                </div>
+            </div>
+        );
+    };
+
     const getHighlightColor = (color?: HighlightColor): string => {
         return color ? HIGHLIGHT_PICKER_COLORS[color] : HIGHLIGHT_PICKER_COLORS.yellow;
     };
 
-    const currentItems = activeTab === 'bookmarks' ? bookmarks : highlights;
+    const currentItems = activeTab === 'bookmarks'
+        ? bookmarks
+        : activeTab === 'highlights'
+            ? highlights
+            : inkAnnotations;
     const emptyState = activeTab === 'bookmarks' ? (
         <div className="w-full flex flex-col items-center justify-center py-12 px-6 text-center">
             <div className="w-12 h-12 bg-[var(--color-background)] flex items-center justify-center mb-4 text-[color:var(--color-text-muted)]">
@@ -288,7 +394,7 @@ export function ReaderAnnotationsPanel({
                 Click the bookmark button in the toolbar to save your current page.
             </p>
         </div>
-    ) : (
+    ) : activeTab === 'highlights' ? (
         <div className="w-full flex flex-col items-center justify-center py-12 px-6 text-center">
             <div className="w-12 h-12 bg-[var(--color-background)] flex items-center justify-center mb-4 text-[color:var(--color-text-muted)]">
                 <Highlighter className="w-6 h-6" />
@@ -296,6 +402,16 @@ export function ReaderAnnotationsPanel({
             <h3 className="text-sm text-[color:var(--color-text-primary)] mb-1">No highlights yet</h3>
             <p className="w-full max-w-[17rem] text-xs text-[color:var(--color-text-muted)] leading-relaxed">
                 Select text and choose a color to highlight important passages.
+            </p>
+        </div>
+    ) : (
+        <div className="w-full flex flex-col items-center justify-center py-12 px-6 text-center">
+            <div className="w-12 h-12 bg-[var(--color-background)] flex items-center justify-center mb-4 text-[color:var(--color-text-muted)]">
+                <Pencil className="w-6 h-6" />
+            </div>
+            <h3 className="text-sm text-[color:var(--color-text-primary)] mb-1">No ink yet</h3>
+            <p className="w-full max-w-[17rem] text-xs text-[color:var(--color-text-muted)] leading-relaxed">
+                Use the Pen tool to draw a freehand annotation on the page.
             </p>
         </div>
     );
@@ -323,7 +439,7 @@ export function ReaderAnnotationsPanel({
                         </div>
                     )}
 
-                    <div className="grid grid-cols-2 gap-2 px-4 pb-3">
+                    <div className="grid grid-cols-3 gap-2 px-4 pb-3">
                         <button
                             onClick={() => setActiveTab('bookmarks')}
                             className={TAB_BUTTON_CLASS}
@@ -348,6 +464,18 @@ export function ReaderAnnotationsPanel({
                             </span>
                             <span className="[font-variant-numeric:tabular-nums] text-[10px]">{highlights.length}</span>
                         </button>
+                        <button
+                            onClick={() => setActiveTab('ink')}
+                            className={TAB_BUTTON_CLASS}
+                            data-active={activeTab === "ink"}
+                            aria-pressed={activeTab === "ink"}
+                        >
+                            <span className="inline-flex items-center gap-1.5">
+                                <Pencil className="w-3.5 h-3.5" />
+                                <span>Ink</span>
+                            </span>
+                            <span className="[font-variant-numeric:tabular-nums] text-[10px]">{inkAnnotations.length}</span>
+                        </button>
                     </div>
                 </div>
 
@@ -356,9 +484,11 @@ export function ReaderAnnotationsPanel({
                         emptyState
                     ) : (
                         <div className="space-y-2">
-                            {activeTab === 'bookmarks' 
+                            {activeTab === 'bookmarks'
                                 ? bookmarks.map(renderBookmarkItem)
-                                : highlights.map(renderHighlightItem)
+                                : activeTab === 'highlights'
+                                    ? highlights.map(renderHighlightItem)
+                                    : inkAnnotations.map(renderInkItem)
                             }
                         </div>
                     )}

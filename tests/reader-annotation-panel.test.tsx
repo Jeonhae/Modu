@@ -351,11 +351,14 @@ describe("annotation panel reader helpers", () => {
     expect(resolveAnnotationColorTarget("eraser", false)).toBe("none");
   });
 
-  it("pins reader chrome whenever the annotation panel is open", () => {
+  it("pins reader chrome whenever the annotation panel is open or drawing mode is active", () => {
     expect(isReaderChromeVisible(false, null, true)).toBe(true);
     expect(isReaderChromeVisible(false, null, false)).toBe(false);
     expect(isReaderChromeVisible(true, null, false)).toBe(true);
     expect(isReaderChromeVisible(false, "toc", false)).toBe(true);
+    expect(isReaderChromeVisible(false, null, false, true)).toBe(true);
+    expect(isReaderChromeVisible(false, null, false, false)).toBe(false);
+    expect(isReaderChromeVisible(true, null, false, true)).toBe(true);
   });
 
   it("enables fixed-layout page navigation only for PDF and comic formats", () => {

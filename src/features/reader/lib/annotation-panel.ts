@@ -80,13 +80,18 @@ export function applyAnnotationColorChange(
     handlers.onInkPreferencePersist?.(color);
 }
 
-/** The top bar and annotation panel stay pinned whenever the panel is open. */
+/**
+ * The top bar and annotation panel stay pinned whenever the panel is open, and
+ * drawing mode keeps reflowable bottom navigation available even if the panel
+ * closes.
+ */
 export function isReaderChromeVisible(
     showToolbar: boolean,
     activePanel: string | null,
     annotationPanelOpen: boolean,
+    drawingMode = false,
 ): boolean {
-    return showToolbar || activePanel !== null || annotationPanelOpen;
+    return showToolbar || activePanel !== null || annotationPanelOpen || drawingMode;
 }
 
 export function isAnnotationPanelPageNavigationEnabled(

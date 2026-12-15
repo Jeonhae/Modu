@@ -1,0 +1,578 @@
+// @vitest-environment jsdom
+import React, { act, useCallback, useMemo, useRef } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ReaderAnnotationsPanel } from "../src/features/reader/components/ReaderAnnotationsPanel";
+import {
+  useActiveDocumentAnnotations,
+  useInkEngineSync,
+} from "../src/features/reader/hooks/useReactiveDocumentAnnotations";
+import {
+  navigateToInkAnnotation,
+  removeAnnotationFromPanel,
+  resolveInkReaderNavigation,
+  type InkEngineHandle,
+} from "../src/features/reader/lib/ink-reader";
+import { useReaderAnnotationController } from "../src/features/reader/hooks/useReaderAnnotationController";
+import { FoliateEngine } from "../src/features/reader/engines/foliate-engine";
+import { isInkAnnotation } from "../src/core/lib/ink-annotation";
+import { useLibraryStore } from "../src/core/store";
+import type { Annotation, InkPayload } from "../src/core/types";
+
+const created = new Date(2026, 11, 15, 12, 0, 0);
+
+function makeInk(overrides: Partial<Annotation> & { id: string; bookId: string }): Annotation {
+  return {
+    referenceId: overrides.bookId,
+    type: "note",
+    location: "pdf:page:2",
+    selectedText: "Freehand annotation",
+    color: "blue",
+    chapterTitle: "Chapter 2",
+    pageNumber: 2,
+    createdAt: created,
+    ink: {
+      version: 1,
+      kind: "page",
+      color: "blue",
+      widthLevel: 2,
+      pageNumber: 2,
+      points: [{ x: 0.1, y: 0.2 }, { x: 0.3, y: 0.4 }],
+    },
+    ...overrides,
+  } as Annotation;
+}
+
+function makeReflowInk(overrides: Partial<Annotation> & { id: string; bookId: string }): Annotation {
+  const ink: InkPayload = {
+    version: 1,
+    kind: "reflow",
+    color: "blue",
+    widthLevel: 2,
+    sectionIndex: 1,
+    points: [{ kind: "text", cfi: "epubcfi(/6/4!/4/2,/1:2,/1:3)", dx: 1, dy: 2 }],
+  };
+  return makeInk({
+    location: "epubcfi(/6/4!/4/2,/1:0,/1:1)",
+    ink,
+    ...overrides,
+  });
+}
+
+function makeEngineSpies() {
+  const engine: InkEngineHandle & {
+    addInkAnnotation: ReturnType<typeof vi.fn>;
+    updateInkAnnotation: ReturnType<typeof vi.fn>;
+    removeInkAnnotation: ReturnType<typeof vi.fn>;
+  } = {
+    addInkAnnotation: vi.fn(async () => undefined),
+    updateInkAnnotation: vi.fn(async () => undefined),
+    removeInkAnnotation: vi.fn(async () => undefined),
+  };
+  return engine;
+}
+
+function tabButton(label: string): HTMLButtonElement {
+  const header = document.body.querySelector(".reader-panel-header");
+  const button = Array.from(header?.querySelectorAll<HTMLButtonElement>("button") ?? []).find(
+    (candidate) => candidate.textContent?.includes(label),
+  );
+  if (!button) throw new Error(`Missing tab button ${label}`);
+  return button;
+}
+
+function inkRows(): HTMLElement[] {
+  return Array.from(document.body.querySelectorAll<HTMLElement>("[data-ink-row]"));
+}
+
+interface LiveSyncHarnessProps {
+  activeDocId: string | null;
+  engine: InkEngineHandle;
+  enabled?: boolean;
+}
+
+function LiveSyncHarness({ activeDocId, engine, enabled = true }: LiveSyncHarnessProps) {
+  const annotations = useActiveDocumentAnnotations(activeDocId);
+  const engineRef = useRef<InkEngineHandle | null>(engine);
+  engineRef.current = engine;
+  useInkEngineSync({ activeDocId, annotations, enabled, engineRef });
+  return (
+    <>
+      <div data-reader-props>{annotations.map((annotation) => annotation.id).join(",")}</div>
+      <ReaderAnnotationsPanel
+        bookId={activeDocId ?? ""}
+        visible
+        onClose={() => undefined}
+        onNavigate={() => undefined}
+        onDelete={() => undefined}
+      />
+    </>
+  );
+}
+
+interface DeleteHistoryHarnessProps {
+  activeDocId: string;
+  isPdfFormat: boolean;
+  engine: InkEngineHandle;
+}
+
+function DeleteHistoryHarness({ activeDocId, isPdfFormat, engine }: DeleteHistoryHarnessProps) {
+  const annotations = useActiveDocumentAnnotations(activeDocId);
+  const engineRef = useRef<InkEngineHandle | null>(engine);
+  engineRef.current = engine;
+  useInkEngineSync({ activeDocId, annotations, enabled: !isPdfFormat, engineRef });
+
+  const addAnnotation = useLibraryStore((state) => state.addAnnotation);
+  const removeAnnotation = useLibraryStore((state) => state.removeAnnotation);
+  const restoreAnnotation = useLibraryStore((state) => state.restoreAnnotation);
+  const getBookAnnotations = useLibraryStore((state) => state.getBookAnnotations);
+
+  const applyInkAnnotationAdd = useCallback((annotation: Annotation) => {
+    addAnnotation(annotation);
+  }, [addAnnotation]);
+  const applyInkAnnotationRestore = useCallback((annotation: Annotation) => {
+    restoreAnnotation(annotation);
+  }, [restoreAnnotation]);
+  const applyInkAnnotationRemove = useCallback((annotationId: string) => {
+    removeAnnotation(annotationId);
+  }, [removeAnnotation]);
+
+  const historyActions = useMemo(() => ({
+    addAnnotation: applyInkAnnotationAdd,
+    restoreAnnotation: applyInkAnnotationRestore,
+    removeAnnotation: applyInkAnnotationRemove,
+  }), [applyInkAnnotationAdd, applyInkAnnotationRestore, applyInkAnnotationRemove]);
+
+  const controller = useReaderAnnotationController({ actions: historyActions });
+  const recordInkHistory = useCallback((operation: Parameters<typeof controller.pushOperation>[0]) => {
+    controller.pushOperation(operation);
+  }, [controller.pushOperation]);
+
+  const handlePdfRemove = useCallback((annotationId: string) => {
+    const existing = annotations.find((annotation) => annotation.id === annotationId);
+    if (existing && isInkAnnotation(existing)) {
+      recordInkHistory({ kind: "remove", annotation: existing });
+    }
+    removeAnnotation(annotationId);
+  }, [annotations, recordInkHistory, removeAnnotation]);
+
+  const handlePanelDelete = useCallback((annotationId: string) => {
+    removeAnnotationFromPanel({
+      annotationId,
+      annotations,
+      activeDocId,
+      isPdfFormat,
+      getBookAnnotations,
+      onPdfRemove: handlePdfRemove,
+      onTextRemove: (id) => removeAnnotation(id),
+      applyInkRemove: applyInkAnnotationRemove,
+      recordInkHistory,
+    });
+  }, [
+    activeDocId,
+    annotations,
+    applyInkAnnotationRemove,
+    getBookAnnotations,
+    handlePdfRemove,
+    isPdfFormat,
+    recordInkHistory,
+    removeAnnotation,
+  ]);
+
+  return (
+    <>
+      <ReaderAnnotationsPanel
+        bookId={activeDocId}
+        visible
+        onClose={() => undefined}
+        onNavigate={() => undefined}
+        onDelete={handlePanelDelete}
+      />
+      <button type="button" data-undo onClick={() => controller.undo()}>Test Undo</button>
+      <button type="button" data-redo onClick={() => controller.redo()}>Test Redo</button>
+      <span data-undo-depth>{controller.undoStackRef.current.length}</span>
+      <span data-redo-depth>{controller.redoStackRef.current.length}</span>
+    </>
+  );
+}
+
+let root: Root | null = null;
+let host: HTMLDivElement | null = null;
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  useLibraryStore.setState({ annotations: [], deletionTombstones: [] });
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root?.unmount());
+  host?.remove();
+  root = null;
+  host = null;
+  document.body.innerHTML = "";
+  useLibraryStore.setState({ annotations: [], deletionTombstones: [] });
+  vi.clearAllMocks();
+});
+
+describe("live reader annotation state for the active document", () => {
+  it("updates an open RSS article, its PDF/annotation props, panel list, and engine on add/update/remove without reopening", () => {
+    const engine = makeEngineSpies();
+    act(() => {
+      root?.render(<LiveSyncHarness activeDocId="rss:article-1" engine={engine} />);
+    });
+
+    const rssInk = makeReflowInk({
+      id: "rss-ink-1",
+      bookId: "rss:article-1",
+      chapterTitle: "RSS section",
+    });
+    act(() => {
+      useLibraryStore.getState().addAnnotation(rssInk);
+    });
+
+    expect(document.querySelector("[data-reader-props]")?.textContent).toBe("rss-ink-1");
+    expect(engine.addInkAnnotation).toHaveBeenCalledTimes(1);
+    expect(engine.addInkAnnotation).toHaveBeenCalledWith(rssInk);
+
+    act(() => tabButton("Ink").click());
+    expect(inkRows().map((row) => row.getAttribute("data-ink-row"))).toEqual(["rss-ink-1"]);
+    expect(inkRows()[0].textContent).toContain("RSS section");
+
+    const otherBookInk = makeInk({ id: "other-book-ink", bookId: "other-book" });
+    act(() => {
+      useLibraryStore.getState().addAnnotation(otherBookInk);
+    });
+    expect(engine.addInkAnnotation).toHaveBeenCalledTimes(1);
+    expect(document.querySelector("[data-reader-props]")?.textContent).toBe("rss-ink-1");
+
+    const updatedPayload: InkPayload = {
+      version: 1,
+      kind: "reflow",
+      color: "red",
+      widthLevel: 3,
+      sectionIndex: 1,
+      points: [{ kind: "text", cfi: "epubcfi(/6/4!/4/2,/1:4,/1:5)", dx: 1, dy: 2 }],
+    };
+    act(() => {
+      useLibraryStore.getState().updateAnnotation("rss-ink-1", {
+        chapterTitle: "Updated article section",
+        color: "red",
+        ink: updatedPayload,
+      });
+    });
+    expect(engine.updateInkAnnotation).toHaveBeenCalledTimes(1);
+    expect(engine.updateInkAnnotation).toHaveBeenCalledWith(expect.objectContaining({
+      id: "rss-ink-1",
+      chapterTitle: "Updated article section",
+      ink: updatedPayload,
+    }));
+    expect(inkRows()[0].textContent).toContain("Updated article section");
+    expect(inkRows()[0].getAttribute("data-ink-color")).toBe("red");
+
+    act(() => {
+      useLibraryStore.getState().removeAnnotation("rss-ink-1");
+    });
+    expect(engine.removeInkAnnotation).toHaveBeenCalledTimes(1);
+    expect(engine.removeInkAnnotation).toHaveBeenCalledWith("rss-ink-1");
+    expect(document.querySelector("[data-reader-props]")?.textContent).toBe("");
+    expect(inkRows()).toHaveLength(0);
+  });
+
+  it("applies incoming store replacements for an open book as incremental ink updates", () => {
+    const initial = makeInk({ id: "book-ink-1", bookId: "book-1", chapterTitle: "Chapter 1" });
+    useLibraryStore.setState({ annotations: [initial] });
+    const engine = makeEngineSpies();
+    act(() => {
+      root?.render(<LiveSyncHarness activeDocId="book-1" engine={engine} />);
+    });
+    engine.addInkAnnotation.mockClear();
+    act(() => tabButton("Ink").click());
+
+    const remote = makeInk({
+      id: "remote-ink-1",
+      bookId: "book-1",
+      chapterTitle: "Remote chapter",
+      color: "purple",
+    });
+    act(() => {
+      useLibraryStore.setState((state) => ({
+        annotations: [...state.annotations, remote],
+      }));
+    });
+    expect(engine.addInkAnnotation).toHaveBeenCalledTimes(1);
+    expect(engine.addInkAnnotation).toHaveBeenCalledWith(remote);
+    expect(document.querySelector("[data-reader-props]")?.textContent).toBe("book-ink-1,remote-ink-1");
+    expect(inkRows().map((row) => row.getAttribute("data-ink-row"))).toEqual([
+      "book-ink-1",
+      "remote-ink-1",
+    ]);
+
+    const remoteUpdated = {
+      ...remote,
+      chapterTitle: "Remote chapter edited",
+      color: "green",
+    } as Annotation;
+    act(() => {
+      useLibraryStore.setState((state) => ({
+        annotations: state.annotations.map((annotation) => (
+          annotation.id === remoteUpdated.id ? remoteUpdated : annotation
+        )),
+      }));
+    });
+    expect(engine.updateInkAnnotation).toHaveBeenCalledTimes(1);
+    expect(engine.updateInkAnnotation).toHaveBeenCalledWith(remoteUpdated);
+    expect(inkRows()[1].textContent).toContain("Remote chapter edited");
+
+    act(() => {
+      useLibraryStore.setState((state) => ({
+        annotations: state.annotations.filter((annotation) => annotation.id !== "remote-ink-1"),
+      }));
+    });
+    expect(engine.removeInkAnnotation).toHaveBeenCalledTimes(1);
+    expect(engine.removeInkAnnotation).toHaveBeenCalledWith("remote-ink-1");
+    expect(inkRows().map((row) => row.getAttribute("data-ink-row"))).toEqual(["book-ink-1"]);
+  });
+
+  it("switches the reactive slice when activeDocId changes to another document", () => {
+    const bookInk = makeInk({ id: "book-ink-1", bookId: "book-1" });
+    const rssInk = makeReflowInk({ id: "rss-ink-1", bookId: "rss:article-1" });
+    useLibraryStore.setState({ annotations: [bookInk, rssInk] });
+    const engine = makeEngineSpies();
+
+    act(() => {
+      root?.render(<LiveSyncHarness activeDocId="book-1" engine={engine} />);
+    });
+    expect(document.querySelector("[data-reader-props]")?.textContent).toBe("book-ink-1");
+
+    act(() => {
+      root?.render(<LiveSyncHarness activeDocId="rss:article-1" engine={engine} />);
+    });
+    expect(document.querySelector("[data-reader-props]")?.textContent).toBe("rss-ink-1");
+
+    engine.addInkAnnotation.mockClear();
+    const nextRssInk = makeReflowInk({ id: "rss-ink-2", bookId: "rss:article-1" });
+    act(() => {
+      useLibraryStore.getState().addAnnotation(nextRssInk);
+    });
+    expect(document.querySelector("[data-reader-props]")?.textContent).toBe("rss-ink-1,rss-ink-2");
+    expect(engine.addInkAnnotation).toHaveBeenCalledTimes(1);
+    expect(engine.addInkAnnotation).toHaveBeenCalledWith(nextRssInk);
+  });
+});
+
+describe("panel ink deletion and session history", () => {
+  it("records one remove operation for non-PDF ink and restores through restoreAnnotation on Undo", () => {
+    const ink = makeInk({ id: "stroke-1", bookId: "book-1" });
+    useLibraryStore.setState({ annotations: [ink], deletionTombstones: [] });
+    const engine = makeEngineSpies();
+    act(() => {
+      root?.render(<DeleteHistoryHarness activeDocId="book-1" isPdfFormat={false} engine={engine} />);
+    });
+    engine.addInkAnnotation.mockClear();
+    act(() => tabButton("Ink").click());
+
+    const deleteButton = inkRows()[0].querySelector<HTMLButtonElement>('button[aria-label="Delete ink annotation"]');
+    act(() => deleteButton?.click());
+
+    expect(useLibraryStore.getState().annotations.some((annotation) => annotation.id === "stroke-1")).toBe(false);
+    const tombstone = useLibraryStore.getState().deletionTombstones.find(
+      (entry) => entry.entityType === "annotation" && entry.entityId === "stroke-1",
+    );
+    expect(tombstone).toBeTruthy();
+    expect(engine.removeInkAnnotation).toHaveBeenCalledTimes(1);
+    expect(engine.removeInkAnnotation).toHaveBeenCalledWith("stroke-1");
+    expect(document.querySelector("[data-undo-depth]")?.textContent).toBe("1");
+    expect(document.querySelector("[data-redo-depth]")?.textContent).toBe("0");
+    expect(inkRows()).toHaveLength(0);
+
+    act(() => document.querySelector<HTMLButtonElement>("[data-undo]")?.click());
+    const restored = useLibraryStore.getState().annotations.find((annotation) => annotation.id === "stroke-1");
+    expect(restored).toBeTruthy();
+    expect(restored?.ink).toEqual(ink.ink);
+    expect(new Date(restored!.updatedAt!).getTime()).toBeGreaterThan(new Date(tombstone!.deletedAt).getTime());
+    expect(useLibraryStore.getState().deletionTombstones.some((entry) => entry.entityId === "stroke-1")).toBe(false);
+    expect(engine.addInkAnnotation).toHaveBeenCalledTimes(1);
+    expect(engine.addInkAnnotation).toHaveBeenCalledWith(expect.objectContaining({ id: "stroke-1" }));
+    expect(document.querySelector("[data-undo-depth]")?.textContent).toBe("0");
+    expect(document.querySelector("[data-redo-depth]")?.textContent).toBe("1");
+    expect(inkRows().map((row) => row.getAttribute("data-ink-row"))).toEqual(["stroke-1"]);
+
+    act(() => document.querySelector<HTMLButtonElement>("[data-redo]")?.click());
+    expect(useLibraryStore.getState().annotations.some((annotation) => annotation.id === "stroke-1")).toBe(false);
+    expect(engine.removeInkAnnotation).toHaveBeenCalledTimes(2);
+    expect(document.querySelector("[data-undo-depth]")?.textContent).toBe("1");
+  });
+
+  it("records one remove operation for PDF ink through the PDF removal path", () => {
+    const ink = makeInk({ id: "pdf-stroke-1", bookId: "book-1" });
+    useLibraryStore.setState({ annotations: [ink], deletionTombstones: [] });
+    const engine = makeEngineSpies();
+    act(() => {
+      root?.render(<DeleteHistoryHarness activeDocId="book-1" isPdfFormat engine={engine} />);
+    });
+    act(() => tabButton("Ink").click());
+    const deleteButton = inkRows()[0].querySelector<HTMLButtonElement>('button[aria-label="Delete ink annotation"]');
+    act(() => deleteButton?.click());
+
+    expect(useLibraryStore.getState().annotations.some((annotation) => annotation.id === "pdf-stroke-1")).toBe(false);
+    expect(engine.removeInkAnnotation).not.toHaveBeenCalled();
+    expect(document.querySelector("[data-undo-depth]")?.textContent).toBe("1");
+    expect(document.querySelector("[data-redo-depth]")?.textContent).toBe("0");
+
+    act(() => document.querySelector<HTMLButtonElement>("[data-undo]")?.click());
+    expect(useLibraryStore.getState().annotations.some((annotation) => annotation.id === "pdf-stroke-1")).toBe(true);
+    expect(document.querySelector("[data-undo-depth]")?.textContent).toBe("0");
+  });
+});
+
+describe("dedicated ink navigation", () => {
+  const pageInk = makeInk({ id: "page-ink", bookId: "book-1", pageNumber: 2 });
+  const legacyDrawing = {
+    ...pageInk,
+    id: "legacy-page-ink",
+    ink: undefined,
+    pdfAnnotationType: "drawing",
+    drawingData: "[{\"x\":10,\"y\":20}]",
+    pageNumber: 5,
+  } as unknown as Annotation;
+  const reflowInk = makeReflowInk({ id: "reflow-ink", bookId: "book-1" });
+
+  it("resolves PDF page ink and legacy PDF drawings to their page", () => {
+    expect(resolveInkReaderNavigation(pageInk, true)).toEqual({ kind: "pdf-page", pageNumber: 2 });
+    expect(resolveInkReaderNavigation(legacyDrawing, true)).toEqual({ kind: "pdf-page", pageNumber: 5 });
+  });
+
+  it("routes PDF page ink to goToPage and reflow/comic ink to goToInkAnnotation without any search fallback", async () => {
+    const pdfGoToPage = vi.fn();
+    const viewportGoToInkAnnotation = vi.fn(async () => undefined);
+
+    await expect(navigateToInkAnnotation(pageInk, {
+      isPdfFormat: true,
+      pdfGoToPage,
+      viewportGoToInkAnnotation,
+    })).resolves.toBe(true);
+    expect(pdfGoToPage).toHaveBeenCalledWith(2);
+    expect(viewportGoToInkAnnotation).not.toHaveBeenCalled();
+
+    await expect(navigateToInkAnnotation(reflowInk, {
+      isPdfFormat: false,
+      pdfGoToPage,
+      viewportGoToInkAnnotation,
+    })).resolves.toBe(true);
+    expect(viewportGoToInkAnnotation).toHaveBeenCalledWith(reflowInk);
+
+    const comicInk = makeInk({
+      id: "comic-ink",
+      bookId: "book-1",
+      location: "comic:page:7",
+      ink: {
+        version: 1,
+        kind: "page",
+        color: "blue",
+        widthLevel: 2,
+        pageNumber: 7,
+        points: [{ x: 0.25, y: 0.75 }],
+      },
+    });
+    await expect(navigateToInkAnnotation(comicInk, {
+      isPdfFormat: false,
+      pdfGoToPage,
+      viewportGoToInkAnnotation,
+    })).resolves.toBe(true);
+    expect(viewportGoToInkAnnotation).toHaveBeenCalledWith(comicInk);
+    expect(pdfGoToPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("handles malformed ink without falling back and leaves non-ink annotations to text navigation", async () => {
+    const malformed = { ...pageInk, id: "malformed", location: "epubcfi(/6/2)", ink: { version: 99 } } as unknown as Annotation;
+    expect(resolveInkReaderNavigation(malformed, false)).toEqual({ kind: "none" });
+    expect(resolveInkReaderNavigation(malformed, true)).toEqual({ kind: "none" });
+
+    const pdfGoToPage = vi.fn();
+    const viewportGoToInkAnnotation = vi.fn(async () => undefined);
+    await expect(navigateToInkAnnotation(malformed, {
+      isPdfFormat: false,
+      pdfGoToPage,
+      viewportGoToInkAnnotation,
+    })).resolves.toBe(true);
+    expect(pdfGoToPage).not.toHaveBeenCalled();
+    expect(viewportGoToInkAnnotation).not.toHaveBeenCalled();
+
+    const textHighlight = {
+      ...pageInk,
+      id: "text-highlight",
+      type: "highlight",
+      ink: undefined,
+    } as Annotation;
+    await expect(navigateToInkAnnotation(textHighlight, {
+      isPdfFormat: false,
+      pdfGoToPage,
+      viewportGoToInkAnnotation,
+    })).resolves.toBe(false);
+    expect(viewportGoToInkAnnotation).not.toHaveBeenCalled();
+  });
+
+  it("FoliateEngine maintains ink incrementally and navigates ink anchors without placeholder text search", async () => {
+    const engine = new FoliateEngine({});
+    const view = {
+      goTo: vi.fn(async () => undefined),
+      search: vi.fn(() => {
+        throw new Error("placeholder text search must not run for ink");
+      }),
+    };
+    Object.assign(engine as object, { view, book: {} });
+
+    await engine.addInkAnnotation(pageInk);
+    await engine.addInkAnnotation({ ...pageInk, id: "text-only", ink: undefined, pdfAnnotationType: undefined } as Annotation);
+    expect(engine.getInkAnnotations().map((annotation) => annotation.id)).toEqual(["page-ink"]);
+
+    const updatedPageInk = { ...pageInk, color: "green" } as Annotation;
+    await engine.updateInkAnnotation(updatedPageInk);
+    expect(engine.getInkAnnotations()).toEqual([updatedPageInk]);
+
+    await engine.goToInkAnnotation(reflowInk);
+    expect(view.goTo).toHaveBeenLastCalledWith("epubcfi(/6/4!/4/2,/1:2,/1:3)");
+
+    const sectionInk = makeReflowInk({
+      id: "section-ink",
+      bookId: "book-1",
+      ink: {
+        version: 1,
+        kind: "reflow",
+        color: "blue",
+        widthLevel: 2,
+        sectionIndex: 5,
+        points: [{ kind: "section", fx: 0.5, fy: 0.5 }],
+      },
+    });
+    await engine.goToInkAnnotation(sectionInk);
+    expect(view.goTo).toHaveBeenLastCalledWith({ index: 5, fraction: 0 });
+
+    const comicInk = makeInk({
+      id: "comic-page-ink",
+      bookId: "book-1",
+      ink: {
+        version: 1,
+        kind: "page",
+        color: "blue",
+        widthLevel: 2,
+        pageNumber: 7,
+        points: [{ x: 0.25, y: 0.75 }],
+      },
+    });
+    await engine.goToInkAnnotation(comicInk);
+    expect(view.goTo).toHaveBeenLastCalledWith(6);
+
+    const callsBeforeMalformed = view.goTo.mock.calls.length;
+    const malformed = { ...pageInk, id: "bad-ink", ink: { version: 99 } } as unknown as Annotation;
+    await engine.goToInkAnnotation(malformed);
+    expect(view.goTo).toHaveBeenCalledTimes(callsBeforeMalformed);
+    expect(view.search).not.toHaveBeenCalled();
+
+    await engine.removeInkAnnotation("page-ink");
+    expect(engine.getInkAnnotations().some((annotation) => annotation.id === "page-ink")).toBe(false);
+  });
+});

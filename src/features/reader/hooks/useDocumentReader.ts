@@ -55,8 +55,12 @@ export interface UseDocumentReaderReturn {
     addHighlight: (cfi: string, text: string, color: HighlightColor) => Promise<Annotation>;
     addAnnotation: (annotation: Annotation) => Promise<void>;
     removeHighlight: (id: string) => Promise<void>;
+    addInkAnnotation: (annotation: Annotation) => Promise<void>;
+    removeInkAnnotation: (id: string) => Promise<void>;
+    updateInkAnnotation: (annotation: Annotation) => Promise<void>;
     loadAnnotations: (annotations: Annotation[]) => Promise<void>;
     goToAnnotation: (annotation: Annotation) => Promise<void>;
+    goToInkAnnotation: (annotation: Annotation) => Promise<void>;
     
     getSelection: () => { text: string; cfi: string } | null;
     clearSelection: () => void;
@@ -349,6 +353,18 @@ export function useDocumentReader(options: UseDocumentReaderOptions = {}): UseDo
         setDataState(prev => ({ ...prev, annotations: engine.getAnnotations() }));
     }, []);
 
+    const addInkAnnotation = useCallback(async (annotation: Annotation) => {
+        await engineRef.current?.addInkAnnotation(annotation);
+    }, []);
+
+    const removeInkAnnotation = useCallback(async (id: string) => {
+        await engineRef.current?.removeInkAnnotation(id);
+    }, []);
+
+    const updateInkAnnotation = useCallback(async (annotation: Annotation) => {
+        await engineRef.current?.updateInkAnnotation(annotation);
+    }, []);
+
     const loadAnnotations = useCallback(async (annotations: Annotation[]) => {
         const engine = engineRef.current;
         if (!engine) return;
@@ -359,6 +375,10 @@ export function useDocumentReader(options: UseDocumentReaderOptions = {}): UseDo
 
     const goToAnnotation = useCallback(async (annotation: Annotation) => {
         await engineRef.current?.goToAnnotation(annotation);
+    }, []);
+
+    const goToInkAnnotation = useCallback(async (annotation: Annotation) => {
+        await engineRef.current?.goToInkAnnotation(annotation);
     }, []);
 
     const getSelection = useCallback(() => {
@@ -473,8 +493,12 @@ export function useDocumentReader(options: UseDocumentReaderOptions = {}): UseDo
         addHighlight,
         addAnnotation,
         removeHighlight,
+        addInkAnnotation,
+        removeInkAnnotation,
+        updateInkAnnotation,
         loadAnnotations,
         goToAnnotation,
+        goToInkAnnotation,
         getSelection,
         clearSelection,
         getVisibleTextForTts,
@@ -514,8 +538,12 @@ export function useDocumentReader(options: UseDocumentReaderOptions = {}): UseDo
         addHighlight,
         addAnnotation,
         removeHighlight,
+        addInkAnnotation,
+        removeInkAnnotation,
+        updateInkAnnotation,
         loadAnnotations,
         goToAnnotation,
+        goToInkAnnotation,
         getSelection,
         clearSelection,
         getVisibleTextForTts,
