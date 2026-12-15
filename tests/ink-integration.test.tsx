@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React, { act, useCallback, useEffect, useMemo, useRef } from "react";
+import { act, useCallback, useEffect, useMemo, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -338,6 +338,9 @@ describe("reader ink end-to-end flow", () => {
             width: 3,
             points: [{ x: 10, y: 20 }, { x: 50, y: 20 }],
         });
+        // The engine seeds the just-drawn stroke locally; the store roundtrip
+        // must not draw a duplicate copy of it.
+        expect(mock.addInk.mock.calls.filter(([key]) => key === strokeId)).toHaveLength(1);
         expect(document.querySelector("[data-undo-depth]")?.textContent).toBe("1");
 
         // The annotation panel lists the live stroke in its Ink tab and Jump
@@ -401,5 +404,42 @@ describe("reader ink end-to-end flow", () => {
         expect(inkRows()).toHaveLength(0);
         expect(document.querySelector("[data-undo-depth]")?.textContent).toBe("2");
         expect(document.querySelector("[data-redo-depth]")?.textContent).toBe("0");
+
+        // A separate store-only add (no engine local stroke) also reaches the
+        // renderer and panel through reactive sync.
+        const externalInk: Annotation = {
+            id: "external-ink",
+            bookId: "book-1",
+            referenceId: "book-1",
+            type: "note",
+            location: "epubcfi(/6/2!/4/2)",
+            selectedText: INK_PLACEHOLDER_TEXT,
+            color: "orange",
+            createdAt: new Date("2026-12-15T12:01:00.000Z"),
+            updatedAt: new Date("2026-12-15T12:01:00.000Z"),
+            ink: {
+                version: 1,
+                kind: "reflow",
+                color: "orange",
+                widthLevel: 3,
+                sectionIndex: 0,
+                points: [
+                    { kind: "block", locator: "epubcfi(/6/2!/4/2)", dx: 120, dy: 60 },
+                    { kind: "block", locator: "epubcfi(/6/2!/4/2)", dx: 180, dy: 60 },
+                ],
+            },
+        };
+        act(() => {
+            useLibraryStore.getState().addAnnotation(externalInk);
+        });
+        expect(engine.getInkAnnotations().map((annotation) => annotation.id)).toEqual(["external-ink"]);
+        expect(mock.addInk.mock.calls.filter(([key]) => key === "external-ink")).toHaveLength(1);
+        expect(mock.strokes.get("external-ink")).toMatchObject({
+            color: getHighlightSolidColor("orange"),
+            width: 5,
+            points: [{ x: 120, y: 60 }, { x: 180, y: 60 }],
+        });
+        expect(inkRows().map((row) => row.getAttribute("data-ink-row"))).toEqual(["external-ink"]);
+        expect(inkRows()[0]!.getAttribute("data-ink-color")).toBe("orange");
     });
 });

@@ -27,7 +27,7 @@ Each book file starts with front matter (title, author, number of highlights and
 
 Things to know:
 
-- Only highlights and notes are exported. Bookmarks are not.
+- Only text highlights and notes are exported. Bookmarks and freehand ink are not.
 - Books with no highlights get no file.
 - Highlights from RSS articles are included.
 - Theorem rewrites only files whose content changed, so your notes app and any sync tool are not disturbed by needless writes.

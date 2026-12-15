@@ -310,25 +310,30 @@ payloads and unknown fields), and an older backup without ink restores cleanly.
 
 Erasing or deleting an ink entry removes the annotation and records a deletion
 tombstone / annotation-group deletion marker (`deleted` map or `tomb:` entry).
-Merges compare the record's change time (`updatedAt`, falling back to
-`createdAt`) with the tombstone's `deletedAt` in Rust group resolution, the
-native SQLite merge, TypeScript merges and hydration. A record strictly newer
-than its tombstone (an Undo restore or a later edit) supersedes and prunes the
-local annotation tombstone; an equal timestamp loses to the deletion (deletion
-wins ties). Undo restoration (`restoreAnnotation`) reuses the original
-annotation id and sets `updatedAt = max(now, deletedAt + 1 ms)` so a
-same-millisecond undo is strictly newer, cancels pending debounced tombstone
-writes, and prunes the local tombstone.
+Rust group resolution compares the record's `record_meta`/`stamp_of` timestamp
+(the newest timestamp field the record carries, such as `updatedAt` or
+`createdAt`; see Provision above) with the tombstone's `deletedAt`, while the
+native SQLite merge and TypeScript merges/hydration compare `updatedAt` with a
+fallback to `createdAt` against `deletedAt`. A record strictly newer than its
+tombstone (an Undo restore or a later edit) supersedes and prunes the local
+annotation tombstone; an equal timestamp loses to the deletion (deletion wins
+ties). Undo restoration (`restoreAnnotation`) reuses the original annotation id
+and sets `updatedAt = max(now, deletedAt + 1 ms)` so a same-millisecond undo is
+strictly newer, cancels pending debounced tombstone writes, and prunes the
+local tombstone.
 
 The retention sentinel `purgedTombstonesKey` starts as `null` ("never purged")
 and resets to `null` whenever a tombstone is removed (undo, prune or peer
 merge). Provisioning therefore runs doc purge/retention once even when the
-tombstone set is empty, removing a superseded `tomb:` entry from this device's
-docs and retaining only live annotation tombstones. `docs_purge_entities`
-leaves iroh-docs' empty-entry deletion marker behind, so a device returning
-later still learns of the deletion. Restoring an undone record also makes it
-newer than old doc deletion sentinels, so stale provisioning does not re-delete
-or resurrect it.
+tombstone set is empty: `docs_retain_own_entries` removes superseded `tomb:`
+entries from this device's docs and keeps every live `tomb:` entry across all
+entity types (not only annotations). Separately, `docs_purge_entities` removes
+this device's item entries for every tombstoned entity and turns records in
+annotation groups into deletion markers; removed single item entries appear as
+iroh-docs empty entries, so a device returning later still learns of the
+deletion, while annotation groups are marked rather than emptied. Restoring an
+undone record also makes it newer than old doc deletion sentinels, so stale
+provisioning does not re-delete or resurrect it.
 
 ## Reading rhythm extension (protocol 4)
 

@@ -10,7 +10,7 @@ Three annotation types share a single data model:
 | `note` | A standalone note (or attached to a highlight). |
 | `bookmark` | A saved position with a label. No text selection. |
 
-Freehand ink is a separate ink category carried by these records. Reflowable, comic and PDF ink records use the `note` envelope with placeholder `selectedText` and an optional versioned `ink` payload; legacy PDF drawings use the `note` envelope with `pdfAnnotationType: "drawing"` and `drawingData`. Shared `isInkAnnotation` / `isTextAnnotation` predicates keep ink out of every text-only surface (`annotationsByLocation`, selection merge, Daily Review, Workbench text cards, statistics, share text and Markdown export).
+Freehand ink is a separate ink category carried by these records. Reflowable, comic and PDF ink records use the `note` envelope with placeholder `selectedText` and an optional versioned `ink` payload; new PDF ink also retains the dual-written legacy `pdfAnnotationType: "drawing"` / `drawingData` fields (alongside `color`, `strokeWidth`, `pageNumber` and `location`) for older clients, while legacy PDF drawings lack the `ink` payload. Shared `isInkAnnotation` / `isTextAnnotation` predicates keep ink out of every text-only surface (`annotationsByLocation`, selection merge, Daily Review, Workbench text cards, statistics, share text and Markdown export).
 
 ## Data Model
 
