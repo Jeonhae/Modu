@@ -31,6 +31,7 @@ import type {
     DocLocation,
     DocMetadata,
     HighlightColor,
+    InkWidthLevel,
     PdfZoomMode,
     ReaderSettings as ReaderSettingsState,
     TocItem,
@@ -52,10 +53,16 @@ import { HighlightColorPicker } from "./components/highlights/HighlightColorPick
 import { NoteEditor } from "./components/highlights/NoteEditor";
 const PDFReader = lazy(() => import("./components/PDFReader"));
 import { useReaderFullscreen, useToolbarHeight } from "./hooks";
+import {
+    isInkShortcutEditableTarget,
+    useReaderAnnotationController,
+    type InkHistoryActions,
+    type ReaderAnnotationTool,
+} from "./hooks/useReaderAnnotationController";
 import { PdfSelectionBubble } from "./components/PdfSelectionBubble";
 import type { PDFJsEngineRef } from "./engines/pdfjs-engine";
 import type { ReaderViewportHandle } from "./components/ReaderViewport";
-import { PDFFloatingToolbar } from "./components/PDFFloatingToolbar";
+import { ReaderAnnotationPanel } from "./components/ReaderAnnotationPanel";
 import { registerShortcuts } from "../../core/lib/keyboard-shortcuts";
 import { immersionPlayer } from "./audio/ImmersionPlayer";
 import { toast } from "sonner";
@@ -66,6 +73,13 @@ import { SpeedReader } from "./components/SpeedReader";
 import { resumeDecision } from "./lib/resume-progress";
 import { immersionSource, immersionUsesTts } from "./lib/immersion-source";
 import { buildAnnotationsByLocation, resolveTextAnnotationAtLocation } from "./lib/annotation-index";
+import { INK_WIDTH_VALUES, isInkAnnotation } from "../../core/lib/ink-annotation";
+import {
+    isReaderChromeVisible,
+    mapAnnotationToolToPdfMode,
+    resolveAndroidBackAction,
+    resolveAnnotationColorTarget,
+} from "./lib/annotation-panel";
 import {
     clampReaderZoomByFlow,
     DEFAULT_PDF_ZOOM,
@@ -73,7 +87,6 @@ import {
     isSyntheticSectionLocation,
     MIN_PAGED_READER_ZOOM,
     MOBILE_READER_MEDIA_QUERY,
-    PDF_BRUSH_WIDTH,
     PDF_STATE_SAVE_DEBOUNCE_MS,
     PDF_ZOOM_PERSIST_PRECISION,
     type PendingProgressUpdate,
@@ -103,6 +116,7 @@ const BookReaderPage = memo(function BookReaderPage() {
     const markBookCompleted = useLibraryStore((state) => state.markBookCompleted);
     const addAnnotation = useLibraryStore((state) => state.addAnnotation);
     const removeAnnotation = useLibraryStore((state) => state.removeAnnotation);
+    const restoreAnnotation = useLibraryStore((state) => state.restoreAnnotation);
     const getBookAnnotations = useLibraryStore((state) => state.getBookAnnotations);
     const updateAnnotation = useLibraryStore((state) => state.updateAnnotation);
     const lookupTerm = useVocabularyStore((state) => state.lookupTerm);
@@ -141,12 +155,7 @@ const BookReaderPage = memo(function BookReaderPage() {
     const [resolvedPdfPath, setResolvedPdfPath] = useState("");
     const [resolvedNativePath, setResolvedNativePath] = useState("");
     const [isPresentationFullscreen, setIsPresentationFullscreen] = useState(false);
-    const [pdfAnnotationMode, setPdfAnnotationMode] = useState<'none' | 'highlight' | 'pen' | 'text' | 'erase'>('none');
     const [pdfHighlightColor, setPdfHighlightColor] = useState<HighlightColor>("yellow");
-    const [pdfBrushColor, setPdfBrushColor] = useState<HighlightColor>("blue");
-    // Stroke width is not user-adjustable in the PDF toolbar yet; the setter it
-    // used to be fed by was discarded, so this is a constant rather than state.
-    const pdfBrushWidth = PDF_BRUSH_WIDTH;
     const [pdfHasOutline, setPdfHasOutline] = useState(false);
 
     const pageTurnWordTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -205,6 +214,7 @@ const BookReaderPage = memo(function BookReaderPage() {
     const [showToolbar, setShowToolbar] = useState(true);
     type ReaderPanel = 'toc' | 'settings' | 'bookmarks' | 'search' | 'info' | 'menu' | null;
     const [activePanel, setActivePanel] = useState<ReaderPanel>(null);
+    const [annotations, setAnnotations] = useState<Annotation[]>([]);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [loadAttempt, setLoadAttempt] = useState(0);
     const [downloadProgress, setDownloadProgress] = useState<{
@@ -260,9 +270,52 @@ const BookReaderPage = memo(function BookReaderPage() {
         }
     }, []);
 
+    const handleInkAnnotationAdd = useCallback((annotation: Annotation) => {
+        addAnnotation(annotation);
+        setAnnotations((previous) => {
+            const existingIndex = previous.findIndex((current) => current.id === annotation.id);
+            if (existingIndex === -1) return [...previous, annotation];
+            const next = [...previous];
+            next[existingIndex] = annotation;
+            return next;
+        });
+    }, [addAnnotation]);
+
+    const handleInkAnnotationRestore = useCallback((annotation: Annotation) => {
+        restoreAnnotation(annotation);
+        const restored = useLibraryStore.getState().annotations.find((current) => current.id === annotation.id) ?? annotation;
+        setAnnotations((previous) => [
+            ...previous.filter((current) => current.id !== annotation.id),
+            restored,
+        ]);
+    }, [restoreAnnotation]);
+
+    const handleInkAnnotationRemove = useCallback((annotationId: string) => {
+        removeAnnotation(annotationId);
+        setAnnotations((previous) => previous.filter((current) => current.id !== annotationId));
+    }, [removeAnnotation]);
+
+    const inkHistoryActions = useMemo<InkHistoryActions>(() => ({
+        addAnnotation: handleInkAnnotationAdd,
+        restoreAnnotation: handleInkAnnotationRestore,
+        removeAnnotation: handleInkAnnotationRemove,
+    }), [handleInkAnnotationAdd, handleInkAnnotationRestore, handleInkAnnotationRemove]);
+
+    const annotationController = useReaderAnnotationController({
+        inkColor: settings.readerSettings.inkColor,
+        inkWidth: settings.readerSettings.inkWidth,
+        actions: inkHistoryActions,
+    });
+
+    useEffect(() => {
+        annotationController.clearHistory();
+        annotationController.closePanel();
+    }, [activeDocId, annotationController.clearHistory, annotationController.closePanel]);
+
     const togglePanel = useCallback((panel: ReaderPanel) => {
+        annotationController.closePanel();
         setActivePanel(current => current === panel ? null : panel);
-    }, []);
+    }, [annotationController.closePanel]);
 
     // Get current book format
     const currentBook = currentBookId ? getBook(currentBookId) : null;
@@ -302,6 +355,10 @@ const BookReaderPage = memo(function BookReaderPage() {
     }, [immersionMode, audioTrack, mediaOverlay]);
 
     const isPdfFormat = currentBook?.format === 'pdf';
+    const pdfAnnotationMode = useMemo(
+        () => mapAnnotationToolToPdfMode(annotationController.activeTool, isPdfFormat),
+        [annotationController.activeTool, isPdfFormat],
+    );
 
     const effectiveReaderSettings = useMemo<ReaderSettingsState>(() => {
         if (isPdfFormat) {
@@ -692,10 +749,11 @@ const BookReaderPage = memo(function BookReaderPage() {
         presentationRestoreRef.current = { mode: engine.getPresentationMode(), zoom: engine.getZoom() };
         engine.setPresentationMode('paged');
         engine.zoomFitPage();
+        annotationController.closePanel();
         setActivePanel(null);
         setShowToolbar(false);
         setIsPresentationFullscreen(true);
-    }, []);
+    }, [annotationController.closePanel]);
 
     const renderPdfThumbnail = useCallback(
         async (pageNumber: number, cssWidth: number, signal: AbortSignal) =>
@@ -1170,7 +1228,59 @@ const BookReaderPage = memo(function BookReaderPage() {
         setPdfZoomMode(mode);
     }, []);
 
-    const shouldShowReaderChrome = showToolbar || activePanel !== null;
+    const handleAnnotationToolChange = useCallback((tool: ReaderAnnotationTool) => {
+        if (!isPdfFormat && (tool === "highlight" || tool === "text")) {
+            return;
+        }
+        annotationController.selectTool(tool);
+    }, [annotationController.selectTool, isPdfFormat]);
+
+    const handleAnnotationColorChange = useCallback((color: HighlightColor) => {
+        const target = resolveAnnotationColorTarget(annotationController.activeTool, isPdfFormat);
+        if (target === "none") return;
+        if (target === "highlight") {
+            setPdfHighlightColor(color);
+            return;
+        }
+        annotationController.setInkColor(color);
+        updateReaderSettings({ inkColor: color });
+    }, [annotationController.activeTool, annotationController.setInkColor, isPdfFormat, updateReaderSettings]);
+
+    const handleAnnotationWidthChange = useCallback((width: InkWidthLevel) => {
+        annotationController.setInkWidth(width);
+        updateReaderSettings({ inkWidth: width });
+    }, [annotationController.setInkWidth, updateReaderSettings]);
+
+    const handleToggleAnnotationPanel = useCallback(() => {
+        if (annotationController.panelOpen) {
+            annotationController.closePanel();
+            return;
+        }
+        setActivePanel(null);
+        annotationController.openPanel();
+    }, [annotationController.closePanel, annotationController.openPanel, annotationController.panelOpen]);
+
+    const handlePrevPage = useCallback(() => {
+        if (isPdfFormat) {
+            pdfReaderRef.current?.prevPage();
+        } else {
+            readerRef.current?.prev();
+        }
+    }, [isPdfFormat]);
+
+    const handleNextPage = useCallback(() => {
+        if (isPdfFormat) {
+            pdfReaderRef.current?.nextPage();
+        } else {
+            readerRef.current?.next();
+        }
+    }, [isPdfFormat]);
+
+    const shouldShowReaderChrome = isReaderChromeVisible(
+        showToolbar,
+        activePanel,
+        annotationController.panelOpen,
+    );
     const readerPopoverPadding = useMemo(() => {
         const defaultInset = 12;
         if (!isMobileViewport) {
@@ -1206,8 +1316,6 @@ const BookReaderPage = memo(function BookReaderPage() {
             bottom: Math.max(16, Math.min(readerPopoverPadding.bottom, 24)),
         };
     }, [isMobileViewport, readerPopoverPadding]);
-
-    const [annotations, setAnnotations] = useState<Annotation[]>([]);
 
     const annotationsById = useMemo(() => new Map(annotations.map(a => [a.id, a])), [annotations]);
     const annotationsByLocation = useMemo(() => buildAnnotationsByLocation(annotations), [annotations]);
@@ -1318,6 +1426,11 @@ const BookReaderPage = memo(function BookReaderPage() {
     }, []);
 
     const handleBack = useCallback(() => {
+        if (annotationController.panelOpen) {
+            annotationController.closePanel();
+            return;
+        }
+
         if (activePanel) {
             setActivePanel(null);
             return;
@@ -1340,33 +1453,55 @@ const BookReaderPage = memo(function BookReaderPage() {
 
         flushPendingProgressUpdate();
         setRoute("library");
-    }, [activePanel, showColorPicker, showNoteEditor, currentArticle, currentBookId, closeArticleViewer, setRoute, flushPendingProgressUpdate]);
+    }, [annotationController.closePanel, annotationController.panelOpen, activePanel, showColorPicker, showNoteEditor, currentArticle, currentBookId, closeArticleViewer, setRoute, flushPendingProgressUpdate]);
 
     const handleNavBack = useCallback((): boolean => {
-        if (showColorPicker) {
-            setShowColorPicker(false);
-            return true;
+        const canNavigateHistory = isPdfFormat
+            ? Boolean(pdfReaderRef.current?.canGoBack())
+            : Boolean(readerRef.current?.canGoBack);
+        const action = resolveAndroidBackAction({
+            annotationPanelOpen: annotationController.panelOpen,
+            showColorPicker,
+            showNoteEditor,
+            activePanel,
+            speedReadMode,
+            canNavigateHistory,
+        });
+        switch (action) {
+            case "closeAnnotation":
+                annotationController.closePanel();
+                return true;
+            case "closeColorPicker":
+                setShowColorPicker(false);
+                return true;
+            case "closeNoteEditor":
+                setShowNoteEditor(false);
+                return true;
+            case "closePanel":
+                setActivePanel(null);
+                return true;
+            case "exitSpeedRead":
+                setSpeedReadMode(false);
+                setSpeedReadText("");
+                return true;
+            case "navigateHistory":
+                if (isPdfFormat) pdfReaderRef.current?.goBack();
+                else readerRef.current?.goBack();
+                return true;
+            default:
+                return false;
         }
-        if (showNoteEditor) {
-            setShowNoteEditor(false);
-            return true;
-        }
-        if (activePanel) {
-            setActivePanel(null);
-            return true;
-        }
-        if (speedReadMode) {
-            setSpeedReadMode(false);
-            setSpeedReadText("");
-            return true;
-        }
-        if (isPdfFormat ? pdfReaderRef.current?.canGoBack() : readerRef.current?.canGoBack) {
-            if (isPdfFormat) pdfReaderRef.current?.goBack();
-            else readerRef.current?.goBack();
-            return true;
-        }
-        return false;
-    }, [showColorPicker, setShowColorPicker, showNoteEditor, setShowNoteEditor, activePanel, setActivePanel, speedReadMode, setSpeedReadMode, isPdfFormat]);
+    }, [
+        annotationController.closePanel,
+        annotationController.panelOpen,
+        activePanel,
+        isPdfFormat,
+        setShowColorPicker,
+        setShowNoteEditor,
+        speedReadMode,
+        showColorPicker,
+        showNoteEditor,
+    ]);
 
     const handleNavBackRef = useRef(handleNavBack);
     handleNavBackRef.current = handleNavBack;
@@ -1375,6 +1510,20 @@ const BookReaderPage = memo(function BookReaderPage() {
         if (useUIStore.getState().currentRoute !== "reader") return false;
         return handleNavBackRef.current();
     });
+
+    useEffect(() => {
+        if (!annotationController.panelOpen || typeof window === "undefined") {
+            return;
+        }
+        const handleEscape = (event: KeyboardEvent) => {
+            if (event.key !== "Escape" || event.defaultPrevented) return;
+            if (isInkShortcutEditableTarget(event.target)) return;
+            event.preventDefault();
+            annotationController.closePanel();
+        };
+        window.addEventListener("keydown", handleEscape);
+        return () => window.removeEventListener("keydown", handleEscape);
+    }, [annotationController.closePanel, annotationController.panelOpen]);
 
     const handleViewportTap = useCallback(() => {
         if (showColorPicker || showNoteEditor) {
@@ -1395,13 +1544,19 @@ const BookReaderPage = memo(function BookReaderPage() {
             return;
         }
 
+        // Keep the annotation panel and its active tool pinned; explicit
+        // Pen/Done/Escape/Android-back exits remain the way out.
+        if (annotationController.panelOpen) {
+            return;
+        }
+
         if (activePanel) {
             setActivePanel(null);
             return;
         }
 
         setShowToolbar((previous) => !previous);
-    }, [activePanel, showColorPicker, showNoteEditor]);
+    }, [activePanel, annotationController.panelOpen, showColorPicker, showNoteEditor]);
 
     const shouldForceViewportTap = useCallback(() => {
         return showColorPicker || showNoteEditor;
@@ -1454,13 +1609,13 @@ const BookReaderPage = memo(function BookReaderPage() {
                     ? pdfHighlightColor
                     : partialAnnotation.pdfAnnotationType === "drawing"
                         || partialAnnotation.pdfAnnotationType === "textNote"
-                        ? pdfBrushColor
+                        ? annotationController.inkColor
                         : undefined
             );
         const annotationStrokeWidth = partialAnnotation.strokeWidth
             ?? (
                 partialAnnotation.pdfAnnotationType === "drawing"
-                    ? pdfBrushWidth
+                    ? INK_WIDTH_VALUES[annotationController.inkWidth]
                     : undefined
             );
         const chapterInfo = getCurrentChapterInfo();
@@ -1495,6 +1650,9 @@ const BookReaderPage = memo(function BookReaderPage() {
             });
         } else {
             addAnnotation(normalizedAnnotation);
+            if (isInkAnnotation(normalizedAnnotation)) {
+                annotationController.pushOperation({ kind: "add", annotation: normalizedAnnotation });
+            }
         }
 
         setAnnotations((previousAnnotations) => {
@@ -1513,11 +1671,12 @@ const BookReaderPage = memo(function BookReaderPage() {
 
     }, [
         addAnnotation,
+        annotationController.inkColor,
+        annotationController.inkWidth,
+        annotationController.pushOperation,
         currentBookId,
         getBookAnnotations,
         getCurrentChapterInfo,
-        pdfBrushColor,
-        pdfBrushWidth,
         pdfCurrentPage,
         pdfHighlightColor,
         updateAnnotation,
@@ -1545,11 +1704,15 @@ const BookReaderPage = memo(function BookReaderPage() {
     ]);
 
     const handlePdfAnnotationRemove = useCallback((annotationId: string) => {
+        const existing = annotations.find((annotation) => annotation.id === annotationId);
+        if (existing && isInkAnnotation(existing)) {
+            annotationController.pushOperation({ kind: "remove", annotation: existing });
+        }
         removeAnnotation(annotationId);
         setAnnotations((previousAnnotations) => previousAnnotations.filter(
             (annotation) => annotation.id !== annotationId,
         ));
-    }, [removeAnnotation]);
+    }, [annotations, annotationController.pushOperation, removeAnnotation]);
 
     const handlePdfAddBookmark = useCallback(() => {
         if (!currentBookId) return;
@@ -1660,7 +1823,7 @@ const BookReaderPage = memo(function BookReaderPage() {
                 label: "Find in book",
                 keys: "Ctrl+F",
                 category: "Reader",
-                handler: () => setActivePanel((prev) => prev === "search" ? null : "search"),
+                handler: () => togglePanel("search"),
             },
             {
                 label: "Toggle bookmark",
@@ -1702,19 +1865,19 @@ const BookReaderPage = memo(function BookReaderPage() {
                 label: "Table of contents",
                 keys: "Ctrl+T",
                 category: "Reader",
-                handler: () => setActivePanel((prev) => prev === "toc" ? null : "toc"),
+                handler: () => togglePanel("toc"),
             },
             {
                 label: "Reader settings",
                 keys: "Ctrl+S",
                 category: "Reader",
-                handler: () => setActivePanel((prev) => prev === "settings" ? null : "settings"),
+                handler: () => togglePanel("settings"),
             },
             {
                 label: "Annotations panel",
                 keys: "Ctrl+A",
                 category: "Reader",
-                handler: () => setActivePanel((prev) => prev === "bookmarks" ? null : "bookmarks"),
+                handler: () => togglePanel("bookmarks"),
             },
             {
                 label: "Previous reading location (back)",
@@ -1735,7 +1898,7 @@ const BookReaderPage = memo(function BookReaderPage() {
                 },
             },
         ], "reader");
-    }, [isPdfFormat, settings.readerSettings.fullscreen, updateReaderSettings, handlePdfAddBookmark, handleAddPageBookmark, startPresentation, stopPresentation, handlePrint]);
+    }, [isPdfFormat, settings.readerSettings.fullscreen, updateReaderSettings, handlePdfAddBookmark, handleAddPageBookmark, startPresentation, stopPresentation, handlePrint, togglePanel]);
 
     if (downloadingBookId && currentBookId && downloadingBookId === currentBookId) {
         const pct = downloadProgress?.progress ?? 0;
@@ -1904,8 +2067,8 @@ const BookReaderPage = memo(function BookReaderPage() {
                     canGoForward={canGoForwardState}
                     onGoBack={() => (isPdfFormat ? pdfReaderRef.current?.goBack() : readerRef.current?.goBack())}
                     onGoForward={() => (isPdfFormat ? pdfReaderRef.current?.goForward() : readerRef.current?.goForward())}
-                    onPrevPage={() => isPdfFormat ? pdfReaderRef.current?.prevPage() : readerRef.current?.prev()}
-                    onNextPage={() => isPdfFormat ? pdfReaderRef.current?.nextPage() : readerRef.current?.next()}
+                    onPrevPage={handlePrevPage}
+                    onNextPage={handleNextPage}
                     onToggleToc={() => togglePanel('toc')}
                     onToggleSettings={() => togglePanel('settings')}
                     onToggleBookmarks={() => togglePanel('bookmarks')}
@@ -1915,6 +2078,8 @@ const BookReaderPage = memo(function BookReaderPage() {
                     onAddBookmark={isPdfFormat ? handlePdfAddBookmark : handleAddPageBookmark}
                     isCurrentPageBookmarked={isPdfFormat ? isPdfPageBookmarked : isCurrentPageBookmarked}
                     activePanel={activePanel}
+                    annotationPanelOpen={annotationController.panelOpen}
+                    onToggleAnnotationPanel={handleToggleAnnotationPanel}
                     fullscreen={effectiveFullscreen}
                     onToggleFullscreen={() => {
                         if (effectiveFullscreen) {
@@ -1930,6 +2095,7 @@ const BookReaderPage = memo(function BookReaderPage() {
                     onPrint={isPdfFormat && !isTauriMobile() ? () => { void handlePrint(); } : undefined}
                     immersionMode={immersionMode}
                     onToggleImmersion={!isPdfFormat ? () => {
+                        annotationController.closePanel();
                         if (!ttsEnabled && immersionUsesTts(bookImmersionSource)) {
                             updateTtsSettings({ enabled: true });
                         }
@@ -1937,6 +2103,7 @@ const BookReaderPage = memo(function BookReaderPage() {
                     } : undefined}
                     speedReadMode={speedReadMode}
                     onToggleSpeedRead={(!isPdfFormat && settings.speedReadEnabled) ? () => {
+                        annotationController.closePanel();
                         if (speedReadMode) {
                             setSpeedReadMode(false);
                             setSpeedReadText("");
@@ -1980,8 +2147,8 @@ const BookReaderPage = memo(function BookReaderPage() {
                                 annotations={annotations}
                                 annotationMode={pdfAnnotationMode}
                                 highlightColor={pdfHighlightColor}
-                                penColor={pdfBrushColor}
-                                penWidth={pdfBrushWidth}
+                                penColor={annotationController.inkColor}
+                                penWidth={INK_WIDTH_VALUES[annotationController.inkWidth]}
                                 onAnnotationAdd={handlePdfAnnotationAdd}
                                 onAnnotationChange={handlePdfAnnotationChange}
                                 onAnnotationRemove={handlePdfAnnotationRemove}
@@ -2017,36 +2184,44 @@ const BookReaderPage = memo(function BookReaderPage() {
                 )}
             </div>
 
+            <ReaderAnnotationPanel
+                open={annotationController.panelOpen}
+                format={currentBook?.format ?? "epub"}
+                activeTool={annotationController.activeTool}
+                inkColor={annotationController.inkColor}
+                inkWidth={annotationController.inkWidth}
+                highlightColor={pdfHighlightColor}
+                annotationMode={pdfAnnotationMode}
+                pageNumber={isPdfFormat ? pdfCurrentPage : (location?.pageInfo?.currentPage ?? 1)}
+                totalPages={isPdfFormat ? pdfTotalPages : (location?.pageInfo?.totalPages ?? 0)}
+                onToolChange={handleAnnotationToolChange}
+                onColorChange={handleAnnotationColorChange}
+                onWidthChange={handleAnnotationWidthChange}
+                onUndo={annotationController.undo}
+                onRedo={annotationController.redo}
+                onClose={annotationController.closePanel}
+                onPrevPage={handlePrevPage}
+                onNextPage={handleNextPage}
+                canUndo={annotationController.canUndo}
+                canRedo={annotationController.canRedo}
+                topOffset={toolbarHeight}
+            />
+
             {isBookReady && isPdfFormat && (
-                <>
-                    <button
-                        onClick={() => togglePanel('toc')}
-                        className={cn(
-                            "fixed bottom-6 z-[var(--z-sticky)]",
-                            isMobileViewport ? "left-4" : "left-8",
-                            "flex items-center justify-center w-11 h-11 transition-[transform,opacity] duration-150 ease-out",
-                            "bg-[var(--color-surface)] text-[color:var(--color-text-primary)] border border-[var(--color-border)]",
-                            "hover:bg-[var(--color-surface-muted)]",
-                            (shouldShowReaderChrome || pdfAnnotationMode !== 'none') ? "translate-y-0 opacity-100" : "translate-y-20 opacity-0 pointer-events-none"
-                        )}
-                        aria-label="Table of Contents"
-                    >
-                        <List className="w-5 h-5 text-[color:var(--color-text-primary)]" />
-                    </button>
-                    <PDFFloatingToolbar
-                        annotationMode={pdfAnnotationMode}
-                        highlightColor={pdfHighlightColor}
-                        penColor={pdfBrushColor}
-                        onAnnotationModeChange={setPdfAnnotationMode}
-                        onHighlightColorChange={setPdfHighlightColor}
-                        onPenColorChange={setPdfBrushColor}
-                        className={cn(
-                            "bottom-6 transition-[transform,opacity] duration-150 ease-out",
-                            isMobileViewport ? "right-4" : "right-8",
-                            (shouldShowReaderChrome || pdfAnnotationMode !== 'none') ? "translate-y-0 opacity-100" : "translate-y-20 opacity-0 pointer-events-none"
-                        )}
-                    />
-                </>
+                <button
+                    onClick={() => togglePanel('toc')}
+                    className={cn(
+                        "fixed bottom-6 z-[var(--z-sticky)]",
+                        isMobileViewport ? "left-4" : "left-8",
+                        "flex items-center justify-center w-11 h-11 transition-[transform,opacity] duration-150 ease-out",
+                        "bg-[var(--color-surface)] text-[color:var(--color-text-primary)] border border-[var(--color-border)]",
+                        "hover:bg-[var(--color-surface-muted)]",
+                        shouldShowReaderChrome ? "translate-y-0 opacity-100" : "translate-y-20 opacity-0 pointer-events-none"
+                    )}
+                    aria-label="Table of Contents"
+                >
+                    <List className="w-5 h-5 text-[color:var(--color-text-primary)]" />
+                </button>
             )}
 
             {!isPdfFormat && (

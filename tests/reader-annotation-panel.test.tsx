@@ -1,0 +1,309 @@
+// @vitest-environment jsdom
+import React, { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ReaderAnnotationPanel } from "../src/features/reader/components/ReaderAnnotationPanel";
+import {
+  isAnnotationPanelPageNavigationEnabled,
+  isReaderChromeVisible,
+  mapAnnotationToolToPdfMode,
+  resolveAndroidBackAction,
+  resolveAnnotationColorTarget,
+} from "../src/features/reader/lib/annotation-panel";
+import type { BookFormat, HighlightColor, InkWidthLevel } from "../src/core/types";
+import type { ReaderAnnotationTool } from "../src/features/reader/hooks/useReaderAnnotationController";
+
+function panelProps(overrides: Partial<React.ComponentProps<typeof ReaderAnnotationPanel>> = {}) {
+  return {
+    open: true,
+    format: "epub" as BookFormat,
+    activeTool: "pen" as ReaderAnnotationTool,
+    inkColor: "blue" as HighlightColor,
+    inkWidth: 2 as InkWidthLevel,
+    highlightColor: "yellow" as HighlightColor,
+    annotationMode: "none" as const,
+    pageNumber: 1,
+    totalPages: 10,
+    onToolChange: vi.fn(),
+    onColorChange: vi.fn(),
+    onWidthChange: vi.fn(),
+    onUndo: vi.fn(),
+    onRedo: vi.fn(),
+    onClose: vi.fn(),
+    onPrevPage: vi.fn(),
+    onNextPage: vi.fn(),
+    ...overrides,
+  };
+}
+
+describe("ReaderAnnotationPanel", () => {
+  let root: Root | null = null;
+  let host: HTMLDivElement | null = null;
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    host?.remove();
+    root = null;
+    host = null;
+    document.body.innerHTML = "";
+  });
+
+  const buttonByName = (name: string) =>
+    Array.from(document.body.querySelectorAll<HTMLButtonElement>("button")).find(
+      (button) => button.getAttribute("aria-label") === name,
+    );
+
+  const buttonByText = (name: string) =>
+    Array.from(document.body.querySelectorAll<HTMLButtonElement>("button")).find(
+      (button) => button.textContent?.trim() === name,
+    );
+
+  const swatches = () =>
+    Array.from(document.body.querySelectorAll<HTMLButtonElement>('button[aria-label$="colour"]'));
+
+  const renderPanel = (overrides: Partial<React.ComponentProps<typeof ReaderAnnotationPanel>> = {}) => {
+    const props = panelProps(overrides);
+    act(() => {
+      root?.render(<ReaderAnnotationPanel {...props} />);
+    });
+    return props;
+  };
+
+  it("renders nothing while closed", () => {
+    renderPanel({ open: false });
+    expect(document.body.querySelector('button[aria-label="Pen"]')).toBeNull();
+    expect(document.body.textContent).toBe("");
+  });
+
+  it("shows shared tools and no PDF-only tools for reflowable books", () => {
+    renderPanel({ format: "epub" });
+    expect(buttonByName("Pen")).toBeTruthy();
+    expect(buttonByName("Eraser")).toBeTruthy();
+    expect(buttonByName("Highlight")).toBeUndefined();
+    expect(buttonByName("Text")).toBeUndefined();
+    expect(swatches()).toHaveLength(6);
+    expect(buttonByName("Thin")).toBeTruthy();
+    expect(buttonByName("Medium")).toBeTruthy();
+    expect(buttonByName("Thick")).toBeTruthy();
+    expect(buttonByName("Undo")).toBeTruthy();
+    expect(buttonByName("Redo")).toBeTruthy();
+    expect(buttonByName("Done")).toBeTruthy();
+    expect(buttonByName("Previous page")).toBeUndefined();
+    expect(buttonByName("Next page")).toBeUndefined();
+  });
+
+  it("shows PDF Highlight and Text tools plus fixed-layout page navigation", () => {
+    renderPanel({ format: "pdf", activeTool: "highlight", annotationMode: "highlight", highlightColor: "yellow", pageNumber: 3, totalPages: 12 });
+    expect(buttonByName("Highlight")).toBeTruthy();
+    expect(buttonByName("Text")).toBeTruthy();
+    expect(document.body.textContent).toContain("3 / 12");
+    expect(buttonByName("Previous page")).toBeTruthy();
+    expect(buttonByName("Next page")).toBeTruthy();
+  });
+
+  it("shows page navigation for comics without PDF-only tools", () => {
+    for (const format of ["cbz", "cbr"] as const) {
+      renderPanel({ format, pageNumber: 2, totalPages: 8 });
+      expect(buttonByName("Highlight")).toBeUndefined();
+      expect(buttonByName("Text")).toBeUndefined();
+      expect(buttonByName("Previous page")).toBeTruthy();
+      expect(buttonByName("Next page")).toBeTruthy();
+      expect(document.body.textContent).toContain("2 / 8");
+    }
+  });
+
+  it("marks the active tool and width with aria-pressed", () => {
+    const props = renderPanel({ activeTool: "eraser", inkWidth: 3 });
+    expect(buttonByName("Pen")?.getAttribute("aria-pressed")).toBe("false");
+    expect(buttonByName("Eraser")?.getAttribute("aria-pressed")).toBe("true");
+    expect(buttonByName("Thick")?.getAttribute("aria-pressed")).toBe("true");
+    expect(buttonByName("Medium")?.getAttribute("aria-pressed")).toBe("false");
+    act(() => buttonByName("Pen")?.click());
+    expect(props.onToolChange).toHaveBeenCalledWith("pen");
+  });
+
+  it("calls the tool change callback for every visible tool", () => {
+    const props = renderPanel({ format: "pdf", activeTool: "pen", annotationMode: "pen" });
+    act(() => buttonByName("Eraser")?.click());
+    act(() => buttonByName("Highlight")?.click());
+    act(() => buttonByName("Text")?.click());
+    expect(props.onToolChange.mock.calls.map(([tool]) => tool)).toEqual(["eraser", "highlight", "text"]);
+  });
+
+  it("routes swatch clicks through onColorChange and marks the active tool's colour", () => {
+    const penProps = renderPanel({
+      format: "pdf",
+      activeTool: "pen",
+      annotationMode: "pen",
+      inkColor: "blue",
+      highlightColor: "yellow",
+    });
+    expect(buttonByName("Blue colour")?.getAttribute("aria-pressed")).toBe("true");
+    expect(buttonByName("Yellow colour")?.getAttribute("aria-pressed")).toBe("false");
+    act(() => buttonByName("Red colour")?.click());
+    expect(penProps.onColorChange).toHaveBeenCalledWith("red");
+
+    const highlightProps = renderPanel({
+      format: "pdf",
+      activeTool: "highlight",
+      annotationMode: "highlight",
+      inkColor: "blue",
+      highlightColor: "yellow",
+    });
+    expect(buttonByName("Yellow colour")?.getAttribute("aria-pressed")).toBe("true");
+    expect(buttonByName("Blue colour")?.getAttribute("aria-pressed")).toBe("false");
+    act(() => buttonByName("Green colour")?.click());
+    expect(highlightProps.onColorChange).toHaveBeenCalledWith("green");
+
+    const textProps = renderPanel({
+      format: "pdf",
+      activeTool: "text",
+      annotationMode: "text",
+      inkColor: "blue",
+      highlightColor: "yellow",
+    });
+    expect(buttonByName("Blue colour")?.getAttribute("aria-pressed")).toBe("true");
+    act(() => buttonByName("Purple colour")?.click());
+    expect(textProps.onColorChange).toHaveBeenCalledWith("purple");
+  });
+
+  it("allows choosing the currently active colour (Blue when pen is active)", () => {
+    const props = renderPanel({ activeTool: "pen", inkColor: "blue" });
+    act(() => buttonByName("Blue colour")?.click());
+    expect(props.onColorChange).toHaveBeenCalledWith("blue");
+  });
+
+  it("disables colour swatches while the eraser is active", () => {
+    const props = renderPanel({ activeTool: "eraser", inkColor: "blue" });
+    for (const swatch of swatches()) {
+      expect(swatch.disabled).toBe(true);
+    }
+    act(() => buttonByName("Red colour")?.click());
+    expect(props.onColorChange).not.toHaveBeenCalled();
+  });
+
+  it("invokes width, history, close, and page navigation callbacks", () => {
+    const props = renderPanel({ format: "cbz", inkWidth: 1, pageNumber: 3, totalPages: 12 });
+    act(() => buttonByName("Thick")?.click());
+    expect(props.onWidthChange).toHaveBeenCalledWith(3);
+    act(() => buttonByName("Undo")?.click());
+    expect(props.onUndo).toHaveBeenCalledTimes(1);
+    act(() => buttonByName("Redo")?.click());
+    expect(props.onRedo).toHaveBeenCalledTimes(1);
+    act(() => buttonByName("Done")?.click());
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    act(() => buttonByName("Previous page")?.click());
+    expect(props.onPrevPage).toHaveBeenCalledTimes(1);
+    act(() => buttonByName("Next page")?.click());
+    expect(props.onNextPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables Undo/Redo when history availability is explicitly false", () => {
+    renderPanel({ canUndo: false, canRedo: false });
+    expect(buttonByName("Undo")?.disabled).toBe(true);
+    expect(buttonByName("Redo")?.disabled).toBe(true);
+  });
+
+  it("exposes accessible labels and pressed states on every icon control", () => {
+    renderPanel({ format: "pdf", activeTool: "highlight", annotationMode: "highlight" });
+    const region = document.body.querySelector('[role="region"][aria-label="Annotation tools"]');
+    expect(region).toBeTruthy();
+    for (const label of ["Pen", "Eraser", "Highlight", "Text", "Undo", "Redo", "Done", "Previous page", "Next page"]) {
+      const button = buttonByName(label);
+      expect(button, `missing aria-label ${label}`).toBeTruthy();
+    }
+    expect(buttonByName("Pen")?.getAttribute("aria-pressed")).toBe("false");
+    expect(buttonByName("Highlight")?.getAttribute("aria-pressed")).toBe("true");
+    expect(buttonByName("Done")?.textContent?.trim()).toBe("Done");
+  });
+
+  it("uses a wrapping, scrollable narrow-viewport layout that keeps Done in the fixed header", () => {
+    renderPanel({ format: "pdf", activeTool: "highlight", annotationMode: "highlight" });
+    const region = document.body.querySelector<HTMLElement>('[role="region"][aria-label="Annotation tools"]')!;
+    expect(region.className).toContain("max-w-[calc(100vw");
+    expect(region.className).toContain("overflow-hidden");
+    const header = region.firstElementChild as HTMLElement;
+    expect(header.textContent).toContain("Done");
+    expect(header.className).toContain("shrink-0");
+    expect(header.innerHTML).toContain("flex-wrap");
+    const body = region.lastElementChild as HTMLElement;
+    expect(body.className).toContain("overflow-y-auto");
+  });
+
+  it("positions under the top bar using the supplied offset or safe area", () => {
+    renderPanel({ topOffset: 72 });
+    const region = document.body.querySelector<HTMLElement>('[role="region"][aria-label="Annotation tools"]')!;
+    expect(region.style.top).toBe("72px");
+
+    act(() => root?.unmount());
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    renderPanel();
+    const defaultRegion = document.body.querySelector<HTMLElement>('[role="region"][aria-label="Annotation tools"]')!;
+    expect(defaultRegion.style.top).toContain("--safe-area-top");
+  });
+});
+
+describe("annotation panel reader helpers", () => {
+  it("maps controller tools to the existing PDF annotation mode", () => {
+    expect(mapAnnotationToolToPdfMode("pen", true)).toBe("pen");
+    expect(mapAnnotationToolToPdfMode("eraser", true)).toBe("erase");
+    expect(mapAnnotationToolToPdfMode("highlight", true)).toBe("highlight");
+    expect(mapAnnotationToolToPdfMode("text", true)).toBe("text");
+    expect(mapAnnotationToolToPdfMode("none", true)).toBe("none");
+    expect(mapAnnotationToolToPdfMode("pen", false)).toBe("none");
+    expect(mapAnnotationToolToPdfMode("highlight", false)).toBe("none");
+    expect(mapAnnotationToolToPdfMode("text", false)).toBe("none");
+  });
+
+  it("routes colour changes by active tool", () => {
+    expect(resolveAnnotationColorTarget("pen", false)).toBe("ink");
+    expect(resolveAnnotationColorTarget("text", true)).toBe("ink");
+    expect(resolveAnnotationColorTarget("highlight", true)).toBe("highlight");
+    expect(resolveAnnotationColorTarget("highlight", false)).toBe("ink");
+    expect(resolveAnnotationColorTarget("eraser", true)).toBe("none");
+    expect(resolveAnnotationColorTarget("eraser", false)).toBe("none");
+  });
+
+  it("pins reader chrome whenever the annotation panel is open", () => {
+    expect(isReaderChromeVisible(false, null, true)).toBe(true);
+    expect(isReaderChromeVisible(false, null, false)).toBe(false);
+    expect(isReaderChromeVisible(true, null, false)).toBe(true);
+    expect(isReaderChromeVisible(false, "toc", false)).toBe(true);
+  });
+
+  it("enables fixed-layout page navigation only for PDF and comic formats", () => {
+    expect(isAnnotationPanelPageNavigationEnabled("pdf")).toBe(true);
+    expect(isAnnotationPanelPageNavigationEnabled("cbz")).toBe(true);
+    expect(isAnnotationPanelPageNavigationEnabled("cbr")).toBe(true);
+    expect(isAnnotationPanelPageNavigationEnabled("epub")).toBe(false);
+    expect(isAnnotationPanelPageNavigationEnabled("mobi")).toBe(false);
+    expect(isAnnotationPanelPageNavigationEnabled(undefined)).toBe(false);
+  });
+
+  it("resolves Android back precedence with the annotation panel first", () => {
+    const base = {
+      annotationPanelOpen: false,
+      showColorPicker: false,
+      showNoteEditor: false,
+      activePanel: null,
+      speedReadMode: false,
+      canNavigateHistory: false,
+    };
+    expect(resolveAndroidBackAction({ ...base, annotationPanelOpen: true, showColorPicker: true, activePanel: "toc", canNavigateHistory: true })).toBe("closeAnnotation");
+    expect(resolveAndroidBackAction({ ...base, showColorPicker: true, activePanel: "toc", canNavigateHistory: true })).toBe("closeColorPicker");
+    expect(resolveAndroidBackAction({ ...base, showNoteEditor: true, activePanel: "toc", canNavigateHistory: true })).toBe("closeNoteEditor");
+    expect(resolveAndroidBackAction({ ...base, activePanel: "toc", speedReadMode: true, canNavigateHistory: true })).toBe("closePanel");
+    expect(resolveAndroidBackAction({ ...base, speedReadMode: true, canNavigateHistory: true })).toBe("exitSpeedRead");
+    expect(resolveAndroidBackAction({ ...base, canNavigateHistory: true })).toBe("navigateHistory");
+    expect(resolveAndroidBackAction(base)).toBe("none");
+  });
+});

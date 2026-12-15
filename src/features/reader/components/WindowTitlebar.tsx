@@ -15,6 +15,7 @@ import {
     Zap,
     Presentation,
     Printer,
+    Pencil,
 } from "lucide-react";
 import { cn } from "../../../core/lib/utils";
 import { isMobile, isTauri } from "../../../core/lib/env";
@@ -49,6 +50,9 @@ interface WindowTitlebarProps {
     onToggleImmersion?: () => void;
     speedReadMode?: boolean;
     onToggleSpeedRead?: () => void;
+    /** Unified annotation panel (Pen button) toggle. */
+    annotationPanelOpen?: boolean;
+    onToggleAnnotationPanel?: () => void;
     className?: string;
     
     hideReaderControls?: boolean;
@@ -83,6 +87,7 @@ function ToolbarButton({
                 className,
             )}
             title={title}
+            aria-pressed={active}
             {...rest}
         >
             {children}
@@ -173,6 +178,8 @@ export function WindowTitlebar({
     onToggleImmersion,
     speedReadMode,
     onToggleSpeedRead,
+    annotationPanelOpen,
+    onToggleAnnotationPanel,
     className,
 }: WindowTitlebarProps) {
     const [isMaximized, setIsMaximized] = useState(false);
@@ -381,6 +388,17 @@ export function WindowTitlebar({
                         <Type className="w-5 h-5" />
                     </ToolbarButton>
                 </div>
+
+                {onToggleAnnotationPanel && (
+                    <ToolbarButton
+                        onClick={onToggleAnnotationPanel}
+                        active={Boolean(annotationPanelOpen)}
+                        title="Pen"
+                        aria-label="Pen"
+                    >
+                        <Pencil className="w-5 h-5" />
+                    </ToolbarButton>
+                )}
 
                 <button
                     ref={menuButtonRef}

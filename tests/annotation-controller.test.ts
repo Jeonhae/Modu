@@ -442,6 +442,39 @@ describe("useReaderAnnotationController", () => {
     expect(calls).toHaveLength(6);
   });
 
+  it("leaves Ctrl/Cmd+Z and redo shortcuts alone when no history is relevant", () => {
+    const calls: string[] = [];
+    const actions = {
+      addAnnotation: vi.fn(),
+      restoreAnnotation: (a: { id: string }) => calls.push(`restore:${a.id}`),
+      removeAnnotation: vi.fn(),
+    };
+    renderController({ actions: actions as never });
+
+    const dispatch = (init: KeyboardEventInit) => {
+      const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      act(() => {
+        window.dispatchEvent(event);
+      });
+      return event;
+    };
+
+    expect(dispatch({ key: "z", ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(dispatch({ key: "z", ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(false);
+    expect(dispatch({ key: "y", ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(calls).toEqual([]);
+
+    // Undo is not intercepted once the undo stack is empty, but redo still is.
+    act(() => {
+      latest?.pushOperation(addOperation("a1"));
+      latest?.undo();
+    });
+    expect(dispatch({ key: "z", ctrlKey: true }).defaultPrevented).toBe(false);
+    const redoEvent = dispatch({ key: "z", ctrlKey: true, shiftKey: true });
+    expect(redoEvent.defaultPrevented).toBe(true);
+    expect(calls).toEqual(["restore:a1"]);
+  });
+
   it("removes the keyboard listener on unmount", () => {
     const calls: string[] = [];
     const actions = {

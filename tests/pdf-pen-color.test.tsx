@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import React, { act } from "react";
 import { createRoot, Root } from "react-dom/client";
-import { PDFFloatingToolbar } from "../src/features/reader/components/PDFFloatingToolbar";
+import { ReaderAnnotationPanel } from "../src/features/reader/components/ReaderAnnotationPanel";
+import { resolveAnnotationColorTarget } from "../src/features/reader/lib/annotation-panel";
 import type { HighlightColor } from "../src/core/types";
 
 // @ts-expect-error React 19 act environment flag
@@ -25,7 +26,7 @@ function swatches(container: HTMLElement): HTMLButtonElement[] {
     ));
 }
 
-describe("PDFFloatingToolbar colour swatches", () => {
+describe("ReaderAnnotationPanel colour swatches", () => {
     afterEach(() => {
         while (mounted.length) {
             const root = mounted.pop()!;
@@ -34,25 +35,30 @@ describe("PDFFloatingToolbar colour swatches", () => {
         document.body.innerHTML = "";
     });
 
-    function setup(mode: 'highlight' | 'pen') {
-        const onHighlightColorChange = vi.fn();
-        const onPenColorChange = vi.fn();
+    function setup(mode: "highlight" | "pen") {
+        const onColorChange = vi.fn();
         const container = render(
-            <PDFFloatingToolbar
-                annotationMode={mode}
+            <ReaderAnnotationPanel
+                open
+                format="pdf"
+                activeTool={mode}
+                inkColor="blue"
+                inkWidth={2}
                 highlightColor="yellow"
-                penColor="blue"
-                onAnnotationModeChange={() => { }}
-                onHighlightColorChange={onHighlightColorChange}
-                onPenColorChange={onPenColorChange}
+                annotationMode={mode}
+                pageNumber={1}
+                totalPages={10}
+                onToolChange={() => { }}
+                onColorChange={onColorChange}
+                onWidthChange={() => { }}
+                onUndo={() => { }}
+                onRedo={() => { }}
+                onClose={() => { }}
+                onPrevPage={() => { }}
+                onNextPage={() => { }}
             />,
         );
-        // Open the panel so the swatch row is mounted.
-        act(() => {
-            container.querySelector<HTMLButtonElement>('button[title^="Open"]')
-                ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-        });
-        return { container, onHighlightColorChange, onPenColorChange };
+        return { container, onColorChange };
     }
 
     it("renders the six colour swatches in both modes", () => {
@@ -60,58 +66,62 @@ describe("PDFFloatingToolbar colour swatches", () => {
         expect(swatches(setup("pen").container)).toHaveLength(6);
     });
 
-    it("routes pen swatches to the pen colour, not the highlight colour", () => {
-        // The bug: every swatch called onHighlightColorChange, so pdfBrushColor
+    it("routes pen swatches to the pen/ink colour, not the highlight colour", () => {
+        // The bug: every swatch called onHighlightColorChange, so the pen colour
         // never changed and the pen stayed on its default blue.
-        const { container, onHighlightColorChange, onPenColorChange } = setup("pen");
+        const { container, onColorChange } = setup("pen");
         const red = swatches(container).find(b => b.getAttribute("aria-label") === "Red colour")!;
         act(() => { red.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
 
-        expect(onPenColorChange).toHaveBeenCalledWith("red");
-        expect(onHighlightColorChange).not.toHaveBeenCalled();
+        expect(onColorChange).toHaveBeenCalledWith("red");
+        expect(resolveAnnotationColorTarget("pen", true)).toBe("ink");
+        expect(resolveAnnotationColorTarget("text", true)).toBe("ink");
+        expect(resolveAnnotationColorTarget("highlight", true)).toBe("highlight");
     });
 
     it("routes highlight swatches to the highlight colour", () => {
-        const { container, onHighlightColorChange, onPenColorChange } = setup("highlight");
+        const { container, onColorChange } = setup("highlight");
         const green = swatches(container).find(b => b.getAttribute("aria-label") === "Green colour")!;
         act(() => { green.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
 
-        expect(onHighlightColorChange).toHaveBeenCalledWith("green");
-        expect(onPenColorChange).not.toHaveBeenCalled();
+        expect(onColorChange).toHaveBeenCalledWith("green");
+        expect(resolveAnnotationColorTarget("highlight", true)).toBe("highlight");
     });
 
     it("marks a newly chosen pen colour as selected", () => {
         // The swatch must re-render as selected, otherwise the pick looks ignored
         // even though the stroke colour did change.
-        const onPenColorChange = vi.fn();
-        // Wrapper owns the pen colour, so the swatch selection is driven the way
-        // it is in the reader: click updates state, state flows back down.
         function PenPanel() {
-            const [penColor, setPenColor] = React.useState<HighlightColor>("blue");
+            const [inkColor, setInkColor] = React.useState<HighlightColor>("blue");
             return (
-                <PDFFloatingToolbar
-                    annotationMode="pen"
+                <ReaderAnnotationPanel
+                    open
+                    format="pdf"
+                    activeTool="pen"
+                    inkColor={inkColor}
+                    inkWidth={2}
                     highlightColor="yellow"
-                    penColor={penColor}
-                    onAnnotationModeChange={() => { }}
-                    onHighlightColorChange={() => { }}
-                    onPenColorChange={(c) => { onPenColorChange(c); setPenColor(c); }}
+                    annotationMode="pen"
+                    pageNumber={1}
+                    totalPages={10}
+                    onToolChange={() => { }}
+                    onColorChange={(color) => setInkColor(color)}
+                    onWidthChange={() => { }}
+                    onUndo={() => { }}
+                    onRedo={() => { }}
+                    onClose={() => { }}
+                    onPrevPage={() => { }}
+                    onNextPage={() => { }}
                 />
             );
         }
 
         const container = render(<PenPanel />);
-        act(() => {
-            container.querySelector<HTMLButtonElement>('button[title^="Open"]')
-                ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-        });
-
         const redBefore = swatches(container).find(b => b.getAttribute("aria-label") === "Red colour")!;
         expect(redBefore.getAttribute("aria-pressed")).toBe("false");
 
         act(() => { redBefore.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
 
-        expect(onPenColorChange).toHaveBeenCalledWith("red");
         const redAfter = swatches(container).find(b => b.getAttribute("aria-label") === "Red colour")!;
         expect(redAfter.getAttribute("aria-pressed")).toBe("true");
         const blueAfter = swatches(container).find(b => b.getAttribute("aria-label") === "Blue colour")!;
@@ -142,28 +152,51 @@ describe("PDFFloatingToolbar colour swatches", () => {
             .map(b => b.getAttribute("aria-label"));
         expect(pressed).toEqual(["Blue colour"]);
     });
+
+    it("disables swatches for the eraser without changing colours", () => {
+        const onColorChange = vi.fn();
+        const container = render(
+            <ReaderAnnotationPanel
+                open
+                format="pdf"
+                activeTool="eraser"
+                inkColor="blue"
+                inkWidth={2}
+                highlightColor="yellow"
+                annotationMode="erase"
+                pageNumber={1}
+                totalPages={10}
+                onToolChange={() => { }}
+                onColorChange={onColorChange}
+                onWidthChange={() => { }}
+                onUndo={() => { }}
+                onRedo={() => { }}
+                onClose={() => { }}
+                onPrevPage={() => { }}
+                onNextPage={() => { }}
+            />,
+        );
+        const buttons = swatches(container);
+        expect(buttons).toHaveLength(6);
+        expect(buttons.every((button) => button.disabled)).toBe(true);
+        act(() => { buttons[0].dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+        expect(onColorChange).not.toHaveBeenCalled();
+    });
 });
 
 describe("pen colour reaches the annotation layer", () => {
-    beforeEach(() => { document.body.innerHTML = ""; });
-
-    it("Reader keeps pen colour and highlight colour in separate state", () => {
+    it("Reader routes highlight swatches separately and persists ink preferences", () => {
         const src = require("fs").readFileSync(
             require("path").resolve("src/features/reader/Reader.tsx"), "utf-8",
         ) as string;
-        expect(src).toContain("const [pdfBrushColor, setPdfBrushColor] = useState<HighlightColor>(\"blue\")");
-        expect(src).toContain("onPenColorChange={setPdfBrushColor}");
-        expect(src).toContain("onHighlightColorChange={setPdfHighlightColor}");
-    });
-
-    it("the toolbar no longer discards its pen colour props", () => {
-        const src = require("fs").readFileSync(
-            require("path").resolve("src/features/reader/components/PDFFloatingToolbar.tsx"), "utf-8",
-        ) as string;
-        expect(src).not.toContain("_penColor");
-        expect(src).not.toContain("_onPenColorChange");
-        // No unconditional handler on any swatch.
-        expect(src).not.toContain("onClick={() => onHighlightColorChange(swatch.color)}");
+        expect(src).toContain("setPdfHighlightColor(color)");
+        expect(src).toContain("annotationController.setInkColor(color)");
+        expect(src).toContain("updateReaderSettings({ inkColor: color })");
+        expect(src).toContain("updateReaderSettings({ inkWidth: width })");
+        expect(src).toContain("resolveAnnotationColorTarget(annotationController.activeTool, isPdfFormat)");
+        expect(src).toContain("penColor={annotationController.inkColor}");
+        expect(src).toContain("highlightColor={pdfHighlightColor}");
+        expect(src).not.toContain("PDFFloatingToolbar");
     });
 });
 

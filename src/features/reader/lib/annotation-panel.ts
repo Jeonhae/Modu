@@ -1,0 +1,87 @@
+import type { BookFormat } from "../../../core/types";
+import type { ReaderAnnotationTool } from "../hooks/useReaderAnnotationController";
+
+export type PdfAnnotationMode = "none" | "highlight" | "pen" | "text" | "erase";
+
+export type AnnotationColorTarget = "ink" | "highlight" | "none";
+
+export type ReaderBackAction =
+    | "closeAnnotation"
+    | "closeColorPicker"
+    | "closeNoteEditor"
+    | "closePanel"
+    | "exitSpeedRead"
+    | "navigateHistory"
+    | "none";
+
+export interface ReaderBackState {
+    annotationPanelOpen: boolean;
+    showColorPicker: boolean;
+    showNoteEditor: boolean;
+    activePanel: string | null;
+    speedReadMode: boolean;
+    canNavigateHistory: boolean;
+}
+
+/**
+ * The PDF annotation layer still speaks the legacy `annotationMode` vocabulary.
+ * Reflowable books have no PDF layer, so only Pen/Eraser could ever activate there
+ * and the mapped mode stays `none`.
+ */
+export function mapAnnotationToolToPdfMode(
+    tool: ReaderAnnotationTool,
+    isPdfFormat: boolean,
+): PdfAnnotationMode {
+    if (!isPdfFormat) return "none";
+    switch (tool) {
+        case "pen":
+            return "pen";
+        case "eraser":
+            return "erase";
+        case "highlight":
+            return "highlight";
+        case "text":
+            return "text";
+        default:
+            return "none";
+    }
+}
+
+/** Pen and PDF Text notes share the persisted ink colour; PDF Highlight keeps its own. */
+export function resolveAnnotationColorTarget(
+    tool: ReaderAnnotationTool,
+    isPdfFormat: boolean,
+): AnnotationColorTarget {
+    if (tool === "eraser") return "none";
+    if (isPdfFormat && tool === "highlight") return "highlight";
+    return "ink";
+}
+
+/** The top bar and annotation panel stay pinned whenever the panel is open. */
+export function isReaderChromeVisible(
+    showToolbar: boolean,
+    activePanel: string | null,
+    annotationPanelOpen: boolean,
+): boolean {
+    return showToolbar || activePanel !== null || annotationPanelOpen;
+}
+
+export function isAnnotationPanelPageNavigationEnabled(
+    format: BookFormat | string | undefined,
+): boolean {
+    return format === "pdf" || format === "cbz" || format === "cbr";
+}
+
+/**
+ * Android hardware back and Escape close the annotation controls before any
+ * reader panel, reader mode, navigation history, or route change.
+ */
+export function resolveAndroidBackAction(state: ReaderBackState): ReaderBackAction {
+    if (state.annotationPanelOpen) return "closeAnnotation";
+    if (state.showColorPicker) return "closeColorPicker";
+    if (state.showNoteEditor) return "closeNoteEditor";
+    if (state.activePanel) return "closePanel";
+    if (state.speedReadMode) return "exitSpeedRead";
+    if (state.canNavigateHistory) return "navigateHistory";
+    return "none";
+}

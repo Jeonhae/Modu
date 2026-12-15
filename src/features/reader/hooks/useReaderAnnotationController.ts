@@ -212,6 +212,11 @@ export function useReaderAnnotationController(options: AnnotationControllerOptio
       if (isInkShortcutEditableTarget(event.target)) return;
       const action = getInkShortcutAction(event);
       if (!action) return;
+      const hasHistory = action === "undo"
+        ? undoStackRef.current.length > 0
+        : redoStackRef.current.length > 0;
+      // Leave the browser/app shortcut alone when there is no ink history to walk.
+      if (!hasHistory) return;
       event.preventDefault();
       if (action === "undo") undo();
       else redo();
