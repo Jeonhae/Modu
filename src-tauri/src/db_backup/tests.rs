@@ -266,6 +266,41 @@ fn backup_then_restore_reproduces_rows_and_files_on_another_device() {
 }
 
 #[test]
+fn restore_preserves_annotation_json_with_ink_and_unknown_fields() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = tmp.path().join("device-a");
+    let b = tmp.path().join("device-b");
+    make_device(&a, 1, "aaa", "secret-a");
+    let ink = r#"{"id":"aaa-book-0-a","bookId":"aaa-book-0","type":"note","location":"pdf:page:1","createdAt":"2026-12-15T00:00:00.000Z","updatedAt":"2026-12-15T00:00:00.200Z","baseUpdatedAt":"2026-12-15T00:00:00.000Z","ink":{"version":1,"kind":"page","color":"blue","widthLevel":2,"pageNumber":1,"points":[{"x":0.1,"y":0.2}]},"futureInkField":{"kept":true}}"#;
+    {
+        let conn = Connection::open(a.join("theorem.db")).unwrap();
+        conn.execute(
+            "UPDATE book_annotations SET annotation_json = ?1 WHERE id = 'aaa-book-0-a'",
+            params![ink],
+        )
+        .unwrap();
+    }
+    let out = tmp.path().join("ink.theorem-backup");
+    let manifest = backup_of(&a, &out, false);
+    assert_eq!(manifest.counts.annotations, 1);
+
+    let live_b = make_device(&b, 0, "bbb", "secret-b");
+    let staged = stage_backup(&out, &b.join(STAGING_DIR), VERSION, &mut no_progress()).unwrap();
+    install_staged_files(&staged.files_dir, &b).unwrap();
+    replace_live_database(&staged.db_path, &live_b, true, false).unwrap();
+
+    let restored = Connection::open(&live_b).unwrap();
+    let annotation: String = restored
+        .query_row(
+            "SELECT annotation_json FROM book_annotations WHERE id = 'aaa-book-0-a'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(annotation, ink);
+}
+
+#[test]
 fn restore_keeps_this_devices_identity_and_catalog_sign_ins() {
     let tmp = tempfile::tempdir().unwrap();
     let a = tmp.path().join("a");

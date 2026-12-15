@@ -989,6 +989,45 @@ mod tests {
     }
 
     #[test]
+    fn restored_ink_record_wins_after_tombstone_with_strictly_newer_timestamp() {
+        let ink = r#"{"id":"s1","type":"note","location":"pdf:page:1","updatedAt":200,"ink":{"version":1,"kind":"page","color":"blue","widthLevel":2,"pageNumber":1,"points":[]}}"#;
+        let mut g = Group::default();
+        g.annotations
+            .insert("s1".into(), RawValue::from_string(ink.to_string()).unwrap());
+        g.deleted.insert("s1".into(), 199);
+        let resolved = resolve(&[gcopy(200, g)]);
+        assert_eq!(resolved.get("s1"), Some(&Resolved::Record(ink.to_string())));
+
+        // A tie still goes to the deletion, so a restore must bump updatedAt.
+        let mut g = Group::default();
+        g.annotations
+            .insert("s1".into(), RawValue::from_string(ink.to_string()).unwrap());
+        g.deleted.insert("s1".into(), 200);
+        let resolved = resolve(&[gcopy(200, g)]);
+        assert_eq!(resolved.get("s1"), Some(&Resolved::Deleted(200)));
+    }
+
+    #[test]
+    fn ink_records_of_any_version_round_trip_verbatim_through_groups() {
+        let legacy_pdf = r#"{"id":"legacy","type":"note","location":"pdf:page:2","updatedAt":10,"pdfAnnotationType":"drawing","drawingData":"[{\"x\":1,\"y\":2}]","strokeWidth":4}"#;
+        let future_ink = r#"{"id":"future","type":"note","location":"pdf:page:3","updatedAt":11,"ink":{"version":99,"futureField":true}}"#;
+        let malformed_ink = r#"{"id":"bad","type":"note","location":"pdf:page:4","updatedAt":12,"ink":{"version":1,"kind":"page","points":"broken"}}"#;
+        let g = group(
+            &[
+                ("legacy", legacy_pdf),
+                ("future", future_ink),
+                ("bad", malformed_ink),
+            ],
+            &[],
+        );
+        let back = Group::parse(&g.to_json()).unwrap();
+        let resolved = resolve(&[gcopy(1, back)]);
+        assert_eq!(resolved["legacy"], Resolved::Record(legacy_pdf.to_string()));
+        assert_eq!(resolved["future"], Resolved::Record(future_ink.to_string()));
+        assert_eq!(resolved["bad"], Resolved::Record(malformed_ink.to_string()));
+    }
+
+    #[test]
     fn deliveries_name_each_annotation_by_its_old_key() {
         let g = group(&[("x", &rec("x", 1, "x"))], &[("y", 7)]);
         let r = resolve(&[gcopy(1, g)]);
