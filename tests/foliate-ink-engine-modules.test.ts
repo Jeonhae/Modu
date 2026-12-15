@@ -181,6 +181,88 @@ describe("FoliateInkRenderer extracted state", () => {
         expect(mock.strokes.has("unresolved")).toBe(false);
     });
 
+    it("safely handles malformed ink snapshots during incremental add/update without throwing", () => {
+        const { renderer, mock } = makeRendererHarness();
+        const malformedCases: Array<{ id: string; ink: unknown }> = [
+            { id: "null-ink", ink: null },
+            { id: "non-array-points", ink: {
+                version: 1,
+                kind: "reflow",
+                color: "blue",
+                widthLevel: 2,
+                sectionIndex: 0,
+                points: "not-an-array",
+            } },
+            { id: "null-point", ink: {
+                version: 1,
+                kind: "reflow",
+                color: "blue",
+                widthLevel: 2,
+                sectionIndex: 0,
+                points: [null],
+            } },
+            { id: "null-page-point", ink: {
+                version: 1,
+                kind: "page",
+                color: "blue",
+                widthLevel: 2,
+                pageNumber: 1,
+                points: [{ x: 0.1, y: 0.2 }, null],
+            } },
+            { id: "bad-anchor-point", ink: {
+                version: 1,
+                kind: "reflow",
+                color: "blue",
+                widthLevel: 2,
+                sectionIndex: 0,
+                points: [{ kind: "text", cfi: null, dx: 0, dy: 0 }],
+            } },
+            { id: "cyclic-ink", ink: (() => {
+                const cyclic: Record<string, unknown> = { kind: "future" };
+                cyclic.self = cyclic;
+                return cyclic;
+            })() },
+        ];
+
+        for (const testCase of malformedCases) {
+            const malformed = {
+                ...makeAnnotation(testCase.id, [
+                    { kind: "section", fx: 0.1, fy: 0.1 },
+                    { kind: "section", fx: 0.2, fy: 0.2 },
+                ]),
+                ink: testCase.ink,
+            } as unknown as Annotation;
+            expect(() => renderer.add(malformed), testCase.id).not.toThrow();
+            expect(renderer.getAnnotation(testCase.id)).toEqual(malformed);
+            expect(mock.addInk.mock.calls.some(([key]) => key === testCase.id)).toBe(false);
+
+            const updated = {
+                ...malformed,
+                chapterTitle: "Updated chapter",
+            } as Annotation;
+            expect(() => renderer.update(updated), testCase.id).not.toThrow();
+            expect(renderer.getAnnotation(testCase.id)).toBe(updated);
+            expect(mock.addInk.mock.calls.some(([key]) => key === testCase.id)).toBe(false);
+            expect(renderer.getAnnotations().some((entry) => entry.id === testCase.id)).toBe(true);
+            // Malformed snapshots are never treated as an equivalent no-op, so
+            // the raw updated record is preserved instead of keeping stale data.
+            expect(renderer.isSameAnnotation(malformed, updated), testCase.id).toBe(false);
+        }
+
+        // Valid payloads still get the unchanged-signature no-op path.
+        const valid = makeAnnotation("valid", [
+            { kind: "section", fx: 0.1, fy: 0.2 },
+            { kind: "section", fx: 0.3, fy: 0.4 },
+        ]);
+        const validClone = {
+            ...valid,
+            chapterTitle: "Panel-only change",
+            ink: JSON.parse(JSON.stringify(valid.ink)),
+        } as Annotation;
+        expect(renderer.isSameAnnotation(valid, valid)).toBe(true);
+        expect(renderer.isSameAnnotation(valid, validClone)).toBe(true);
+    });
+
     it("updates changed annotations, removes stale keys and renders only matching sections", () => {
         const { renderer, doc, mock, contents } = makeRendererHarness();
         const first = makeAnnotation("ink-1", [

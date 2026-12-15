@@ -687,6 +687,53 @@ describe("FoliateEngine ink rendering", () => {
         expect(engine.getInkAnnotations().map((annotation) => annotation.id)).toContain("legacy");
     });
 
+    it("does not throw on malformed ink updates and preserves the raw record while skipping render", async () => {
+        const doc = makeSectionDoc();
+        const mock = makeOverlayerMock();
+        const { engine, view } = makeHarness({
+            sections: [{ index: 0, doc, overlayer: mock.overlayer }],
+        });
+        const malformedCases = [
+            { id: "null-ink", ink: null },
+            { id: "non-array-points", ink: { version: 1, kind: "reflow", color: "blue", widthLevel: 2, sectionIndex: 0, points: 7 } },
+            { id: "null-point", ink: { version: 1, kind: "reflow", color: "blue", widthLevel: 2, sectionIndex: 0, points: [null] } },
+        ] as const;
+        for (const testCase of malformedCases) {
+            const record = {
+                id: testCase.id,
+                bookId: "book-1",
+                type: "note",
+                location: "section:0",
+                selectedText: INK_PLACEHOLDER_TEXT,
+                color: "blue",
+                createdAt: new Date(2026, 0, 1),
+                ink: testCase.ink,
+            } as unknown as Annotation;
+            await expect(engine.addInkAnnotation(record)).resolves.toBeUndefined();
+            expect(engine.getInkAnnotations().find((entry) => entry.id === testCase.id)).toEqual(record);
+            const updated = { ...record, chapterTitle: "Chapter 2" } as Annotation;
+            await expect(engine.updateInkAnnotation(updated)).resolves.toBeUndefined();
+            expect(engine.getInkAnnotations().find((entry) => entry.id === testCase.id)).toBe(updated);
+            expect(mock.addInk.mock.calls.some(([key]) => key === testCase.id)).toBe(false);
+        }
+        const loadedMalformed = malformedCases.map((testCase) => ({
+            id: `${testCase.id}-loaded`,
+            bookId: "book-1",
+            type: "note",
+            location: "section:0",
+            selectedText: INK_PLACEHOLDER_TEXT,
+            color: "blue",
+            createdAt: new Date(2026, 0, 1),
+            ink: testCase.ink,
+        } as unknown as Annotation));
+        await expect(engine.loadAnnotations(loadedMalformed)).resolves.toBeUndefined();
+        expect(engine.getInkAnnotations().map((entry) => entry.id)).toEqual(
+            loadedMalformed.map((entry) => entry.id),
+        );
+        expect(mock.addInk.mock.calls.some(([key]) => String(key).endsWith("-loaded"))).toBe(false);
+        expect(view.addAnnotation).not.toHaveBeenCalled();
+    });
+
     it("adds, updates, moves and removes ink incrementally with stale-key cleanup", async () => {
         const doc1 = makeSectionDoc({ left: 0, top: 0, width: 400, height: 800 });
         const doc2 = makeSectionDoc({ left: 0, top: 0, width: 400, height: 800 });

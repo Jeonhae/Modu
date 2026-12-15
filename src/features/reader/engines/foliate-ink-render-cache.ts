@@ -110,36 +110,152 @@ export class FoliateInkRenderer {
     isSameAnnotation(existing: Annotation | undefined, next: Annotation): boolean {
         if (!existing) return false;
         if (existing === next) return true;
-        return this.annotationSignature(existing) === this.annotationSignature(next);
+        try {
+            const existingSignature = this.annotationSignature(existing);
+            const nextSignature = this.annotationSignature(next);
+            return existingSignature.comparable
+                && nextSignature.comparable
+                && existingSignature.key === nextSignature.key;
+        } catch {
+            return false;
+        }
     }
 
-    private annotationSignature(annotation: Annotation): string {
-        const ink = annotation.ink;
-        let inkKey: string;
-        if (ink === undefined) {
-            inkKey = "none";
-        } else if (ink.kind === "reflow") {
-            const points = ink.points.map((point) => {
-                if (point.kind === "text") {
-                    return `t:${point.cfi}:${point.dx}:${point.dy}`;
-                }
-                if (point.kind === "block") {
-                    return `b:${point.locator}:${point.dx}:${point.dy}`;
-                }
-                return `s:${point.fx}:${point.fy}`;
-            }).join(";");
-            inkKey = `reflow:${ink.version}:${ink.color}:${ink.widthLevel}:${ink.sectionIndex}:${points}`;
-        } else if (ink.kind === "page") {
-            const points = ink.points.map((point) => `${point.x},${point.y}`).join(";");
-            inkKey = `page:${ink.version}:${ink.color}:${ink.widthLevel}:${ink.pageNumber}:${points}`;
-        } else {
-            try {
-                inkKey = `raw:${JSON.stringify(ink)}`;
-            } catch {
-                inkKey = "raw:unserializable";
-            }
+    private safeSerialize(value: unknown): { value: string; serializable: boolean } {
+        try {
+            const json = JSON.stringify(value);
+            if (typeof json === "string") return { value: json, serializable: true };
+        } catch {
+            // Fall through to a string fallback for cyclic/bigint values.
         }
-        return [
+        try {
+            return { value: String(value), serializable: false };
+        } catch {
+            return { value: "[unserializable]", serializable: false };
+        }
+    }
+
+    private scalarKey(value: unknown): string {
+        if (typeof value === "string") return value;
+        if (typeof value === "number") return Number.isFinite(value) ? String(value) : `number:${String(value)}`;
+        if (typeof value === "boolean") return String(value);
+        if (value === undefined) return "undefined";
+        if (value === null) return "null";
+        return this.safeSerialize(value).value;
+    }
+
+    private reflowPointSignature(point: unknown): { key: string; valid: boolean } {
+        if (!point || typeof point !== "object") {
+            return { key: `invalid:${this.safeSerialize(point).value}`, valid: false };
+        }
+        const candidate = point as Record<string, unknown>;
+        if (candidate.kind === "text") {
+            const valid = typeof candidate.cfi === "string"
+                && candidate.cfi.trim().length > 0
+                && typeof candidate.dx === "number"
+                && Number.isFinite(candidate.dx)
+                && typeof candidate.dy === "number"
+                && Number.isFinite(candidate.dy);
+            return {
+                key: `t:${this.scalarKey(candidate.cfi)}:${this.scalarKey(candidate.dx)}:${this.scalarKey(candidate.dy)}`,
+                valid,
+            };
+        }
+        if (candidate.kind === "block") {
+            const valid = typeof candidate.locator === "string"
+                && candidate.locator.trim().length > 0
+                && typeof candidate.dx === "number"
+                && Number.isFinite(candidate.dx)
+                && typeof candidate.dy === "number"
+                && Number.isFinite(candidate.dy);
+            return {
+                key: `b:${this.scalarKey(candidate.locator)}:${this.scalarKey(candidate.dx)}:${this.scalarKey(candidate.dy)}`,
+                valid,
+            };
+        }
+        if (candidate.kind === "section") {
+            const valid = typeof candidate.fx === "number"
+                && Number.isFinite(candidate.fx)
+                && typeof candidate.fy === "number"
+                && Number.isFinite(candidate.fy);
+            return {
+                key: `s:${this.scalarKey(candidate.fx)}:${this.scalarKey(candidate.fy)}`,
+                valid,
+            };
+        }
+        return {
+            key: `invalid:${this.safeSerialize(point).value}`,
+            valid: false,
+        };
+    }
+
+    private pagePointSignature(point: unknown): { key: string; valid: boolean } {
+        if (!point || typeof point !== "object") {
+            return { key: `invalid:${this.safeSerialize(point).value}`, valid: false };
+        }
+        const candidate = point as Record<string, unknown>;
+        const valid = typeof candidate.x === "number"
+            && Number.isFinite(candidate.x)
+            && typeof candidate.y === "number"
+            && Number.isFinite(candidate.y);
+        return {
+            key: `${this.scalarKey(candidate.x)},${this.scalarKey(candidate.y)}`,
+            valid,
+        };
+    }
+
+    private annotationSignature(annotation: Annotation): { key: string; comparable: boolean } {
+        if (!annotation || typeof annotation !== "object") {
+            return { key: "malformed:annotation", comparable: false };
+        }
+        let inkKey = "none";
+        let comparable = true;
+        try {
+            const ink = annotation.ink as unknown;
+            if (ink === undefined) {
+                inkKey = "none";
+            } else if (ink === null || typeof ink !== "object") {
+                inkKey = `malformed:ink:${this.safeSerialize(ink).value}`;
+                comparable = false;
+            } else {
+                const record = ink as Record<string, unknown>;
+                if (record.kind === "reflow") {
+                    if (!Array.isArray(record.points)) {
+                        inkKey = `reflow:${this.scalarKey(record.version)}:${this.scalarKey(record.color)}:${this.scalarKey(record.widthLevel)}:${this.scalarKey(record.sectionIndex)}:malformed-points:${this.safeSerialize(record.points).value}`;
+                        comparable = false;
+                    } else {
+                        const points: string[] = [];
+                        for (const point of record.points) {
+                            const signature = this.reflowPointSignature(point);
+                            points.push(signature.key);
+                            if (!signature.valid) comparable = false;
+                        }
+                        inkKey = `reflow:${this.scalarKey(record.version)}:${this.scalarKey(record.color)}:${this.scalarKey(record.widthLevel)}:${this.scalarKey(record.sectionIndex)}:${points.join(";")}`;
+                    }
+                } else if (record.kind === "page") {
+                    if (!Array.isArray(record.points)) {
+                        inkKey = `page:${this.scalarKey(record.version)}:${this.scalarKey(record.color)}:${this.scalarKey(record.widthLevel)}:${this.scalarKey(record.pageNumber)}:malformed-points:${this.safeSerialize(record.points).value}`;
+                        comparable = false;
+                    } else {
+                        const points: string[] = [];
+                        for (const point of record.points) {
+                            const signature = this.pagePointSignature(point);
+                            points.push(signature.key);
+                            if (!signature.valid) comparable = false;
+                        }
+                        inkKey = `page:${this.scalarKey(record.version)}:${this.scalarKey(record.color)}:${this.scalarKey(record.widthLevel)}:${this.scalarKey(record.pageNumber)}:${points.join(";")}`;
+                    }
+                } else {
+                    const serialized = this.safeSerialize(ink);
+                    inkKey = `raw:${serialized.value}`;
+                    if (!serialized.serializable) comparable = false;
+                }
+            }
+        } catch {
+            inkKey = "malformed:unreadable";
+            comparable = false;
+        }
+        const key = [
             annotation.id,
             annotation.bookId,
             annotation.type,
@@ -149,6 +265,7 @@ export class FoliateInkRenderer {
             annotation.strokeWidth ?? "",
             inkKey,
         ].join("|");
+        return { key, comparable };
     }
 
     /** Replace the stored ink set (text annotations are filtered by the caller). */
