@@ -1347,7 +1347,10 @@ export class FoliateEngine {
             if (target.kind === "cfi") {
                 await this.view.goTo(target.cfi);
             } else if (target.kind === "section") {
-                await this.view.goTo({ index: target.sectionIndex, fraction: 0 });
+                // Numeric targets resolve directly to that spine section; a
+                // { index, fraction: 0 } object would let fraction win in
+                // foliate's resolveNavigation and jump to the book start.
+                await this.view.goTo(target.sectionIndex);
             } else {
                 // Fixed-layout comic pages use one section per image page,
                 // addressed from zero while the persisted identity is 1-based.

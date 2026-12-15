@@ -517,8 +517,28 @@ describe("dedicated ink navigation", () => {
 
   it("FoliateEngine maintains ink incrementally and navigates ink anchors without placeholder text search", async () => {
     const engine = new FoliateEngine({});
+    // Mirror foliate view.resolveNavigation: numeric targets select the section,
+    // while any object with a numeric fraction lets fraction win (including 0 ->
+    // the book start), which is the bug this regression guards.
+    let resolvedSectionIndex = -1;
+    const resolveNavigation = vi.fn((target: unknown) => {
+      if (typeof target === "number") return { index: target };
+      if (target && typeof target === "object" && typeof (target as { fraction?: unknown }).fraction === "number") {
+        return { index: 0 };
+      }
+      if (typeof target === "string" && target.startsWith("epubcfi(")) {
+        const match = /^epubcfi\(\/6\/(\d+)/.exec(target);
+        return { index: match ? Number(match[1]) / 2 - 1 : 0 };
+      }
+      return { index: 0 };
+    });
     const view = {
-      goTo: vi.fn(async () => undefined),
+      resolveNavigation,
+      goTo: vi.fn(async (target: unknown) => {
+        const resolved = resolveNavigation(target);
+        resolvedSectionIndex = resolved.index;
+        return resolved;
+      }),
       search: vi.fn(() => {
         throw new Error("placeholder text search must not run for ink");
       }),
@@ -535,6 +555,7 @@ describe("dedicated ink navigation", () => {
 
     await engine.goToInkAnnotation(reflowInk);
     expect(view.goTo).toHaveBeenLastCalledWith("epubcfi(/6/4!/4/2,/1:2,/1:3)");
+    expect(resolvedSectionIndex).toBe(1);
 
     const sectionInk = makeReflowInk({
       id: "section-ink",
@@ -549,7 +570,8 @@ describe("dedicated ink navigation", () => {
       },
     });
     await engine.goToInkAnnotation(sectionInk);
-    expect(view.goTo).toHaveBeenLastCalledWith({ index: 5, fraction: 0 });
+    expect(view.goTo).toHaveBeenLastCalledWith(5);
+    expect(resolvedSectionIndex).toBe(5);
 
     const comicInk = makeInk({
       id: "comic-page-ink",
@@ -565,6 +587,7 @@ describe("dedicated ink navigation", () => {
     });
     await engine.goToInkAnnotation(comicInk);
     expect(view.goTo).toHaveBeenLastCalledWith(6);
+    expect(resolvedSectionIndex).toBe(6);
 
     const callsBeforeMalformed = view.goTo.mock.calls.length;
     const malformed = { ...pageInk, id: "bad-ink", ink: { version: 99 } } as unknown as Annotation;
