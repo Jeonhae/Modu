@@ -7,12 +7,20 @@ export class Overlayer {
     // Theorem: the live text selection, drawn from text-only rects so it hugs
     // the glyphs like PDF selection. Kept out of #map so hitTest ignores it.
     #selection = null
+    // Theorem: freehand ink lives in its own group, outside #map so range
+    // hit-testing and annotation redraws never see or remove it.
+    #inkElements = new Map()
+    #inkGroup = createSVGElement('g')
     constructor() {
         Object.assign(this.#svg.style, {
             position: 'absolute', top: '0', left: '0',
             width: '100%', height: '100%',
             pointerEvents: 'none',
         })
+        this.#inkGroup.setAttribute('data-ink-layer', 'true')
+        this.#inkGroup.setAttribute('pointer-events', 'none')
+        this.#inkGroup.style.pointerEvents = 'none'
+        this.#svg.append(this.#inkGroup)
     }
     get element() {
         return this.#svg
@@ -29,6 +37,87 @@ export class Overlayer {
         if (!this.#map.has(key)) return
         this.#svg.removeChild(this.#map.get(key).element)
         this.#map.delete(key)
+    }
+    // Theorem: dedicated freehand-ink layer. Points are stored so redrawInk can
+    // re-render the same stroke, and an optional resolver can recompute points
+    // for a new layout or return null/undefined to drop the stroke.
+    addInk(key, points, color = 'currentColor', width = 2) {
+        if (key === null || key === undefined) return
+        this.removeInk(key)
+        const valid = this.#normalizeInkPoints(points)
+        if (valid.length < 2) return
+        const strokeColor = color || 'currentColor'
+        const strokeWidth = Number.isFinite(width) && width > 0 ? width : 2
+        const element = createSVGElement('path')
+        element.setAttribute('data-ink-id', String(key))
+        this.#writeInkPath(element, valid, strokeColor, strokeWidth)
+        this.#inkGroup.append(element)
+        this.#inkElements.set(key, {
+            points: valid, color: strokeColor, width: strokeWidth, element,
+        })
+    }
+    removeInk(key) {
+        const entry = this.#inkElements.get(key)
+        if (!entry) return
+        entry.element.remove()
+        this.#inkElements.delete(key)
+    }
+    clearInk() {
+        for (const entry of this.#inkElements.values()) entry.element.remove()
+        this.#inkElements.clear()
+    }
+    redrawInk(resolve) {
+        for (const key of Array.from(this.#inkElements.keys())) {
+            const entry = this.#inkElements.get(key)
+            if (!entry) continue
+            if (typeof resolve === 'function') {
+                const next = resolve(key, {
+                    points: entry.points.map(point => ({ ...point })),
+                    color: entry.color,
+                    width: entry.width,
+                })
+                if (next === null || next === undefined) {
+                    this.removeInk(key)
+                    continue
+                }
+                const points = this.#normalizeInkPoints(next)
+                if (points.length < 2) {
+                    this.removeInk(key)
+                    continue
+                }
+                entry.points = points
+            }
+            let element = entry.element
+            if (!element || element.parentNode !== this.#inkGroup) {
+                element = createSVGElement('path')
+                element.setAttribute('data-ink-id', String(key))
+                this.#inkGroup.append(element)
+                entry.element = element
+            }
+            this.#writeInkPath(element, entry.points, entry.color, entry.width)
+        }
+    }
+    #normalizeInkPoints(points) {
+        if (!Array.isArray(points)) return []
+        const valid = []
+        for (const point of points) {
+            if (!point || typeof point !== 'object') continue
+            const { x, y } = point
+            if (!Number.isFinite(x) || !Number.isFinite(y)) continue
+            valid.push({ x, y })
+        }
+        return valid
+    }
+    #writeInkPath(element, points, color, width) {
+        let d = `M ${points[0].x} ${points[0].y}`
+        for (let i = 1; i < points.length; i++)
+            d += ` L ${points[i].x} ${points[i].y}`
+        element.setAttribute('d', d)
+        element.setAttribute('fill', 'none')
+        element.setAttribute('stroke', color)
+        element.setAttribute('stroke-width', String(width))
+        element.setAttribute('stroke-linecap', 'round')
+        element.setAttribute('stroke-linejoin', 'round')
     }
     setSelection(getRects, color) {
         this.#selection?.element?.remove()
