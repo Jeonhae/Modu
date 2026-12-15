@@ -43,9 +43,12 @@ export class Overlayer {
         this.#map.delete(key)
     }
     #insertRangeElement(key, element) {
-        if (typeof key === 'string' && key.startsWith(SEARCH_PREFIX))
-            this.#svg.append(element)
-        else this.#svg.insertBefore(element, this.#inkGroup)
+        if (typeof key === 'string' && key.startsWith(SEARCH_PREFIX)) {
+            const selection = this.#selection?.element
+            if (selection && selection.parentNode === this.#svg)
+                this.#svg.insertBefore(element, selection)
+            else this.#svg.append(element)
+        } else this.#svg.insertBefore(element, this.#inkGroup)
     }
     // Theorem: dedicated freehand-ink layer. Points are stored so redrawInk can
     // re-render the same stroke, and an optional resolver can recompute points

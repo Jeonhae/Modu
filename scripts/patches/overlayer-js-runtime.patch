@@ -40,14 +40,17 @@
          this.#map.set(key, { range, draw, options, element, rects })
      }
      remove(key) {
-@@ -27,25 +42,144 @@
+@@ -27,25 +42,147 @@
          this.#svg.removeChild(this.#map.get(key).element)
          this.#map.delete(key)
      }
 +    #insertRangeElement(key, element) {
-+        if (typeof key === 'string' && key.startsWith(SEARCH_PREFIX))
-+            this.#svg.append(element)
-+        else this.#svg.insertBefore(element, this.#inkGroup)
++        if (typeof key === 'string' && key.startsWith(SEARCH_PREFIX)) {
++            const selection = this.#selection?.element
++            if (selection && selection.parentNode === this.#svg)
++                this.#svg.insertBefore(element, selection)
++            else this.#svg.append(element)
++        } else this.#svg.insertBefore(element, this.#inkGroup)
 +    }
 +    // Theorem: dedicated freehand-ink layer. Points are stored so redrawInk can
 +    // re-render the same stroke, and an optional resolver can recompute points
@@ -190,7 +193,7 @@
          }
          return []
      }
-@@ -55,6 +189,7 @@
+@@ -55,6 +192,7 @@
          g.setAttribute('fill', color)
          if (writingMode === 'vertical-rl' || writingMode === 'vertical-lr')
              for (const { right, top, height } of rects) {
@@ -198,7 +201,7 @@
                  const el = createSVGElement('rect')
                  el.setAttribute('x', right - strokeWidth)
                  el.setAttribute('y', top)
-@@ -63,6 +198,7 @@
+@@ -63,6 +201,7 @@
                  g.append(el)
              }
          else for (const { left, bottom, width } of rects) {
@@ -206,7 +209,7 @@
              const el = createSVGElement('rect')
              el.setAttribute('x', left)
              el.setAttribute('y', bottom - strokeWidth)
-@@ -78,6 +214,7 @@
+@@ -78,6 +217,7 @@
          g.setAttribute('fill', color)
          if (writingMode === 'vertical-rl' || writingMode === 'vertical-lr')
              for (const { right, left, top, height } of rects) {
@@ -214,7 +217,7 @@
                  const el = createSVGElement('rect')
                  el.setAttribute('x', (right + left) / 2)
                  el.setAttribute('y', top)
-@@ -86,6 +223,7 @@
+@@ -86,6 +226,7 @@
                  g.append(el)
              }
          else for (const { left, top, bottom, width } of rects) {
@@ -222,7 +225,7 @@
              const el = createSVGElement('rect')
              el.setAttribute('x', left)
              el.setAttribute('y', (top + bottom) / 2)
-@@ -104,8 +242,9 @@
+@@ -104,8 +245,9 @@
          const block = strokeWidth * 1.5
          if (writingMode === 'vertical-rl' || writingMode === 'vertical-lr')
              for (const { right, top, height } of rects) {
@@ -233,7 +236,7 @@
                  const inline = height / n
                  const ls = Array.from({ length: n },
                      (_, i) => `l${i % 2 ? -block : block} ${inline}`).join('')
-@@ -113,8 +252,9 @@
+@@ -113,8 +255,9 @@
                  g.append(el)
              }
          else for (const { left, bottom, width } of rects) {
@@ -244,7 +247,7 @@
              const inline = width / n
              const ls = Array.from({ length: n },
                  (_, i) => `l${inline} ${i % 2 ? block : -block}`).join('')
-@@ -127,14 +267,17 @@
+@@ -127,14 +270,17 @@
          const { color = 'red' } = options
          const g = createSVGElement('g')
          g.setAttribute('fill', color)
@@ -263,7 +266,7 @@
              g.append(el)
          }
          return g
-@@ -146,6 +289,7 @@
+@@ -146,6 +292,7 @@
          g.setAttribute('stroke', color)
          g.setAttribute('stroke-width', strokeWidth)
          for (const { left, top, height, width } of rects) {
@@ -271,7 +274,7 @@
              const el = createSVGElement('rect')
              el.setAttribute('x', left)
              el.setAttribute('y', top)
-@@ -156,10 +300,7 @@
+@@ -156,10 +303,7 @@
          }
          return g
      }
@@ -283,7 +286,7 @@
      static copyImage([rect], options = {}) {
          const { src } = options
          const image = createSVGElement('image')
-@@ -172,4 +313,3 @@
+@@ -172,4 +316,3 @@
          return image
      }
  }

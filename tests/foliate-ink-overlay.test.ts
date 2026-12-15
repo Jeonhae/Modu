@@ -229,7 +229,7 @@ describe("Overlayer ink layer", () => {
         assertOrder();
     });
 
-    it("paints search overlays above ink and below active selection before and after redraw", () => {
+    it("paints search overlays above ink and below active selection before and after redraw/redrawInk", () => {
         const overlayer = makeOverlayer();
         const group = () => overlayer.element.querySelector<SVGGElement>("[data-ink-layer]")!;
         const searches = () =>
@@ -240,13 +240,16 @@ describe("Overlayer ink layer", () => {
         const assertOrder = () => {
             const children = Array.from(overlayer.element.children);
             const groupIndex = children.indexOf(group());
+            const selectionIndex = children.indexOf(selection());
             expect(children.indexOf(highlight())).toBeGreaterThan(-1);
             expect(children.indexOf(highlight())).toBeLessThan(groupIndex);
             expect(searches().length).toBeGreaterThan(0);
             for (const search of searches()) {
-                expect(children.indexOf(search)).toBeGreaterThan(groupIndex);
+                const searchIndex = children.indexOf(search);
+                expect(searchIndex).toBeGreaterThan(groupIndex);
+                expect(searchIndex).toBeLessThan(selectionIndex);
             }
-            expect(children.indexOf(selection())).toBeGreaterThan(groupIndex);
+            expect(selectionIndex).toBeGreaterThan(groupIndex);
         };
 
         overlayer.add("foliate-search:/6/2", rectRange({ left: 0, top: 0, right: 10, bottom: 10 }), Overlayer.outline, { color: "orange" });
@@ -255,6 +258,7 @@ describe("Overlayer ink layer", () => {
         overlayer.setSelection(() => [{ left: 2, top: 2, width: 10, height: 8 }], "red");
         assertOrder();
 
+        // Search added while selection is active must insert below selection.
         overlayer.add("foliate-search:/6/4", rectRange({ left: 30, top: 0, right: 40, bottom: 10 }), Overlayer.outline, { color: "orange" });
         expect(searches()).toHaveLength(2);
         assertOrder();
@@ -263,7 +267,14 @@ describe("Overlayer ink layer", () => {
         expect(searches()).toHaveLength(2);
         assertOrder();
 
+        overlayer.add("foliate-search:/6/6", rectRange({ left: 45, top: 0, right: 55, bottom: 10 }), Overlayer.outline, { color: "orange" });
+        expect(searches()).toHaveLength(3);
+        assertOrder();
+
         overlayer.addInk("ink-2", [{ x: 3, y: 3 }, { x: 6, y: 6 }], "red", 2);
+        assertOrder();
+
+        overlayer.redrawInk();
         assertOrder();
     });
 });
