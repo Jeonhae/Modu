@@ -28,7 +28,7 @@ import {
 } from "../src/features/reader/engines/foliate-ink-core";
 import { FoliateEngine } from "../src/features/reader/engines/foliate-engine";
 import { getHighlightSolidColor } from "../src/core/lib/design-tokens";
-import { INK_PLACEHOLDER_TEXT } from "../src/core/lib/ink-annotation";
+import { INK_PLACEHOLDER_TEXT, isSupportedInkPayload } from "../src/core/lib/ink-annotation";
 import type { Annotation, InkPointAnchor, InkReflowPayload } from "../src/core/types";
 
 interface RectInit {
@@ -203,6 +203,29 @@ describe("foliate ink rendering core", () => {
             { kind: "block", locator: "loc", dx: 3, dy: 4 },
             { kind: "section", fx: 0.5, fy: 0.25 },
         ]);
+
+        // Payload validation and anchor validation agree on empty locators.
+        const basePayload = {
+            version: 1 as const,
+            kind: "reflow" as const,
+            color: "blue" as const,
+            widthLevel: 2 as const,
+            sectionIndex: 0,
+        };
+        expect(isSupportedInkPayload({
+            ...basePayload,
+            points: [
+                { kind: "text", cfi: "", dx: 0, dy: 0 },
+                { kind: "text", cfi: "cfi", dx: 0, dy: 0 },
+            ],
+        })).toBe(false);
+        expect(isSupportedInkPayload({
+            ...basePayload,
+            points: [
+                { kind: "block", locator: "   ", dx: 0, dy: 0 },
+                { kind: "section", fx: 0.5, fy: 0.5 },
+            ],
+        })).toBe(false);
     });
 
     it("quantizes text/block offsets and preserves section flow coordinates", () => {

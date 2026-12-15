@@ -33,7 +33,7 @@ Only the primary mouse button or a single finger/stylus draws; right-click and p
 
 New PDF ink is stored in normalised page coordinates so it follows zoom and rotation, including presentation modes. Older strokes that only have the legacy drawing points are still displayed and preserved, but they do not follow page rotation (best-effort legacy limitation). New builds render a new stroke once and older builds can still draw its legacy data.
 
-Undo (`Ctrl/Cmd+Z`) and Redo (`Ctrl/Cmd+Shift+Z` or `Ctrl+Y`) work in the panel and from the keyboard when focus is not in a text field. Session history covers drawn, erased and Ink-tab-deleted strokes for the current reading session and clears when the book closes.
+Undo (`Ctrl/Cmd+Z`) and Redo (`Ctrl/Cmd+Shift+Z` or `Ctrl+Y`) work in the panel and from the keyboard when focus is not in a text field, including while focus is inside the PDF page. Session history covers drawn, erased and Ink-tab-deleted strokes for the current reading session and clears when the book closes.
 
 ## How do I add a note to a PDF?
 

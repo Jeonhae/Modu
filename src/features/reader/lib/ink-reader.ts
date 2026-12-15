@@ -2,6 +2,59 @@ import { isInkAnnotation } from "../../../core/lib/ink-annotation";
 import { getInkLocationTarget } from "../../../core/lib/ink-navigation";
 import type { Annotation } from "../../../core/types";
 import type { InkHistoryOperation } from "../hooks/useReaderAnnotationController";
+import type { InkShortcutAction } from "./ink-keyboard";
+
+export interface ReaderInkMutationHandlers {
+    applyAdd: (annotation: Annotation) => void;
+    applyRemove: (id: string) => void;
+    recordHistory: (operation: InkHistoryOperation) => void;
+}
+
+/**
+ * Reader-level reflow ink mutation handlers. Extracted so the exact history
+ * ordering used by Reader.tsx is directly testable.
+ */
+export function applyReaderReflowInkAdd(
+    annotation: Annotation,
+    handlers: ReaderInkMutationHandlers,
+): void {
+    handlers.applyAdd(annotation);
+    handlers.recordHistory({ kind: "add", annotation });
+}
+
+export function applyReaderReflowInkRemove(
+    annotation: Annotation,
+    handlers: ReaderInkMutationHandlers,
+): void {
+    handlers.recordHistory({ kind: "remove", annotation });
+    handlers.applyRemove(annotation.id);
+}
+
+export interface ReaderInkShortcutHandlers {
+    canUndo: boolean;
+    canRedo: boolean;
+    undo: () => void;
+    redo: () => void;
+}
+
+/** Run an ink undo/redo shortcut forwarded from a focused section iframe. */
+export function dispatchReaderInkShortcut(
+    action: InkShortcutAction,
+    handlers: ReaderInkShortcutHandlers,
+): boolean {
+    const available = action === "undo" ? handlers.canUndo : handlers.canRedo;
+    if (!available) return false;
+    if (action === "undo") handlers.undo();
+    else handlers.redo();
+    return true;
+}
+
+/** Close the annotation panel on Escape forwarded from a focused iframe. */
+export function closeReaderInkPanelOnEscape(panelOpen: boolean, closePanel: () => void): boolean {
+    if (!panelOpen) return false;
+    closePanel();
+    return true;
+}
 
 export interface InkAnnotationDiff {
     added: Annotation[];

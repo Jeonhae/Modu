@@ -153,8 +153,13 @@ function makeHarness(options: {
     setupListeners?: boolean;
     resolveNavigation?: (target: string) => unknown;
     getCFI?: (index: number) => string;
+    onInkShortcut?: (action: "undo" | "redo") => boolean;
+    onInkEscape?: () => boolean;
 } = {}) {
-    const engine = new FoliateEngine({});
+    const engine = new FoliateEngine({
+        onInkShortcut: options.onInkShortcut,
+        onInkEscape: options.onInkEscape,
+    });
     engines.push(engine);
     const section = options.section ?? makeSectionDoc({ index: 0 });
     const mock = makeOverlayerMock();
@@ -657,6 +662,60 @@ describe("reflowable eraser", () => {
         expect(onRemove).toHaveBeenCalledTimes(2);
     });
 
+    it("recovers an eraser gesture when pointerup is missed outside the document, capture is unavailable, or a new pointerdown arrives", async () => {
+        const onRemove = vi.fn();
+        const section = makeSectionDoc({ index: 0, rootRect: { left: 0, top: 0, width: 400, height: 800 } });
+        const { engine, mock } = makeHarness({ section });
+        const stroke1 = strokeAnnotation("stroke-1", 0, [
+            { kind: "section", fx: 0.1, fy: 0.125 },
+            { kind: "section", fx: 0.4, fy: 0.125 },
+        ]);
+        const stroke2 = strokeAnnotation("stroke-2", 0, [
+            { kind: "section", fx: 0.1, fy: 0.25 },
+            { kind: "section", fx: 0.4, fy: 0.25 },
+        ]);
+        const stroke3 = strokeAnnotation("stroke-3", 0, [
+            { kind: "section", fx: 0.1, fy: 0.375 },
+            { kind: "section", fx: 0.4, fy: 0.375 },
+        ]);
+        await engine.loadAnnotations([stroke1, stroke2, stroke3]);
+        // No setPointerCapture on the section document: capture is unavailable.
+        engine.setInkDrawing({ tool: "eraser", bookId: "book-1", onRemove });
+
+        // Eraser drag starts on blank content; pointerup arrives on the parent
+        // document instead of the section document.
+        dispatchPointer(section.doc, "pointerdown", { clientX: 50, clientY: 700, pointerId: 1, buttons: 1 });
+        dispatchPointer(document, "pointerup", { clientX: 50, clientY: 700, pointerId: 1, button: 0, buttons: 0 });
+        dispatchPointer(section.doc, "pointermove", { clientX: 50, clientY: 100, pointerId: 1, buttons: 1 });
+        expect(onRemove).not.toHaveBeenCalled();
+        expect(mock.strokes.has("stroke-1")).toBe(true);
+
+        // Without capture, leaving the section surface also ends the eraser
+        // gesture instead of leaving it stuck on the old pointer id.
+        dispatchPointer(section.doc, "pointerdown", { clientX: 50, clientY: 700, pointerId: 2, buttons: 1 });
+        const leave = new Event("pointerleave", { cancelable: true });
+        Object.defineProperty(leave, "pointerId", { value: 2 });
+        section.doc.documentElement.dispatchEvent(leave);
+        dispatchPointer(section.doc, "pointermove", { clientX: 50, clientY: 100, pointerId: 2, buttons: 1 });
+        expect(onRemove).not.toHaveBeenCalled();
+
+        // A new primary pointerdown replaces a stale eraser gesture.
+        dispatchPointer(section.doc, "pointerdown", { clientX: 50, clientY: 700, pointerId: 3, buttons: 1 });
+        dispatchPointer(section.doc, "pointerdown", { clientX: 50, clientY: 200, pointerId: 4, buttons: 1 });
+        expect(onRemove).toHaveBeenCalledTimes(1);
+        expect(onRemove.mock.calls[0][0].id).toBe("stroke-2");
+        expect(mock.strokes.has("stroke-2")).toBe(false);
+        // The stale pointer is ignored after replacement.
+        dispatchPointer(section.doc, "pointermove", { clientX: 50, clientY: 100, pointerId: 3, buttons: 1 });
+        expect(mock.strokes.has("stroke-1")).toBe(true);
+        dispatchPointer(section.doc, "pointerup", { clientX: 50, clientY: 200, pointerId: 4, button: 0, buttons: 0 });
+
+        // The new eraser gesture works normally afterwards.
+        dispatchPointer(section.doc, "pointerdown", { clientX: 50, clientY: 100, pointerId: 5, buttons: 1 });
+        expect(onRemove).toHaveBeenCalledTimes(2);
+        expect(onRemove.mock.calls[1][0].id).toBe("stroke-1");
+    });
+
     it("erases a stroke when the eraser polyline crosses it mid-drag", async () => {
         const onRemove = vi.fn();
         const section = makeSectionDoc({ index: 0, rootRect: { left: 0, top: 0, width: 400, height: 800 } });
@@ -778,6 +837,106 @@ describe("reflowable ink history, RSS and browser behavior", () => {
         expect(useLibraryStore.getState().annotations.map((entry) => entry.id)).toEqual([annotationId]);
         expect(engine.getInkAnnotations().map((entry) => entry.id)).toEqual([annotationId]);
         expect(mock.strokes.has(annotationId)).toBe(true);
+    });
+
+    it("preserves a freshly drawn stroke through the store roundtrip when its block CFI cannot be re-resolved", () => {
+        const section = makeSectionDoc({
+            index: 0,
+            paragraphRect: { left: 0, top: 0, width: 300, height: 120 },
+        });
+        const { engine, mock } = makeHarness({
+            section,
+            getCFI: () => "unresolved-block-cfi",
+        });
+        act(() => {
+            root?.render(<InkHarness engine={engine} docId="book-1" />);
+        });
+
+        act(() => {
+            drawStroke(section.doc, [{ x: 10, y: 20 }, { x: 50, y: 20 }]);
+        });
+        const stored = useLibraryStore.getState().annotations;
+        expect(stored).toHaveLength(1);
+        const annotation = stored[0];
+        expect((annotation.ink as InkReflowPayload).points[0]).toMatchObject({
+            kind: "block",
+            locator: "unresolved-block-cfi",
+        });
+        // The reactive add synced the same annotation back into the engine;
+        // its seeded current-layout points must not be dropped/re-resolved.
+        expect(engine.getInkAnnotations().map((entry) => entry.id)).toEqual([annotation.id]);
+        expect(mock.strokes.has(annotation.id)).toBe(true);
+        expect(mock.removeInk.mock.calls.some(([key]) => key === annotation.id)).toBe(false);
+        const addCallsForAnnotation = mock.addInk.mock.calls.filter(([key]) => key === annotation.id);
+        expect(addCallsForAnnotation).toHaveLength(1);
+    });
+
+    it("forwards ink undo/redo and Escape from a focused section iframe", () => {
+        const onInkShortcut = vi.fn((_action: "undo" | "redo") => true);
+        const onInkEscape = vi.fn(() => true);
+        const section = makeSectionDoc({ index: 0 });
+        const { engine, view } = makeHarness({
+            section,
+            setupListeners: true,
+            onInkShortcut,
+            onInkEscape,
+        });
+        view.dispatchEvent(new CustomEvent("load", { detail: { doc: section.doc, index: 0 } }));
+
+        const dispatchKey = (target: EventTarget, init: KeyboardEventInit) => {
+            const event = new KeyboardEvent("keydown", {
+                bubbles: true,
+                cancelable: true,
+                ...init,
+            });
+            target.dispatchEvent(event);
+            return event;
+        };
+
+        const undo = dispatchKey(section.doc.body, { key: "z", ctrlKey: true });
+        expect(onInkShortcut).toHaveBeenLastCalledWith("undo");
+        expect(undo.defaultPrevented).toBe(true);
+
+        const redoShift = dispatchKey(section.doc.body, { key: "Z", ctrlKey: true, shiftKey: true });
+        expect(onInkShortcut).toHaveBeenLastCalledWith("redo");
+        expect(redoShift.defaultPrevented).toBe(true);
+
+        const redoCtrlY = dispatchKey(section.doc.body, { key: "y", ctrlKey: true });
+        expect(onInkShortcut).toHaveBeenLastCalledWith("redo");
+        expect(redoCtrlY.defaultPrevented).toBe(true);
+
+        const undoMeta = dispatchKey(section.doc.body, { key: "z", metaKey: true });
+        expect(onInkShortcut).toHaveBeenLastCalledWith("undo");
+        expect(undoMeta.defaultPrevented).toBe(true);
+
+        const escape = dispatchKey(section.doc.body, { key: "Escape" });
+        expect(onInkEscape).toHaveBeenCalledTimes(1);
+        expect(escape.defaultPrevented).toBe(true);
+
+        // Inputs and contenteditable fields keep the browser's own shortcuts.
+        onInkShortcut.mockClear();
+        onInkEscape.mockClear();
+        const input = section.doc.createElement("input");
+        section.doc.body.appendChild(input);
+        const inputUndo = dispatchKey(input, { key: "z", ctrlKey: true });
+        const inputEscape = dispatchKey(input, { key: "Escape" });
+        expect(onInkShortcut).not.toHaveBeenCalled();
+        expect(onInkEscape).not.toHaveBeenCalled();
+        expect(inputUndo.defaultPrevented).toBe(false);
+        expect(inputEscape.defaultPrevented).toBe(false);
+
+        const editable = section.doc.createElement("div");
+        editable.setAttribute("contenteditable", "true");
+        section.doc.body.appendChild(editable);
+        const editableUndo = dispatchKey(editable, { key: "z", ctrlKey: true });
+        expect(onInkShortcut).not.toHaveBeenCalled();
+        expect(editableUndo.defaultPrevented).toBe(false);
+
+        // When the callback reports nothing to do, the event is left alone.
+        onInkShortcut.mockImplementation(() => false);
+        const unhandled = dispatchKey(section.doc.body, { key: "z", ctrlKey: true });
+        expect(onInkShortcut).toHaveBeenCalledTimes(1);
+        expect(unhandled.defaultPrevented).toBe(false);
     });
 
     it("saves, reopens, jumps to and deletes RSS article ink using rss:{articleId}", async () => {

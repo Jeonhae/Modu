@@ -9,6 +9,7 @@ import { PageLoader } from "../../../ui";
 import { getSettingsChanges } from "../../../core/lib/design-tokens";
 import type { DocLocation, DocMetadata, TocItem, HighlightColor, Annotation, BookFormat, InkWidthLevel, ReaderSettings } from "../../../core/types";
 import type { ReaderAnnotationTool } from "../hooks/useReaderAnnotationController";
+import type { InkShortcutAction } from "../lib/ink-keyboard";
 
 const FORMAT_EXTENSION_MAP: Record<BookFormat, string> = {
     epub: 'epub',
@@ -86,6 +87,8 @@ interface ReaderViewportProps {
     activeDocId?: string | null;
     onInkAnnotationAdd?: (annotation: Annotation) => void;
     onInkAnnotationRemove?: (annotation: Annotation) => void;
+    onInkShortcut?: (action: InkShortcutAction) => boolean;
+    onInkEscape?: () => boolean;
 }
 
 export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewportProps>(({
@@ -112,6 +115,8 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
     activeDocId = null,
     onInkAnnotationAdd,
     onInkAnnotationRemove,
+    onInkShortcut,
+    onInkEscape,
 }, ref) => {
     
     const [navDirection, setNavDirection] = useState<'next' | 'prev' | null>(null);
@@ -195,6 +200,8 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         onViewportTap,
         shouldForceViewportTap,
         onFootnote: setFootnote,
+        onInkShortcut,
+        onInkEscape,
     });
 
     useImperativeHandle(ref, () => ({

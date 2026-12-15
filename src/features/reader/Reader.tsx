@@ -58,6 +58,7 @@ import {
     useReaderAnnotationController,
     type InkHistoryActions,
     type InkHistoryOperation,
+    type InkShortcutAction,
     type ReaderAnnotationTool,
 } from "./hooks/useReaderAnnotationController";
 import { PdfSelectionBubble } from "./components/PdfSelectionBubble";
@@ -76,6 +77,10 @@ import { immersionSource, immersionUsesTts } from "./lib/immersion-source";
 import { buildAnnotationsByLocation, resolveTextAnnotationAtLocation } from "./lib/annotation-index";
 import { INK_WIDTH_VALUES, isInkAnnotation } from "../../core/lib/ink-annotation";
 import {
+    applyReaderReflowInkAdd,
+    applyReaderReflowInkRemove,
+    closeReaderInkPanelOnEscape,
+    dispatchReaderInkShortcut,
     navigateToInkAnnotation,
     removeAnnotationFromPanel,
 } from "./lib/ink-reader";
@@ -339,14 +344,41 @@ const BookReaderPage = memo(function BookReaderPage() {
     // The engine also updates its own ink map/overlay immediately; the reactive
     // ink sync below sees the same id and applies an idempotent engine update.
     const handleReflowInkAdd = useCallback((annotation: Annotation) => {
-        applyInkAnnotationAdd(annotation);
-        recordInkHistory({ kind: "add", annotation });
-    }, [applyInkAnnotationAdd, recordInkHistory]);
+        applyReaderReflowInkAdd(annotation, {
+            applyAdd: applyInkAnnotationAdd,
+            applyRemove: applyInkAnnotationRemove,
+            recordHistory: recordInkHistory,
+        });
+    }, [applyInkAnnotationAdd, applyInkAnnotationRemove, recordInkHistory]);
 
     const handleReflowInkRemove = useCallback((annotation: Annotation) => {
-        recordInkHistory({ kind: "remove", annotation });
-        applyInkAnnotationRemove(annotation.id);
-    }, [applyInkAnnotationRemove, recordInkHistory]);
+        applyReaderReflowInkRemove(annotation, {
+            applyAdd: applyInkAnnotationAdd,
+            applyRemove: applyInkAnnotationRemove,
+            recordHistory: recordInkHistory,
+        });
+    }, [applyInkAnnotationAdd, applyInkAnnotationRemove, recordInkHistory]);
+
+    const handleReaderInkShortcut = useCallback((action: InkShortcutAction) => {
+        return dispatchReaderInkShortcut(action, {
+            canUndo: annotationController.undoStackRef.current.length > 0,
+            canRedo: annotationController.redoStackRef.current.length > 0,
+            undo: annotationController.undo,
+            redo: annotationController.redo,
+        });
+    }, [
+        annotationController.redo,
+        annotationController.redoStackRef,
+        annotationController.undo,
+        annotationController.undoStackRef,
+    ]);
+
+    const handleReaderInkEscape = useCallback(() => {
+        return closeReaderInkPanelOnEscape(
+            annotationController.panelOpen,
+            annotationController.closePanel,
+        );
+    }, [annotationController.closePanel, annotationController.panelOpen]);
 
     useEffect(() => {
         annotationController.clearHistory();
@@ -2251,6 +2283,8 @@ const BookReaderPage = memo(function BookReaderPage() {
                         activeDocId={activeDocId}
                         onInkAnnotationAdd={handleReflowInkAdd}
                         onInkAnnotationRemove={handleReflowInkRemove}
+                        onInkShortcut={handleReaderInkShortcut}
+                        onInkEscape={handleReaderInkEscape}
                         className="w-full h-full"
                     />
                 )}

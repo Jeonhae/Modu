@@ -228,18 +228,6 @@ export function getInkAnnotationSectionIndex(
     return ink ? ink.sectionIndex : null;
 }
 
-/** Return only annotations with a supported, renderable reflow payload. */
-export function getRenderableReflowInkAnnotations(
-    annotations: Iterable<Annotation>,
-): Array<{ annotation: Annotation; ink: InkReflowPayload }> {
-    const result: Array<{ annotation: Annotation; ink: InkReflowPayload }> = [];
-    for (const annotation of annotations) {
-        const ink = getRenderableReflowInk(annotation);
-        if (ink) result.push({ annotation, ink });
-    }
-    return result;
-}
-
 export interface ReflowStrokeResolveOptions {
     /** Optional guard (for example a cross-section check) before resolving. */
     allowAnchor?: (anchor: InkPointAnchor, index: number) => boolean;
@@ -503,7 +491,7 @@ function toDate(value: BuildReflowInkAnnotationInput["createdAt"]): Date {
     return new Date();
 }
 
-export function getReflowInkLocation(payload: InkReflowPayload): string {
+function getReflowInkLocation(payload: InkReflowPayload): string {
     const first = payload.points[0];
     if (first?.kind === "text") return first.cfi;
     if (first?.kind === "block") return first.locator;
@@ -534,8 +522,6 @@ export function buildReflowInkAnnotation(
         ink: payload,
     };
 }
-
-export const createReflowInkAnnotation = buildReflowInkAnnotation;
 
 export interface EraserHitOptions {
     strokeWidth?: number;
@@ -667,6 +653,3 @@ export function eraserHitsStroke(
     }
     return false;
 }
-
-export const eraserTouchesStroke = eraserHitsStroke;
-export const hitTestInkStroke = eraserHitsStroke;

@@ -8,9 +8,6 @@ import type {
     TocItem,
     HighlightColor,
     Annotation,
-    InkPointAnchor,
-    InkReflowPayload,
-    InkWidthLevel,
     SearchResult,
     ReadingFlow,
     PageLayout,
@@ -22,40 +19,17 @@ import { isFixedLayout } from '../../../core/types';
 import { computeTextSelectionRects } from '../foliate/selection-rects';
 import { isNativeRangeFile, openNativeRangeFile, type BookSource } from '../../../core/lib/native-range-file';
 import {
-    INK_DEFAULT_COLOR,
-    INK_DEFAULT_WIDTH,
     isInkAnnotation,
     isTextAnnotation,
 } from '../../../core/lib/ink-annotation';
 import { getInkLocationTarget } from '../../../core/lib/ink-navigation';
+import { DEFAULT_INK_FONT_SIZE, inkRenderScale } from './foliate-ink-core';
 import {
-    buildReflowInkAnnotation,
-    computeInkOverlayOffset,
-    convertInkPointsToOverlay,
-    DEFAULT_ERASER_TOLERANCE,
-    eraserHitsStroke,
-    formatInkColor,
-    formatInkWidth,
-    getInkAnnotationSectionIndex,
-    getInkStrokeStyle,
-    getRenderableReflowInk,
-    inkOverlayContextFor,
-    inkRenderScale,
-    INK_PREVIEW_KEY,
-    isValidInkPointAnchor,
-    normalizeInkColor,
-    normalizeInkWidthLevel,
-    quantizeInkAnchor,
-    resolveReflowStrokePoints,
-} from './foliate-ink-core';
-import {
-    createInkAnchorCache,
-    createInkPointAnchor,
-    sectionBoxForDocument,
-    type InkAnchorCache,
-    type InkAnchorPoint,
-} from '../lib/ink-anchors';
-import { simplifyStroke } from '../lib/ink-stroke';
+    FoliateInkInteractionController,
+    type FoliateInkDrawingOptions,
+} from './foliate-ink-interaction';
+import { FoliateInkRenderer } from './foliate-ink-render-cache';
+import { getInkShortcutAction, isInkShortcutEditableTarget, type InkShortcutAction } from '../lib/ink-keyboard';
 import { 
     registerEngineStyleCallback,
     getCurrentReaderSettings,
@@ -133,66 +107,13 @@ export interface FoliateEngineOptions {
     onViewportTap?: () => void;
     shouldForceViewportTap?: () => boolean;
     onFootnote?: (data: FootnoteData) => void;
+    /** Ink undo/redo shortcut forwarded from a focused section iframe. */
+    onInkShortcut?: (action: InkShortcutAction) => boolean;
+    /** Escape forwarded from a focused section iframe. */
+    onInkEscape?: () => boolean;
 }
 
-export type FoliateInkTool = "none" | "pen" | "eraser";
-
-export interface FoliateInkDrawingOptions {
-    tool?: FoliateInkTool;
-    color?: HighlightColor;
-    widthLevel?: InkWidthLevel;
-    bookId?: string;
-    onAdd?: (annotation: Annotation) => void;
-    onRemove?: (annotation: Annotation) => void;
-}
-
-interface InkStyleSnapshot {
-    value: string;
-    priority: string;
-}
-
-interface InkDocSession {
-    doc: Document;
-    win: Window | null;
-    sectionIndex: number | null;
-    styles: Map<Element, Map<string, InkStyleSnapshot>>;
-    cleanup: () => void;
-}
-
-interface InkPenGesture {
-    kind: "pen";
-    pointerId: number;
-    doc: Document;
-    sectionIndex: number;
-    captureTarget: Element | null;
-    points: InkAnchorPoint[];
-    color: HighlightColor;
-    widthLevel: InkWidthLevel;
-    bookId: string;
-}
-
-interface InkEraserGesture {
-    kind: "eraser";
-    pointerId: number;
-    doc: Document;
-    sectionIndex: number;
-    captureTarget: Element | null;
-    lastPoint: InkAnchorPoint | null;
-}
-
-type InkGesture = InkPenGesture | InkEraserGesture;
-
-interface ResolvedInkPointsEntry {
-    generation: number;
-    sectionIndex: number;
-    doc: Document | null;
-    points: InkAnchorPoint[];
-}
-
-interface RenderedInkOverlayerState {
-    generation: number;
-    revision: number;
-}
+export type { FoliateInkDrawingOptions, FoliateInkTool } from './foliate-ink-interaction';
 
 export class FoliateEngine {
     private container: HTMLElement | null = null;
@@ -201,38 +122,15 @@ export class FoliateEngine {
     private options: FoliateEngineOptions = {};
     private annotations: Map<string, Annotation> = new Map();
     private annotationLocations: Map<string, Annotation> = new Map();
-    /** Dedicated ink records; kept out of the text-highlight overlay path. */
-    private inkAnnotations: Map<string, Annotation> = new Map();
-    /** Layout generation for ink anchor caches; bumped on reflow/layout/section changes. */
-    private inkLayoutGeneration = 0;
-    private inkRevision = 0;
-    private inkAnchorCache: InkAnchorCache = createInkAnchorCache(0);
-    private inkResolvedPointsCache: Map<string, ResolvedInkPointsEntry> = new Map();
-    /** Ink keys last drawn on each overlayer so stale strokes can be removed. */
-    private inkOverlayerKeys: WeakMap<object, Set<string>> = new WeakMap();
-    private inkOverlayerSignatures: WeakMap<object, Map<string, string>> = new WeakMap();
-    private inkRenderedOverlayers: WeakMap<object, RenderedInkOverlayerState> = new WeakMap();
-    /** Last observed pagination/layout signature per loaded section. */
-    private inkPaginationSignatures: Map<number, string> = new Map();
-    private inkRefreshFrame: number | null = null;
-    private inkTool: FoliateInkTool = "none";
-    private inkColor: HighlightColor = INK_DEFAULT_COLOR;
-    private inkWidthLevel: InkWidthLevel = INK_DEFAULT_WIDTH;
-    private inkBookId = "";
-    private inkOnAdd: ((annotation: Annotation) => void) | null = null;
-    private inkOnRemove: ((annotation: Annotation) => void) | null = null;
-    private inkDocSessions: Map<Document, InkDocSession> = new Map();
-    private inkGesture: InkGesture | null = null;
-    private inkGlobalListenersAttached = false;
+    private readonly inkRenderer: FoliateInkRenderer;
+    private readonly inkInteraction: FoliateInkInteractionController;
+    private inkGlobalLayoutListenersAttached = false;
     private inkContainerResizeObserver: ResizeObserver | null = null;
+    private _inkKeyboardAttached = new WeakSet<Document>();
 
     private readonly handleGlobalInkResize = (): void => {
         if (!this.view || !this.book) return;
         this.invalidateInkLayout();
-    };
-
-    private readonly handleGlobalInkBlur = (): void => {
-        this.cancelActiveInkGesture();
     };
     /** location → spine index, resolved once through foliate (null = unresolvable). */
     private annotationSectionCache: Map<string, number | null> = new Map();
@@ -277,6 +175,16 @@ export class FoliateEngine {
 
     constructor(options: FoliateEngineOptions = {}) {
         this.options = options;
+        this.inkRenderer = new FoliateInkRenderer({
+            getView: () => this.view,
+            getBook: () => this.book,
+            getRenderScale: () => this.getInkRenderScale(),
+        });
+        this.inkInteraction = new FoliateInkInteractionController({
+            getView: () => this.view,
+            getRenderScale: () => this.getInkRenderScale(),
+            isFixedLayout: () => this.isFixedLayoutFormat,
+        }, this.inkRenderer);
         this.selectionController = new FoliateSelectionController({
             getView: () => this.view,
             getBook: () => this.book,
@@ -369,7 +277,7 @@ export class FoliateEngine {
             root.style.removeProperty('font-size');
             
             const currentSettings = getCurrentReaderSettings();
-            const baseFontSize = currentSettings?.fontSize ?? 16;
+            const baseFontSize = currentSettings?.fontSize ?? DEFAULT_INK_FONT_SIZE;
             const effectiveFontSize = baseFontSize * this.zoom_level;
             
             root.style.setProperty('--reader-zoom', String(this.zoom_level));
@@ -505,9 +413,8 @@ export class FoliateEngine {
             throw new Error('Engine not initialized');
         }
 
-        this.cancelActiveInkGesture();
-        this.detachAllInkDocSessions();
-        this.resetInkStateForNewBook();
+        this.inkInteraction.detachAllSessions();
+        this.inkRenderer.resetForNewBook();
         this.ensureGlobalInkListeners();
 
         try {
@@ -690,10 +597,19 @@ export class FoliateEngine {
             this.cancelActiveInkGesture();
             this.invalidateInkLayout({ refreshNow: false, schedule: true });
             if (detail?.doc) {
-                this.ensureInkDocSession(
+                this.inkInteraction.ensureDocSession(
                     detail.doc,
                     typeof detail.index === 'number' ? detail.index : null,
                 );
+                if (!this._inkKeyboardAttached.has(detail.doc)
+                    && typeof detail.doc.addEventListener === 'function') {
+                    this._inkKeyboardAttached.add(detail.doc);
+                    detail.doc.addEventListener(
+                        'keydown',
+                        (ev: KeyboardEvent) => this.handleInkKeyboardShortcut(ev),
+                        { capture: true, passive: false },
+                    );
+                }
             }
             if (detail?.doc?.documentElement) {
                 
@@ -728,7 +644,7 @@ export class FoliateEngine {
 
         this.view.addEventListener('relocate', (e: any) => {
             const detail = e.detail;
-            if (this.inkGesture) {
+            if (this.inkInteraction.hasActiveGesture()) {
                 this.cancelActiveInkGesture();
             }
             const renderer = this.view?.renderer as any;
@@ -737,7 +653,7 @@ export class FoliateEngine {
                 : typeof detail?.section?.current === 'number'
                     ? detail.section.current
                     : -1;
-            if (this.shouldInvalidateInkForPagination(relocateSectionIndex)) {
+            if (this.inkRenderer.shouldInvalidateForPagination(relocateSectionIndex)) {
                 // Async font/image reflow can repaginate a section without an
                 // outer resize/setter call; relocate reports the new page
                 // count/layout metrics for the same section.
@@ -937,13 +853,13 @@ export class FoliateEngine {
                 if (this.options.onTextSelected) {
                     this.setupIframeSelectionListener(this.options.onTextSelected);
                 }
-                this.syncInkInteractionToLoadedDocuments();
+                this.inkInteraction.syncLoadedDocuments();
                 if (detail?.doc) {
-                    this.ensureInkDocSession(
+                    this.inkInteraction.ensureDocSession(
                         detail.doc,
                         typeof detail.index === 'number' ? detail.index : null,
                     );
-                    this.applyInkDrawingStylesToDocument(detail.doc);
+                    this.inkInteraction.applyStylesToDocument(detail.doc);
                 }
                 if (typeof detail?.index === 'number') {
                     this.renderAnnotationsForSection(detail.index);
@@ -1324,7 +1240,7 @@ export class FoliateEngine {
                 } else {
                     const currentZoom = root.style.getPropertyValue('--reader-zoom');
                     const currentSettings = getCurrentReaderSettings();
-                    const expectedBaseFontSize = currentSettings?.fontSize ?? 16;
+                    const expectedBaseFontSize = currentSettings?.fontSize ?? DEFAULT_INK_FONT_SIZE;
                     const expectedFontSizeStr = `${expectedBaseFontSize * this.zoom_level}px`;
                     const currentFontSize = root.style.getPropertyValue('font-size');
                     
@@ -1514,44 +1430,8 @@ export class FoliateEngine {
      * document; fixed-layout page ink is handled by its own surface adapter.
      */
     public setInkDrawing(options: FoliateInkDrawingOptions = {}): void {
-        const nextTool: FoliateInkTool = options.tool === "pen"
-            || options.tool === "eraser"
-            || options.tool === "none"
-            ? options.tool
-            : this.inkTool;
-        if (options.color !== undefined) {
-            this.inkColor = normalizeInkColor(options.color);
-        }
-        if (options.widthLevel !== undefined) {
-            this.inkWidthLevel = normalizeInkWidthLevel(options.widthLevel);
-        }
-        if (typeof options.bookId === "string") {
-            this.inkBookId = options.bookId;
-        }
-        if (options.onAdd !== undefined) {
-            this.inkOnAdd = options.onAdd;
-        }
-        if (options.onRemove !== undefined) {
-            this.inkOnRemove = options.onRemove;
-        }
-
-        const toolChanged = nextTool !== this.inkTool;
-        if (toolChanged) {
-            this.cancelActiveInkGesture();
-            this.inkTool = nextTool;
-            if (nextTool === "none") {
-                this.detachAllInkDocSessions();
-                return;
-            }
-            this.ensureGlobalInkListeners();
-            this.syncInkInteractionToLoadedDocuments();
-            return;
-        }
-
-        if (nextTool !== "none") {
-            this.ensureGlobalInkListeners();
-            this.syncInkInteractionToLoadedDocuments();
-        }
+        this.ensureGlobalInkListeners();
+        this.inkInteraction.configure(options);
     }
 
     /** Force a layout-generation bump and redraw of loaded ink overlayers. */
@@ -1560,355 +1440,87 @@ export class FoliateEngine {
     }
 
     public getInkLayoutGeneration(): number {
-        return this.inkLayoutGeneration;
+        return this.inkRenderer.getLayoutGeneration();
     }
 
     private getInkRenderScale(): number {
         const currentSettings = getCurrentReaderSettings();
-        return inkRenderScale(this.zoom_level, currentSettings?.fontSize ?? 16);
-    }
-
-    private getInkContents(): any[] {
-        try {
-            const contents = this.view?.renderer?.getContents?.() || [];
-            return Array.isArray(contents) ? contents : [];
-        } catch {
-            return [];
-        }
-    }
-
-    private findInkContent(sectionIndex: number, doc?: Document | null): any | null {
-        const contents = this.getInkContents();
-        if (doc) {
-            const byDoc = contents.find((content) => content?.doc === doc && content?.index === sectionIndex)
-                ?? contents.find((content) => content?.doc === doc);
-            if (byDoc) return byDoc;
-        }
-        return contents.find((content) => content?.index === sectionIndex) ?? null;
-    }
-
-    private createAnchorSectionGuard(sectionIndex: number): (anchor: InkPointAnchor) => boolean {
-        const view = this.view;
-        if (!view) return () => false;
-        return (anchor: InkPointAnchor) => {
-            if (anchor.kind === "section") return true;
-            const locator = anchor.kind === "text" ? anchor.cfi : anchor.locator;
-            let resolved: unknown;
-            try {
-                if (typeof view.resolveNavigation === "function") {
-                    resolved = view.resolveNavigation(locator);
-                } else if (typeof view.resolveCFI === "function") {
-                    resolved = view.resolveCFI(locator);
-                } else {
-                    return false;
-                }
-            } catch {
-                return false;
-            }
-            if (!resolved) return false;
-            if (typeof resolved === "object") {
-                const index = (resolved as { index?: unknown }).index;
-                if (typeof index === "number" && Number.isFinite(index)) {
-                    return index === sectionIndex;
-                }
-            }
-            return true;
-        };
-    }
-
-    private resolveInkPoints(
-        annotation: Annotation,
-        payload: InkReflowPayload,
-        sectionIndex: number,
-        doc: Document | null,
-    ): InkAnchorPoint[] {
-        const cached = this.inkResolvedPointsCache.get(annotation.id);
-        if (
-            cached
-            && cached.generation === this.inkLayoutGeneration
-            && cached.sectionIndex === sectionIndex
-            && cached.doc === doc
-        ) {
-            return cached.points;
-        }
-        const sectionBox = sectionBoxForDocument(doc);
-        const points = resolveReflowStrokePoints(
-            payload,
-            { view: this.view, doc, sectionIndex, sectionBox },
-            { allowAnchor: this.createAnchorSectionGuard(sectionIndex) },
-        );
-        this.inkResolvedPointsCache.set(annotation.id, {
-            generation: this.inkLayoutGeneration,
-            sectionIndex,
-            doc,
-            points,
-        });
-        return points;
+        return inkRenderScale(this.zoom_level, currentSettings?.fontSize ?? DEFAULT_INK_FONT_SIZE);
     }
 
     private renderInkForSection(sectionIndex: number, force = false): void {
-        if (!this.view || !this.book || !Number.isInteger(sectionIndex) || sectionIndex < 0) return;
-        const content = this.findInkContent(sectionIndex);
-        const overlayer = content?.overlayer;
-        if (!content || !overlayer || typeof overlayer.addInk !== "function") return;
-
-        const rendered = this.inkRenderedOverlayers.get(overlayer);
-        if (
-            !force
-            && rendered
-            && rendered.generation === this.inkLayoutGeneration
-            && rendered.revision === this.inkRevision
-        ) {
-            return;
-        }
-        this.rememberInkPaginationSignature(sectionIndex);
-
-        const doc = content.doc ?? null;
-        const offset = computeInkOverlayOffset(inkOverlayContextFor(doc, overlayer));
-        const keys = new Set<string>();
-        const signatures = new Map<string, string>();
-        const previousKeys = this.inkOverlayerKeys.get(overlayer);
-        const previousSignatures = this.inkOverlayerSignatures.get(overlayer);
-
-        for (const annotation of this.inkAnnotations.values()) {
-            const payload = getRenderableReflowInk(annotation);
-            if (!payload || payload.sectionIndex !== sectionIndex) continue;
-            const sectionPoints = this.resolveInkPoints(annotation, payload, sectionIndex, doc);
-            if (sectionPoints.length < 2) continue;
-            const overlayPoints = convertInkPointsToOverlay(sectionPoints, offset);
-            if (overlayPoints.length < 2) continue;
-            const style = getInkStrokeStyle(annotation, this.getInkRenderScale());
-            const signature = this.inkStrokeSignature(overlayPoints, style.color, style.width);
-            const alreadyDrawn = previousKeys?.has(annotation.id)
-                && previousSignatures?.get(annotation.id) === signature;
-            if (alreadyDrawn) {
-                keys.add(annotation.id);
-                signatures.set(annotation.id, signature);
-                continue;
-            }
-            try {
-                overlayer.addInk(annotation.id, overlayPoints, style.color, style.width);
-                keys.add(annotation.id);
-                signatures.set(annotation.id, signature);
-            } catch (error) {
-                if (import.meta.env.DEV) console.warn('[foliate] failed to render ink stroke', error);
-            }
-        }
-
-        if (previousKeys) {
-            for (const key of previousKeys) {
-                if (keys.has(key)) continue;
-                if (typeof overlayer.removeInk === "function") {
-                    try {
-                        overlayer.removeInk(key);
-                    } catch {
-                        // Stale-key cleanup must not break other overlays.
-                    }
-                }
-            }
-        }
-        this.inkOverlayerKeys.set(overlayer, keys);
-        this.inkOverlayerSignatures.set(overlayer, signatures);
-        this.inkRenderedOverlayers.set(overlayer, {
-            generation: this.inkLayoutGeneration,
-            revision: this.inkRevision,
-        });
-    }
-
-    private inkStrokeSignature(
-        points: readonly InkAnchorPoint[],
-        color: string,
-        width: number,
-    ): string {
-        let data = `${color}|${width}`;
-        for (const point of points) data += `|${point.x},${point.y}`;
-        return data;
-    }
-
-    /**
-     * Layout metrics exposed by the foliate paginator for the active section.
-     * Both rendering and relocation read this single renderer-only signature,
-     * so the same layout always produces the same value regardless of which
-     * event observed it. `detail.size` is intentionally not included: the
-     * paginator derives it from the page count (`1 / (pages - 2)`) on every
-     * paged relocate, which would falsely invalidate on ordinary page turns.
-     * Page position (`page`, `fraction`, `start`) and CFI ranges are excluded
-     * for the same reason; a changed page count or viewport/content size means
-     * anchors must be re-resolved.
-     */
-    private readInkPaginationSignature(): string | null {
-        const renderer = this.view?.renderer as any;
-        if (!renderer || typeof renderer !== "object") return null;
-        const parts: string[] = [];
-        let hasMetric = false;
-        const pushRounded = (key: string, value: unknown, digits = 2): void => {
-            if (typeof value !== "number" || !Number.isFinite(value)) return;
-            const factor = 10 ** digits;
-            parts.push(`${key}:${Math.round(value * factor) / factor}`);
-            hasMetric = true;
-        };
-        try {
-            parts.push(`scrolled:${renderer.scrolled ? 1 : 0}`);
-            if (typeof renderer.pages === "number" && Number.isFinite(renderer.pages)) {
-                parts.push(`pages:${Math.round(renderer.pages)}`);
-                hasMetric = true;
-            }
-            pushRounded("size", renderer.size);
-            pushRounded("viewSize", renderer.viewSize);
-        } catch {
-            // A renderer without a mounted view can throw from its getters.
-            return null;
-        }
-        return hasMetric ? parts.join("|") : null;
-    }
-
-    private rememberInkPaginationSignature(sectionIndex: number): void {
-        if (!Number.isInteger(sectionIndex) || sectionIndex < 0) return;
-        const signature = this.readInkPaginationSignature();
-        if (signature !== null) {
-            this.inkPaginationSignatures.set(sectionIndex, signature);
-        }
-    }
-
-    private shouldInvalidateInkForPagination(sectionIndex: number): boolean {
-        if (!Number.isInteger(sectionIndex) || sectionIndex < 0) return false;
-        const signature = this.readInkPaginationSignature();
-        if (signature === null) return false;
-        const previous = this.inkPaginationSignatures.get(sectionIndex);
-        if (previous === undefined) {
-            this.inkPaginationSignatures.set(sectionIndex, signature);
-            return false;
-        }
-        if (previous === signature) return false;
-        this.inkPaginationSignatures.set(sectionIndex, signature);
-        return true;
+        this.inkRenderer.renderForSection(sectionIndex, force);
     }
 
     private refreshLoadedInkSections(force = false): void {
-        if (!this.view || !this.book) return;
-        for (const content of this.getInkContents()) {
-            const index = content?.index;
-            if (typeof index === "number" && Number.isInteger(index) && index >= 0) {
-                this.renderInkForSection(index, force);
-            }
-        }
-    }
-
-    private scheduleInkRefresh(): void {
-        if (typeof requestAnimationFrame !== "function") return;
-        if (this.inkRefreshFrame !== null) {
-            cancelAnimationFrame(this.inkRefreshFrame);
-        }
-        this.inkRefreshFrame = requestAnimationFrame(() => {
-            this.inkRefreshFrame = null;
-            this.inkResolvedPointsCache.clear();
-            this.refreshLoadedInkSections(true);
-        });
+        this.inkRenderer.refreshLoadedSections(force);
     }
 
     private invalidateInkLayout(
         options: { refreshNow?: boolean; schedule?: boolean; cancelGesture?: boolean } = {},
     ): void {
         if (options.cancelGesture !== false) {
-            this.cancelActiveInkGesture();
+            this.inkInteraction.cancelActiveGesture();
         }
-        this.inkLayoutGeneration += 1;
-        this.inkRevision += 1;
-        this.inkAnchorCache.generation = this.inkLayoutGeneration;
-        this.inkAnchorCache.clear();
-        this.inkResolvedPointsCache.clear();
-        if (options.refreshNow !== false) {
-            this.refreshLoadedInkSections(false);
-        }
-        if (options.schedule !== false) {
-            this.scheduleInkRefresh();
-        }
+        this.inkRenderer.invalidateLayout({
+            refreshNow: options.refreshNow,
+            schedule: options.schedule,
+        });
     }
 
-    private resetInkStateForNewBook(): void {
-        if (this.inkRefreshFrame !== null && typeof cancelAnimationFrame === "function") {
-            cancelAnimationFrame(this.inkRefreshFrame);
-        }
-        this.inkRefreshFrame = null;
-        this.inkGesture = null;
-        this.inkAnnotations.clear();
-        this.inkLayoutGeneration += 1;
-        this.inkRevision += 1;
-        this.inkAnchorCache.generation = this.inkLayoutGeneration;
-        this.inkAnchorCache.clear();
-        this.inkResolvedPointsCache.clear();
-        this.inkOverlayerKeys = new WeakMap();
-        this.inkOverlayerSignatures = new WeakMap();
-        this.inkRenderedOverlayers = new WeakMap();
-        this.inkPaginationSignatures.clear();
+    private cancelActiveInkGesture(): void {
+        this.inkInteraction.cancelActiveGesture();
     }
 
-    private removeInkKeyFromOverlayers(id: string): void {
-        for (const content of this.getInkContents()) {
-            const overlayer = content?.overlayer;
-            if (!overlayer) continue;
-            const keys = this.inkOverlayerKeys.get(overlayer);
-            if (keys && keys.has(id) && typeof overlayer.removeInk === "function") {
-                try {
-                    overlayer.removeInk(id);
-                } catch {
-                    // Keep cleaning the other loaded sections.
-                }
-                keys.delete(id);
-            }
-            this.inkOverlayerSignatures.get(overlayer)?.delete(id);
-        }
+    private ensureGlobalInkListeners(): void {
+        if (typeof window === "undefined" || this.inkGlobalLayoutListenersAttached) return;
+        this.inkGlobalLayoutListenersAttached = true;
+        window.addEventListener("resize", this.handleGlobalInkResize);
+        window.addEventListener("orientationchange", this.handleGlobalInkResize);
     }
 
-    private addOrUpdateInkAnnotation(
-        annotation: Annotation,
-        previous: Annotation | undefined,
-    ): void {
-        this.inkAnnotations.set(annotation.id, annotation);
-        this.inkResolvedPointsCache.delete(annotation.id);
-        this.inkRevision += 1;
-        const sections = new Set<number>();
-        const previousSection = previous ? getInkAnnotationSectionIndex(previous) : null;
-        const nextSection = getInkAnnotationSectionIndex(annotation);
-        if (previousSection !== null) sections.add(previousSection);
-        if (nextSection !== null) sections.add(nextSection);
-        if (sections.size === 0) {
-            if (previous) this.removeInkKeyFromOverlayers(annotation.id);
+    private removeGlobalInkListeners(): void {
+        if (typeof window === "undefined" || !this.inkGlobalLayoutListenersAttached) return;
+        this.inkGlobalLayoutListenersAttached = false;
+        window.removeEventListener("resize", this.handleGlobalInkResize);
+        window.removeEventListener("orientationchange", this.handleGlobalInkResize);
+    }
+
+    private handleInkKeyboardShortcut(event: KeyboardEvent): void {
+        if (isInkShortcutEditableTarget(event.target)) return;
+        const stopHandled = () => {
+            event.preventDefault();
+            event.stopPropagation();
+            const stopImmediate = (event as KeyboardEvent & { stopImmediatePropagation?: () => void })
+                .stopImmediatePropagation;
+            if (typeof stopImmediate === "function") stopImmediate.call(event);
+        };
+        const shortcut = getInkShortcutAction(event);
+        if (shortcut) {
+            if (this.options.onInkShortcut?.(shortcut)) stopHandled();
             return;
         }
-        for (const sectionIndex of sections) {
-            this.renderInkForSection(sectionIndex, false);
+        if (event.key === "Escape") {
+            if (this.options.onInkEscape?.()) stopHandled();
         }
     }
 
     async addInkAnnotation(annotation: Annotation): Promise<void> {
         if (!isInkAnnotation(annotation)) return;
-        const previous = this.inkAnnotations.get(annotation.id);
-        this.addOrUpdateInkAnnotation(annotation, previous);
+        this.inkRenderer.add(annotation);
     }
 
     async updateInkAnnotation(annotation: Annotation): Promise<void> {
         if (!isInkAnnotation(annotation)) return;
-        const previous = this.inkAnnotations.get(annotation.id);
-        this.addOrUpdateInkAnnotation(annotation, previous);
+        this.inkRenderer.update(annotation);
     }
 
     async removeInkAnnotation(id: string): Promise<void> {
-        const existing = this.inkAnnotations.get(id);
-        this.inkAnnotations.delete(id);
-        this.inkResolvedPointsCache.delete(id);
-        this.inkRevision += 1;
-        const sectionIndex = existing ? getInkAnnotationSectionIndex(existing) : null;
-        if (sectionIndex !== null) {
-            this.renderInkForSection(sectionIndex, false);
-        }
-        // Always make sure the key is gone from any loaded overlayer too
-        // (covers malformed records and an already-erased engine map entry).
-        this.removeInkKeyFromOverlayers(id);
+        this.inkRenderer.remove(id);
     }
 
     getInkAnnotations(): Annotation[] {
-        return Array.from(this.inkAnnotations.values());
+        return this.inkRenderer.getAnnotations();
     }
 
     /**
@@ -1918,12 +1530,7 @@ export class FoliateEngine {
     async goToInkAnnotation(annotation: Annotation): Promise<void> {
         if (!this.view || !isInkAnnotation(annotation)) return;
         this.cancelActiveInkGesture();
-        const previous = this.inkAnnotations.get(annotation.id);
-        this.inkAnnotations.set(annotation.id, annotation);
-        if (previous !== annotation) {
-            this.inkResolvedPointsCache.delete(annotation.id);
-            this.inkRevision += 1;
-        }
+        this.inkRenderer.add(annotation);
         const target = getInkLocationTarget(annotation);
         if (target.kind === "unknown") return;
 
@@ -1948,670 +1555,6 @@ export class FoliateEngine {
             // Dedicated ink navigation never falls back to text search.
         } finally {
             this._navigationInProgress = false;
-        }
-    }
-
-    // ── Reflowable ink pointer interaction ──────────────────────────────
-
-    private isInkDrawingSupported(): boolean {
-        return this.inkTool !== "none" && !this.isFixedLayoutFormat;
-    }
-
-    private ensureGlobalInkListeners(): void {
-        if (typeof window === "undefined" || this.inkGlobalListenersAttached) return;
-        this.inkGlobalListenersAttached = true;
-        window.addEventListener("resize", this.handleGlobalInkResize);
-        window.addEventListener("orientationchange", this.handleGlobalInkResize);
-        window.addEventListener("blur", this.handleGlobalInkBlur);
-    }
-
-    private removeGlobalInkListeners(): void {
-        if (typeof window === "undefined" || !this.inkGlobalListenersAttached) return;
-        this.inkGlobalListenersAttached = false;
-        window.removeEventListener("resize", this.handleGlobalInkResize);
-        window.removeEventListener("orientationchange", this.handleGlobalInkResize);
-        window.removeEventListener("blur", this.handleGlobalInkBlur);
-    }
-
-    private syncInkInteractionToLoadedDocuments(): void {
-        if (!this.isInkDrawingSupported()) {
-            this.detachAllInkDocSessions();
-            return;
-        }
-        const activeDocs = new Set<Document>();
-        for (const content of this.getInkContents()) {
-            const doc = content?.doc;
-            if (!doc || typeof doc.addEventListener !== "function") continue;
-            activeDocs.add(doc);
-            this.ensureInkDocSession(
-                doc,
-                typeof content.index === "number" ? content.index : null,
-            );
-        }
-        for (const [doc, session] of Array.from(this.inkDocSessions.entries())) {
-            if (!activeDocs.has(doc)) {
-                this.detachInkDocSession(doc, session);
-            }
-        }
-    }
-
-    private ensureInkDocSession(doc: Document, sectionIndex: number | null): void {
-        if (!this.isInkDrawingSupported()) return;
-        if (!doc || typeof doc.addEventListener !== "function") return;
-
-        const existing = this.inkDocSessions.get(doc);
-        if (existing) {
-            if (sectionIndex !== null && existing.sectionIndex === null) {
-                existing.sectionIndex = sectionIndex;
-            }
-            this.applyInkDrawingStyles(existing);
-            return;
-        }
-
-        const win = doc.defaultView ?? null;
-        const session: InkDocSession = {
-            doc,
-            win,
-            sectionIndex,
-            styles: new Map(),
-            cleanup: () => undefined,
-        };
-
-        const onPointerDown = (event: Event) => this.handleInkPointerDown(session, event);
-        const onPointerMove = (event: Event) => this.handleInkPointerMove(session, event);
-        const onPointerUp = (event: Event) => this.handleInkPointerUp(session, event);
-        const onPointerCancel = (event: Event) => this.handleInkPointerCancel(session, event);
-        const onLostPointerCapture = (event: Event) => this.handleInkLostPointerCapture(session, event);
-        const onPointerLeave = (event: Event) => this.handleInkPointerLeave(session, event);
-        const onPointerOut = (event: Event) => this.handleInkPointerOut(session, event);
-        const onBlur = () => this.handleInkBlur(session);
-        const onSuppress = (event: Event) => this.handleInkSuppressEvent(session, event);
-        const onTouch = (event: Event) => this.handleInkTouchEvent(session, event);
-
-        const removals: Array<() => void> = [];
-        const add = (
-            target: EventTarget | null | undefined,
-            type: string,
-            listener: EventListener,
-            options?: AddEventListenerOptions | boolean,
-        ) => {
-            if (!target || typeof target.addEventListener !== "function") return;
-            target.addEventListener(type, listener, options);
-            removals.push(() => {
-                try {
-                    target.removeEventListener(type, listener, options);
-                } catch {
-                    // Detached documents can reject removal; nothing else to do.
-                }
-            });
-        };
-
-        const pointerOptions: AddEventListenerOptions = { capture: true, passive: false };
-        add(doc, "pointerdown", onPointerDown, pointerOptions);
-        add(doc, "pointermove", onPointerMove, pointerOptions);
-        add(doc, "pointerup", onPointerUp, pointerOptions);
-        add(doc, "pointercancel", onPointerCancel, pointerOptions);
-        add(doc, "lostpointercapture", onLostPointerCapture, true);
-        add(doc, "pointerleave", onPointerLeave, true);
-        add(doc.documentElement, "pointerleave", onPointerLeave, true);
-        add(doc, "pointerout", onPointerOut, true);
-        add(doc, "contextmenu", onSuppress, true);
-        add(doc, "selectstart", onSuppress, true);
-        add(doc, "dragstart", onSuppress, true);
-        add(doc, "click", onSuppress, true);
-        add(doc, "dblclick", onSuppress, true);
-        add(doc, "touchstart", onTouch, { capture: true, passive: false });
-        add(doc, "touchmove", onTouch, { capture: true, passive: false });
-        add(doc, "touchend", onTouch, { capture: true, passive: false });
-        add(doc, "touchcancel", onTouch, { capture: true, passive: false });
-        add(win, "blur", onBlur as EventListener);
-        add(win, "pointerleave", onPointerLeave, true);
-
-        session.cleanup = () => {
-            while (removals.length > 0) {
-                const remove = removals.pop();
-                remove?.();
-            }
-        };
-        this.inkDocSessions.set(doc, session);
-        this.applyInkDrawingStyles(session);
-    }
-
-    private detachInkDocSession(doc: Document, session: InkDocSession): void {
-        if (this.inkGesture?.doc === doc) {
-            this.cancelActiveInkGesture();
-        }
-        try {
-            session.cleanup();
-        } catch {
-            // Ignore teardown errors on unloaded documents.
-        }
-        this.restoreInkDrawingStyles(session);
-        if (this.inkDocSessions.get(doc) === session) {
-            this.inkDocSessions.delete(doc);
-        }
-    }
-
-    private detachAllInkDocSessions(): void {
-        this.cancelActiveInkGesture();
-        for (const [doc, session] of Array.from(this.inkDocSessions.entries())) {
-            try {
-                session.cleanup();
-            } catch {
-                // Ignore teardown errors on unloaded documents.
-            }
-            this.restoreInkDrawingStyles(session);
-            if (this.inkDocSessions.get(doc) === session) {
-                this.inkDocSessions.delete(doc);
-            }
-        }
-    }
-
-    private applyInkDrawingStylesToDocument(doc: Document): void {
-        const session = this.inkDocSessions.get(doc);
-        if (session) this.applyInkDrawingStyles(session);
-    }
-
-    private applyInkDrawingStyles(session: InkDocSession): void {
-        if (!this.isInkDrawingSupported()) return;
-        const elements: Element[] = [];
-        if (session.doc.documentElement) elements.push(session.doc.documentElement);
-        if (session.doc.body) elements.push(session.doc.body);
-        for (const element of elements) {
-            for (const property of ["touch-action", "user-select", "-webkit-user-select"]) {
-                this.suppressInkStyle(session, element, property, "none");
-            }
-        }
-    }
-
-    private suppressInkStyle(
-        session: InkDocSession,
-        element: Element,
-        property: string,
-        value: string,
-    ): void {
-        const style = (element as HTMLElement).style;
-        if (!style) return;
-        let properties = session.styles.get(element);
-        if (!properties) {
-            properties = new Map();
-            session.styles.set(element, properties);
-        }
-        const currentValue = style.getPropertyValue(property);
-        const currentPriority = style.getPropertyPriority(property);
-        const saved = properties.get(property);
-        if (!saved) {
-            properties.set(property, { value: currentValue, priority: currentPriority });
-        } else if (currentValue !== value && currentValue !== saved.value) {
-            // Another owner (for example foliate-selection's manipulation
-            // value) changed the base style while drawing mode was active;
-            // adopt it as the value to restore on exit.
-            saved.value = currentValue;
-            saved.priority = currentPriority;
-        }
-        try {
-            style.setProperty(property, value, "important");
-        } catch {
-            try {
-                (style as unknown as Record<string, string>)[property] = value;
-            } catch {
-                // Ignore unsupported style properties on minimal test DOMs.
-            }
-        }
-    }
-
-    private restoreInkDrawingStyles(session: InkDocSession): void {
-        for (const [element, properties] of session.styles) {
-            const style = (element as HTMLElement).style;
-            if (!style) continue;
-            for (const [property, saved] of properties) {
-                try {
-                    if (saved.value) {
-                        style.setProperty(property, saved.value, saved.priority);
-                    } else {
-                        style.removeProperty(property);
-                    }
-                } catch {
-                    // Ignore restore errors on detached elements.
-                }
-            }
-        }
-        session.styles.clear();
-    }
-
-    private stopInkEvent(event: Event): void {
-        try {
-            event.preventDefault?.();
-        } catch {
-            // Ignore non-cancelable synthetic events.
-        }
-        const stopImmediate = (event as Event & { stopImmediatePropagation?: () => void })
-            .stopImmediatePropagation;
-        try {
-            if (typeof stopImmediate === "function") stopImmediate.call(event);
-        } catch {
-            // Ignore synthetic event implementations without stopImmediatePropagation.
-        }
-        try {
-            event.stopPropagation?.();
-        } catch {
-            // Ignore.
-        }
-    }
-
-    private readInkPointerId(event: Event): number {
-        const raw = (event as { pointerId?: unknown }).pointerId;
-        return typeof raw === "number" && Number.isFinite(raw) ? raw : 1;
-    }
-
-    private readInkPointerButton(event: Event): number | undefined {
-        const raw = (event as { button?: unknown }).button;
-        return typeof raw === "number" && Number.isFinite(raw) ? raw : undefined;
-    }
-
-    private readInkPointerPoint(event: Event): InkAnchorPoint | null {
-        const candidate = event as { clientX?: unknown; clientY?: unknown };
-        if (
-            typeof candidate.clientX !== "number"
-            || typeof candidate.clientY !== "number"
-            || !Number.isFinite(candidate.clientX)
-            || !Number.isFinite(candidate.clientY)
-        ) {
-            return null;
-        }
-        return { x: candidate.clientX, y: candidate.clientY };
-    }
-
-    private readInkMovePoints(event: Event): InkAnchorPoint[] {
-        const points: InkAnchorPoint[] = [];
-        const coalesced = (event as Event & { getCoalescedEvents?: () => Event[] }).getCoalescedEvents;
-        if (typeof coalesced === "function") {
-            try {
-                const list = coalesced.call(event);
-                if (Array.isArray(list)) {
-                    for (const entry of list) {
-                        const point = this.readInkPointerPoint(entry);
-                        if (point) points.push(point);
-                    }
-                }
-            } catch {
-                // Fall back to the dispatched event coordinates.
-            }
-        }
-        if (points.length === 0) {
-            const point = this.readInkPointerPoint(event);
-            if (point) points.push(point);
-        }
-        return points;
-    }
-
-    private resolveInkCaptureTarget(event: Event, doc: Document): Element | null {
-        const candidates: Array<Element | null> = [
-            event.target && typeof event.target === "object" && (event.target as Node).nodeType === 1
-                ? event.target as Element
-                : null,
-            doc.documentElement ?? null,
-            doc.body ?? null,
-        ];
-        for (const candidate of candidates) {
-            if (candidate && typeof (candidate as { setPointerCapture?: unknown }).setPointerCapture === "function") {
-                return candidate;
-            }
-        }
-        return candidates[0] ?? null;
-    }
-
-    private captureInkPointer(target: Element | null, pointerId: number): void {
-        if (!target) return;
-        try {
-            const capture = (target as Element & { setPointerCapture?: (id: number) => void }).setPointerCapture;
-            if (typeof capture === "function") capture.call(target, pointerId);
-        } catch {
-            // Synthetic events can reject capture; pointer events still arrive on the document.
-        }
-    }
-
-    private releaseInkPointer(gesture: InkGesture): void {
-        if (!gesture.captureTarget) return;
-        try {
-            const release = (gesture.captureTarget as Element & { releasePointerCapture?: (id: number) => void })
-                .releasePointerCapture;
-            if (typeof release === "function") release.call(gesture.captureTarget, gesture.pointerId);
-        } catch {
-            // Capture may already be released.
-        }
-    }
-
-    private resolveInkContentForSession(
-        session: InkDocSession,
-    ): { content: any; sectionIndex: number } | null {
-        const contents = this.getInkContents();
-        let content = contents.find((entry) => entry?.doc === session.doc) ?? null;
-        if (!content && session.sectionIndex !== null) {
-            const byIndex = contents.find((entry) => entry?.index === session.sectionIndex);
-            if (byIndex && (!byIndex.doc || byIndex.doc === session.doc)) {
-                content = byIndex;
-            }
-        }
-        if (!content && session.sectionIndex !== null && contents.length === 1) {
-            content = contents[0];
-        }
-        if (!content) return null;
-        const rawIndex = content.index;
-        const sectionIndex = typeof rawIndex === "number" && Number.isInteger(rawIndex)
-            ? rawIndex
-            : session.sectionIndex;
-        if (typeof sectionIndex !== "number" || sectionIndex < 0) return null;
-        if (session.sectionIndex === null) session.sectionIndex = sectionIndex;
-        return { content, sectionIndex };
-    }
-
-    private handleInkPointerDown(session: InkDocSession, event: Event): void {
-        if (!this.isInkDrawingSupported()) return;
-        const button = this.readInkPointerButton(event);
-        if (button !== undefined && button !== 0) return;
-        const pointerId = this.readInkPointerId(event);
-        const isPrimary = (event as { isPrimary?: unknown }).isPrimary;
-        if (isPrimary === false) {
-            this.stopInkEvent(event);
-            if (this.inkGesture?.kind === "pen" && this.inkGesture.pointerId !== pointerId) {
-                this.cancelActiveInkGesture();
-            }
-            return;
-        }
-
-        this.stopInkEvent(event);
-        if (this.inkGesture) {
-            if (this.inkGesture.pointerId !== pointerId && this.inkGesture.kind === "pen") {
-                this.cancelActiveInkGesture();
-            }
-            return;
-        }
-
-        const point = this.readInkPointerPoint(event);
-        if (!point) return;
-        const resolved = this.resolveInkContentForSession(session);
-        if (!resolved) return;
-        const captureTarget = this.resolveInkCaptureTarget(event, session.doc);
-        this.captureInkPointer(captureTarget, pointerId);
-
-        if (this.inkTool === "eraser") {
-            const gesture: InkEraserGesture = {
-                kind: "eraser",
-                pointerId,
-                doc: session.doc,
-                sectionIndex: resolved.sectionIndex,
-                captureTarget,
-                lastPoint: point,
-            };
-            this.inkGesture = gesture;
-            this.eraseInkAlongSegment(gesture, [point]);
-            return;
-        }
-
-        const gesture: InkPenGesture = {
-            kind: "pen",
-            pointerId,
-            doc: session.doc,
-            sectionIndex: resolved.sectionIndex,
-            captureTarget,
-            points: [point],
-            color: this.inkColor,
-            widthLevel: this.inkWidthLevel,
-            bookId: this.inkBookId,
-        };
-        this.inkGesture = gesture;
-    }
-
-    private handleInkPointerMove(session: InkDocSession, event: Event): void {
-        if (!this.isInkDrawingSupported()) return;
-        const gesture = this.inkGesture;
-        if (!gesture || gesture.doc !== session.doc) return;
-        const pointerId = this.readInkPointerId(event);
-        if (gesture.pointerId !== pointerId) return;
-        this.stopInkEvent(event);
-
-        const positions = this.readInkMovePoints(event);
-        if (positions.length === 0) return;
-
-        if (gesture.kind === "pen") {
-            for (const point of positions) gesture.points.push(point);
-            this.updateInkPreview(gesture);
-            return;
-        }
-
-        const segment = gesture.lastPoint ? [gesture.lastPoint, ...positions] : positions;
-        gesture.lastPoint = positions[positions.length - 1];
-        this.eraseInkAlongSegment(gesture, segment);
-    }
-
-    private handleInkPointerUp(session: InkDocSession, event: Event): void {
-        if (!this.isInkDrawingSupported()) return;
-        const gesture = this.inkGesture;
-        if (!gesture || gesture.doc !== session.doc) return;
-        const pointerId = this.readInkPointerId(event);
-        if (gesture.pointerId !== pointerId) return;
-        const button = this.readInkPointerButton(event);
-        if (button !== undefined && button !== 0) return;
-        this.stopInkEvent(event);
-
-        this.inkGesture = null;
-        this.releaseInkPointer(gesture);
-
-        if (gesture.kind === "pen") {
-            const finalPoint = this.readInkPointerPoint(event);
-            if (finalPoint) {
-                const last = gesture.points[gesture.points.length - 1];
-                if (!last || last.x !== finalPoint.x || last.y !== finalPoint.y) {
-                    gesture.points.push(finalPoint);
-                }
-            }
-            this.clearInkPreview(gesture);
-            this.finishInkPenStroke(gesture);
-            return;
-        }
-
-        const finalPoint = this.readInkPointerPoint(event);
-        if (finalPoint) {
-            const segment = gesture.lastPoint ? [gesture.lastPoint, finalPoint] : [finalPoint];
-            gesture.lastPoint = finalPoint;
-            this.eraseInkAlongSegment(gesture, segment);
-        }
-    }
-
-    private handleInkPointerCancel(session: InkDocSession, event: Event): void {
-        const gesture = this.inkGesture;
-        if (!gesture || gesture.doc !== session.doc) return;
-        if (gesture.pointerId !== this.readInkPointerId(event)) return;
-        this.stopInkEvent(event);
-        this.cancelActiveInkGesture();
-    }
-
-    private handleInkLostPointerCapture(session: InkDocSession, event: Event): void {
-        const gesture = this.inkGesture;
-        if (!gesture || gesture.doc !== session.doc) return;
-        if (gesture.pointerId !== this.readInkPointerId(event)) return;
-        this.cancelActiveInkGesture();
-    }
-
-    private handleInkPointerLeave(session: InkDocSession, event: Event): void {
-        const gesture = this.inkGesture;
-        if (!gesture || gesture.doc !== session.doc || gesture.kind !== "pen") return;
-        const rawId = (event as { pointerId?: unknown }).pointerId;
-        if (typeof rawId === "number" && Number.isFinite(rawId) && rawId !== gesture.pointerId) return;
-        this.cancelActiveInkGesture();
-    }
-
-    private isRelatedTargetInsideDocument(doc: Document, related: unknown): boolean {
-        if (!related || typeof related !== "object") return false;
-        try {
-            if (related === doc) return true;
-            const node = related as Node;
-            if (node.ownerDocument === doc) return true;
-            if (node.nodeType === 9) return node === doc;
-            if (typeof doc.contains === "function" && doc.contains(node)) return true;
-        } catch {
-            return false;
-        }
-        return false;
-    }
-
-    private handleInkPointerOut(session: InkDocSession, event: Event): void {
-        const gesture = this.inkGesture;
-        if (!gesture || gesture.doc !== session.doc || gesture.kind !== "pen") return;
-        const rawId = (event as { pointerId?: unknown }).pointerId;
-        if (typeof rawId === "number" && Number.isFinite(rawId) && rawId !== gesture.pointerId) return;
-        const related = (event as { relatedTarget?: unknown }).relatedTarget;
-        if (this.isRelatedTargetInsideDocument(session.doc, related)) return;
-        this.cancelActiveInkGesture();
-    }
-
-    private handleInkBlur(session: InkDocSession): void {
-        const gesture = this.inkGesture;
-        if (!gesture || gesture.doc !== session.doc) return;
-        this.cancelActiveInkGesture();
-    }
-
-    private handleInkSuppressEvent(session: InkDocSession, event: Event): void {
-        if (!this.isInkDrawingSupported()) return;
-        if (!this.inkDocSessions.has(session.doc)) return;
-        this.stopInkEvent(event);
-    }
-
-    private handleInkTouchEvent(session: InkDocSession, event: Event): void {
-        if (!this.isInkDrawingSupported()) return;
-        if (!this.inkDocSessions.has(session.doc)) return;
-        this.stopInkEvent(event);
-    }
-
-    private cancelActiveInkGesture(): void {
-        const gesture = this.inkGesture;
-        if (!gesture) return;
-        this.inkGesture = null;
-        this.releaseInkPointer(gesture);
-        if (gesture.kind === "pen") {
-            this.clearInkPreview(gesture);
-        }
-    }
-
-    private clearInkPreview(gesture: InkPenGesture): void {
-        const content = this.findInkContent(gesture.sectionIndex, gesture.doc);
-        const overlayer = content?.overlayer;
-        if (overlayer && typeof overlayer.removeInk === "function") {
-            try {
-                overlayer.removeInk(INK_PREVIEW_KEY);
-            } catch {
-                // Preview cleanup is best-effort.
-            }
-        }
-    }
-
-    private updateInkPreview(gesture: InkPenGesture): void {
-        if (gesture.points.length < 2) return;
-        const content = this.findInkContent(gesture.sectionIndex, gesture.doc);
-        const overlayer = content?.overlayer;
-        if (!overlayer || typeof overlayer.addInk !== "function") return;
-        const offset = computeInkOverlayOffset(inkOverlayContextFor(gesture.doc, overlayer));
-        const overlayPoints = convertInkPointsToOverlay(gesture.points, offset);
-        if (overlayPoints.length < 2) return;
-        try {
-            overlayer.addInk(
-                INK_PREVIEW_KEY,
-                overlayPoints,
-                formatInkColor(gesture.color),
-                formatInkWidth(gesture.widthLevel, this.getInkRenderScale()),
-            );
-        } catch {
-            // A live preview failure must not abort the stroke.
-        }
-    }
-
-    private finishInkPenStroke(gesture: InkPenGesture): void {
-        const simplified = simplifyStroke(gesture.points);
-        if (simplified.length < 2) return;
-        const content = this.findInkContent(gesture.sectionIndex, gesture.doc);
-        if (!content) return;
-
-        const doc = gesture.doc;
-        const sectionBox = sectionBoxForDocument(doc);
-        const anchors: InkPointAnchor[] = [];
-        for (const point of simplified) {
-            let anchor: InkPointAnchor;
-            try {
-                anchor = createInkPointAnchor(
-                    doc,
-                    this.view,
-                    gesture.sectionIndex,
-                    point,
-                    sectionBox,
-                    this.inkAnchorCache,
-                );
-            } catch {
-                continue;
-            }
-            anchor = quantizeInkAnchor(anchor);
-            if (isValidInkPointAnchor(anchor)) anchors.push(anchor);
-        }
-        if (anchors.length < 2) return;
-
-        const annotation = buildReflowInkAnnotation({
-            bookId: gesture.bookId,
-            sectionIndex: gesture.sectionIndex,
-            color: gesture.color,
-            widthLevel: gesture.widthLevel,
-            points: anchors,
-        });
-        if (!annotation) return;
-
-        this.inkAnnotations.set(annotation.id, annotation);
-        // The stroke's current-layout points are exactly the simplified
-        // section-local points; seed the cache so the first render does not
-        // depend on re-resolving CFIs in mocks/minimal hosts. Layout changes
-        // clear this cache and re-anchor from the stored payload.
-        this.inkResolvedPointsCache.set(annotation.id, {
-            generation: this.inkLayoutGeneration,
-            sectionIndex: gesture.sectionIndex,
-            doc,
-            points: simplified.map((point) => ({ x: point.x, y: point.y })),
-        });
-        this.inkRevision += 1;
-        this.renderInkForSection(gesture.sectionIndex, true);
-        try {
-            this.inkOnAdd?.(annotation);
-        } catch (error) {
-            if (import.meta.env.DEV) console.warn('[foliate] ink add callback failed', error);
-        }
-    }
-
-    private eraseInkAlongSegment(gesture: InkEraserGesture, eraserPoints: InkAnchorPoint[]): void {
-        if (eraserPoints.length === 0) return;
-        const doc = gesture.doc;
-        const targets: Annotation[] = [];
-        for (const annotation of Array.from(this.inkAnnotations.values())) {
-            const payload = getRenderableReflowInk(annotation);
-            if (!payload || payload.sectionIndex !== gesture.sectionIndex) continue;
-            const points = this.resolveInkPoints(annotation, payload, gesture.sectionIndex, doc);
-            if (points.length < 2) continue;
-            const style = getInkStrokeStyle(annotation, this.getInkRenderScale());
-            if (eraserHitsStroke(points, eraserPoints, {
-                strokeWidth: style.width,
-                tolerance: DEFAULT_ERASER_TOLERANCE,
-            })) {
-                targets.push(annotation);
-            }
-        }
-
-        for (const annotation of targets) {
-            if (!this.inkAnnotations.has(annotation.id)) continue;
-            this.inkAnnotations.delete(annotation.id);
-            this.inkResolvedPointsCache.delete(annotation.id);
-            this.removeInkKeyFromOverlayers(annotation.id);
-            this.inkRevision += 1;
-            try {
-                this.inkOnRemove?.(annotation);
-            } catch (error) {
-                if (import.meta.env.DEV) console.warn('[foliate] ink remove callback failed', error);
-            }
         }
     }
 
@@ -2762,19 +1705,7 @@ export class FoliateEngine {
 
         this.annotations.clear();
         this.annotationLocations.clear();
-        this.inkAnnotations.clear();
-        this.inkLayoutGeneration += 1;
-        this.inkRevision += 1;
-        this.inkAnchorCache.generation = this.inkLayoutGeneration;
-        this.inkAnchorCache.clear();
-        this.inkResolvedPointsCache.clear();
-        this.inkRenderedOverlayers = new WeakMap();
-
-        for (const annotation of annotations) {
-            if (isInkAnnotation(annotation)) {
-                this.inkAnnotations.set(annotation.id, annotation);
-            }
-        }
+        this.inkRenderer.loadInkAnnotations(annotations);
 
         const toRender = annotations.filter(
             (a) => a.location && isTextAnnotation(a),
@@ -3117,12 +2048,8 @@ export class FoliateEngine {
             cancelAnimationFrame(this.pendingUpdateFrame);
             this.pendingUpdateFrame = null;
         }
-        if (this.inkRefreshFrame !== null && typeof cancelAnimationFrame === "function") {
-            cancelAnimationFrame(this.inkRefreshFrame);
-            this.inkRefreshFrame = null;
-        }
-        this.cancelActiveInkGesture();
-        this.detachAllInkDocSessions();
+        this.inkInteraction.destroy();
+        this.inkRenderer.destroy();
         this.removeGlobalInkListeners();
         if (this.inkContainerResizeObserver) {
             try {
@@ -3151,12 +2078,6 @@ export class FoliateEngine {
         }
         this.annotations.clear();
         this.annotationLocations.clear();
-        this.inkAnnotations.clear();
-        this.inkResolvedPointsCache.clear();
-        this.inkOverlayerKeys = new WeakMap();
-        this.inkOverlayerSignatures = new WeakMap();
-        this.inkRenderedOverlayers = new WeakMap();
-        this.inkPaginationSignatures.clear();
         this.annotationSectionCache.clear();
         this.sectionPageCounts.clear();
         if (this.book && !isBookInModelCache(this.book)) {

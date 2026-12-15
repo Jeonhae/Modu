@@ -1,0 +1,421 @@
+// @vitest-environment jsdom
+import { describe, expect, it, vi } from "vitest";
+import type { Annotation, InkReflowPayload } from "../src/core/types";
+import { getHighlightSolidColor } from "../src/core/lib/design-tokens";
+import { INK_PLACEHOLDER_TEXT } from "../src/core/lib/ink-annotation";
+import {
+    FoliateInkInteractionController,
+    type FoliateInkDrawingOptions,
+} from "../src/features/reader/engines/foliate-ink-interaction";
+import {
+    FoliateInkRenderer,
+    type FoliateInkRenderHost,
+} from "../src/features/reader/engines/foliate-ink-render-cache";
+
+interface RectInit {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+}
+
+function domRect(rect: RectInit): DOMRect {
+    return {
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+        right: rect.left + rect.width,
+        bottom: rect.top + rect.height,
+        x: rect.left,
+        y: rect.top,
+        toJSON: () => ({}),
+    } as DOMRect;
+}
+
+function mockElementRect(element: Element, rect: RectInit): void {
+    Object.defineProperty(element, "getBoundingClientRect", {
+        configurable: true,
+        writable: true,
+        value: () => domRect(rect),
+    });
+}
+
+function makeOverlayerMock() {
+    const strokes = new Map<string, { points: Array<{ x: number; y: number }>; color: string; width: number }>();
+    const addInk = vi.fn((key: string, points: Array<{ x: number; y: number }>, color: string, width: number) => {
+        strokes.set(key, { points: points.map((point) => ({ ...point })), color, width });
+    });
+    const removeInk = vi.fn((key: string) => {
+        strokes.delete(key);
+    });
+    return {
+        overlayer: { addInk, removeInk, clearInk: vi.fn(), redraw: vi.fn(), hitTest: vi.fn(() => []) },
+        addInk,
+        removeInk,
+        strokes,
+    };
+}
+
+function makeSectionDoc(rect: RectInit = { left: 0, top: 0, width: 400, height: 800 }) {
+    const doc = document.implementation.createHTMLDocument("section");
+    doc.body.innerHTML = "<p>Hello</p>";
+    mockElementRect(doc.documentElement, rect);
+    const paragraph = doc.querySelector("p") as HTMLParagraphElement;
+    mockElementRect(paragraph, { left: 0, top: 0, width: 300, height: 120 });
+    return { doc, paragraph };
+}
+
+function makeAnnotation(
+    id: string,
+    points: InkReflowPayload["points"],
+    overrides: Partial<Annotation> = {},
+): Annotation {
+    const ink: InkReflowPayload = {
+        version: 1,
+        kind: "reflow",
+        color: "blue",
+        widthLevel: 2,
+        sectionIndex: 0,
+        points,
+    };
+    return {
+        id,
+        bookId: "book-1",
+        type: "note",
+        location: "section:0",
+        selectedText: INK_PLACEHOLDER_TEXT,
+        color: "blue",
+        createdAt: new Date(2026, 11, 15, 12, 0, 0),
+        ink,
+        ...overrides,
+    };
+}
+
+function makeRendererHarness(options: { resolveNavigation?: (target: string) => unknown } = {}) {
+    const { doc, paragraph } = makeSectionDoc();
+    const mock = makeOverlayerMock();
+    const contents = [{ index: 0, doc, overlayer: mock.overlayer }];
+    const resolveNavigation = vi.fn((target: string) => {
+        if (options.resolveNavigation) return options.resolveNavigation(target);
+        return undefined;
+    });
+    const view: Record<string, unknown> = {
+        renderer: { getContents: () => contents },
+        resolveNavigation,
+    };
+    const host: FoliateInkRenderHost = {
+        getView: () => view,
+        getBook: () => ({}),
+        getRenderScale: () => 1,
+    };
+    const renderer = new FoliateInkRenderer(host);
+    return { renderer, view, doc, paragraph, mock, contents, resolveNavigation };
+}
+
+function dispatchPointer(
+    target: EventTarget,
+    type: string,
+    init: {
+        clientX?: number;
+        clientY?: number;
+        button?: number;
+        pointerId?: number;
+        isPrimary?: boolean;
+    } = {},
+) {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperties(event, {
+        clientX: { value: init.clientX ?? 0 },
+        clientY: { value: init.clientY ?? 0 },
+        button: { value: init.button ?? 0 },
+        pointerId: { value: init.pointerId ?? 1 },
+        isPrimary: { value: init.isPrimary ?? true },
+    });
+    target.dispatchEvent(event);
+    return event;
+}
+
+describe("FoliateInkRenderer extracted state", () => {
+    it("keeps a locally seeded stroke across store roundtrips with unresolved CFIs", () => {
+        const { renderer, doc, mock } = makeRendererHarness();
+        const annotation = makeAnnotation("unresolved", [
+            { kind: "block", locator: "unresolved-cfi", dx: 5, dy: 6 },
+            { kind: "block", locator: "unresolved-cfi", dx: 25, dy: 6 },
+        ]);
+        renderer.addLocalStroke(annotation, {
+            sectionIndex: 0,
+            doc,
+            points: [{ x: 5, y: 6 }, { x: 25, y: 6 }],
+        });
+        expect(mock.addInk).toHaveBeenCalledTimes(1);
+        expect(mock.addInk).toHaveBeenLastCalledWith(
+            "unresolved",
+            [{ x: 5, y: 6 }, { x: 25, y: 6 }],
+            getHighlightSolidColor("blue"),
+            3,
+        );
+        const generation = renderer.getLayoutGeneration();
+        const clone = {
+            ...annotation,
+            ink: JSON.parse(JSON.stringify(annotation.ink)),
+        } as Annotation;
+
+        expect(renderer.isSameAnnotation(annotation, annotation)).toBe(true);
+        expect(renderer.isSameAnnotation(annotation, clone)).toBe(true);
+        renderer.add(annotation);
+        renderer.add(clone);
+        renderer.update(clone);
+
+        expect(mock.removeInk).not.toHaveBeenCalledWith("unresolved");
+        expect(mock.strokes.has("unresolved")).toBe(true);
+        expect(renderer.getAnnotations().map((entry) => entry.id)).toEqual(["unresolved"]);
+        expect(mock.addInk).toHaveBeenCalledTimes(1);
+        expect(renderer.getLayoutGeneration()).toBe(generation);
+
+        // A real layout invalidation clears the seed and tries to resolve the
+        // block CFI again; when it cannot resolve, the stroke is removed.
+        renderer.invalidateLayout({ refreshNow: true, schedule: false });
+        expect(renderer.getLayoutGeneration()).toBe(generation + 1);
+        expect(mock.removeInk).toHaveBeenCalledWith("unresolved");
+        expect(mock.strokes.has("unresolved")).toBe(false);
+    });
+
+    it("updates changed annotations, removes stale keys and renders only matching sections", () => {
+        const { renderer, doc, mock, contents } = makeRendererHarness();
+        const first = makeAnnotation("ink-1", [
+            { kind: "section", fx: 0.1, fy: 0.1 },
+            { kind: "section", fx: 0.2, fy: 0.2 },
+        ]);
+        renderer.addLocalStroke(first, {
+            sectionIndex: 0,
+            doc,
+            points: [{ x: 40, y: 80 }, { x: 80, y: 160 }],
+        });
+        const changed = {
+            ...first,
+            ink: {
+                ...(first.ink as InkReflowPayload),
+                color: "red" as const,
+                points: [
+                    { kind: "section" as const, fx: 0.25, fy: 0.25 },
+                    { kind: "section" as const, fx: 0.5, fy: 0.5 },
+                ],
+            },
+        };
+        expect(renderer.isSameAnnotation(first, changed)).toBe(false);
+        renderer.update(changed);
+        expect(mock.addInk).toHaveBeenLastCalledWith(
+            "ink-1",
+            [{ x: 100, y: 200 }, { x: 200, y: 400 }],
+            getHighlightSolidColor("red"),
+            3,
+        );
+        expect(renderer.getAnnotation("ink-1")).toBe(changed);
+
+        renderer.remove("ink-1");
+        expect(mock.removeInk).toHaveBeenCalledWith("ink-1");
+        expect(renderer.getAnnotations()).toEqual([]);
+
+        // Strokes belong only to their source section.
+        const sectionInk = makeAnnotation("section-1", [
+            { kind: "section", fx: 0.5, fy: 0.5 },
+            { kind: "section", fx: 0.75, fy: 0.5 },
+        ], {
+            ink: {
+                version: 1,
+                kind: "reflow",
+                color: "blue",
+                widthLevel: 2,
+                sectionIndex: 1,
+                points: [
+                    { kind: "section", fx: 0.5, fy: 0.5 },
+                    { kind: "section", fx: 0.75, fy: 0.5 },
+                ],
+            },
+        });
+        renderer.add(sectionInk);
+        expect(mock.addInk).not.toHaveBeenCalledWith("section-1", expect.anything(), expect.anything(), expect.anything());
+        contents.push({ index: 1, doc, overlayer: mock.overlayer });
+        mock.addInk.mockClear();
+        renderer.renderForSection(1, true);
+        expect(mock.addInk).toHaveBeenCalledWith(
+            "section-1",
+            [{ x: 200, y: 400 }, { x: 300, y: 400 }],
+            getHighlightSolidColor("blue"),
+            3,
+        );
+    });
+
+    it("uses renderer metrics for pagination signatures and ignores page position", () => {
+        const { renderer, view, doc, mock } = makeRendererHarness();
+        const state = view as { renderer: Record<string, unknown> };
+        state.renderer.page = 1;
+        state.renderer.pages = 5;
+        state.renderer.size = 400;
+        state.renderer.viewSize = 2000;
+        state.renderer.scrolled = false;
+        const annotation = makeAnnotation("ink-1", [
+            { kind: "section", fx: 0.1, fy: 0.1 },
+            { kind: "section", fx: 0.2, fy: 0.2 },
+        ]);
+        renderer.addLocalStroke(annotation, {
+            sectionIndex: 0,
+            doc,
+            points: [{ x: 40, y: 80 }, { x: 80, y: 160 }],
+        });
+        expect(renderer.shouldInvalidateForPagination(0)).toBe(false);
+        state.renderer.page = 3;
+        expect(renderer.shouldInvalidateForPagination(0)).toBe(false);
+        state.renderer.pages = 9;
+        expect(renderer.shouldInvalidateForPagination(0)).toBe(true);
+        expect(renderer.shouldInvalidateForPagination(0)).toBe(false);
+
+        state.renderer.scrolled = true;
+        expect(renderer.shouldInvalidateForPagination(0)).toBe(true);
+        state.renderer.viewSize = 2600;
+        expect(renderer.shouldInvalidateForPagination(0)).toBe(true);
+        state.renderer.start = 500;
+        expect(renderer.shouldInvalidateForPagination(0)).toBe(false);
+        expect(mock.strokes.has("ink-1")).toBe(true);
+    });
+});
+
+describe("FoliateInkInteractionController extracted state", () => {
+    it("applies/restores drawing styles and commits anchored pen strokes through the renderer", () => {
+        const { doc, paragraph } = makeSectionDoc();
+        doc.documentElement.style.setProperty("touch-action", "pan-y");
+        doc.body.style.setProperty("user-select", "text");
+        const mock = makeOverlayerMock();
+        const contents = [{ index: 0, doc, overlayer: mock.overlayer }];
+        const view = {
+            renderer: { getContents: () => contents },
+            getCFI: vi.fn(() => "block-cfi"),
+            resolveNavigation: vi.fn(),
+        };
+        const renderer = {
+            getContents: () => contents,
+            findContent: (sectionIndex: number, targetDoc?: Document | null) =>
+                contents.find((content) => content.index === sectionIndex && (!targetDoc || content.doc === targetDoc)),
+            getAnchorCache: () => ({ generation: 0, clear: vi.fn() }),
+            addLocalStroke: vi.fn(),
+            removeLocalStroke: vi.fn(),
+            getAnnotations: () => [],
+            resolvePointsForAnnotation: vi.fn(() => []),
+        };
+        const onAdd = vi.fn();
+        const interaction = new FoliateInkInteractionController({
+            getView: () => view,
+            getRenderScale: () => 1,
+            isFixedLayout: () => false,
+        }, renderer as never);
+        const options: FoliateInkDrawingOptions = {
+            tool: "pen",
+            color: "red",
+            widthLevel: 2,
+            bookId: "book-1",
+            onAdd,
+        };
+        interaction.configure(options);
+
+        expect(doc.documentElement.style.getPropertyValue("touch-action")).toBe("none");
+        expect(doc.body.style.getPropertyValue("user-select")).toBe("none");
+
+        dispatchPointer(doc, "pointerdown", { clientX: 10, clientY: 20, pointerId: 1 });
+        dispatchPointer(doc, "pointermove", { clientX: 50, clientY: 20, pointerId: 1 });
+        expect(interaction.hasActiveGesture()).toBe(true);
+        dispatchPointer(doc, "pointerup", { clientX: 50, clientY: 20, pointerId: 1, button: 0 });
+
+        expect(interaction.hasActiveGesture()).toBe(false);
+        expect(renderer.addLocalStroke).toHaveBeenCalledTimes(1);
+        const [annotation, seed] = renderer.addLocalStroke.mock.calls[0];
+        expect(annotation).toMatchObject({
+            bookId: "book-1",
+            type: "note",
+            selectedText: INK_PLACEHOLDER_TEXT,
+            color: "red",
+        });
+        expect(annotation.ink).toMatchObject({
+            version: 1,
+            kind: "reflow",
+            color: "red",
+            widthLevel: 2,
+            sectionIndex: 0,
+            points: [
+                { kind: "block", locator: "block-cfi", dx: 10, dy: 20 },
+                { kind: "block", locator: "block-cfi", dx: 50, dy: 20 },
+            ],
+        });
+        expect(seed).toEqual({
+            sectionIndex: 0,
+            doc,
+            points: [{ x: 10, y: 20 }, { x: 50, y: 20 }],
+        });
+        expect(onAdd).toHaveBeenCalledWith(annotation);
+        expect(paragraph).toBeTruthy();
+
+        interaction.configure({ tool: "none" });
+        expect(doc.documentElement.style.getPropertyValue("touch-action")).toBe("pan-y");
+        expect(doc.body.style.getPropertyValue("user-select")).toBe("text");
+        // Listeners are detached on exit.
+        dispatchPointer(doc, "pointerdown", { clientX: 10, clientY: 20, pointerId: 2 });
+        dispatchPointer(doc, "pointermove", { clientX: 60, clientY: 20, pointerId: 2 });
+        dispatchPointer(doc, "pointerup", { clientX: 60, clientY: 20, pointerId: 2, button: 0 });
+        expect(renderer.addLocalStroke).toHaveBeenCalledTimes(1);
+    });
+
+    it("replaces stale eraser gestures on new primary pointerdown and cancels uncaptured erasers on leave", () => {
+        const { doc } = makeSectionDoc();
+        const mock = makeOverlayerMock();
+        const contents = [{ index: 0, doc, overlayer: mock.overlayer }];
+        const stroke = makeAnnotation("stroke-1", [
+            { kind: "section", fx: 0.1, fy: 0.5 },
+            { kind: "section", fx: 0.75, fy: 0.5 },
+        ]);
+        const removed = new Set<string>();
+        const removeLocalStroke = vi.fn((id: string) => {
+            if (removed.has(id)) return undefined;
+            removed.add(id);
+            return stroke;
+        });
+        const renderer = {
+            getContents: () => contents,
+            findContent: () => contents[0],
+            getAnchorCache: () => ({ generation: 0, clear: vi.fn() }),
+            addLocalStroke: vi.fn(),
+            removeLocalStroke,
+            getAnnotations: () => (removed.has("stroke-1") ? [] : [stroke]),
+            resolvePointsForAnnotation: () => [{ x: 40, y: 400 }, { x: 300, y: 400 }],
+        };
+        const view = {
+            renderer: { getContents: () => contents },
+            getCFI: vi.fn(() => "block-cfi"),
+        };
+        const onRemove = vi.fn();
+        const interaction = new FoliateInkInteractionController({
+            getView: () => view,
+            getRenderScale: () => 1,
+            isFixedLayout: () => false,
+        }, renderer as never);
+        interaction.configure({ tool: "eraser", bookId: "book-1", onRemove });
+
+        // An uncaptured eraser that leaves the document ends its gesture.
+        dispatchPointer(doc, "pointerdown", { clientX: 50, clientY: 100, pointerId: 1 });
+        expect(interaction.hasActiveGesture()).toBe(true);
+        const leave = new Event("pointerleave", { cancelable: true });
+        Object.defineProperty(leave, "pointerId", { value: 1 });
+        doc.documentElement.dispatchEvent(leave);
+        expect(interaction.hasActiveGesture()).toBe(false);
+
+        // A stale eraser gesture is replaced by the next primary pointerdown.
+        dispatchPointer(doc, "pointerdown", { clientX: 50, clientY: 700, pointerId: 2 });
+        expect(interaction.hasActiveGesture()).toBe(true);
+        dispatchPointer(doc, "pointerdown", { clientX: 50, clientY: 400, pointerId: 3 });
+        expect(interaction.hasActiveGesture()).toBe(true);
+        expect(onRemove).toHaveBeenCalledTimes(1);
+        expect(onRemove.mock.calls[0][0].id).toBe("stroke-1");
+        dispatchPointer(doc, "pointerup", { clientX: 50, clientY: 400, pointerId: 3, button: 0 });
+        expect(interaction.hasActiveGesture()).toBe(false);
+        interaction.destroy();
+    });
+});

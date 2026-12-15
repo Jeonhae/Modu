@@ -15,6 +15,7 @@ import type {
     ThemeSettings,
     TocItem,
 } from "../../../core/types";
+import type { InkShortcutAction } from "../lib/ink-keyboard";
 
 export interface UseDocumentReaderOptions {
     onLocationChange?: (location: DocLocation) => void;
@@ -26,6 +27,8 @@ export interface UseDocumentReaderOptions {
     onViewportTap?: () => void;
     shouldForceViewportTap?: () => boolean;
     onFootnote?: (data: FootnoteData) => void;
+    onInkShortcut?: (action: InkShortcutAction) => boolean;
+    onInkEscape?: () => boolean;
 }
 
 export interface UseDocumentReaderReturn {
@@ -185,6 +188,8 @@ export function useDocumentReader(options: UseDocumentReaderOptions = {}): UseDo
             },
             shouldForceViewportTap: () => callbacksRef.current.shouldForceViewportTap?.() ?? false,
             onFootnote: (data) => callbacksRef.current.onFootnote?.(data),
+            onInkShortcut: (action) => callbacksRef.current.onInkShortcut?.(action) ?? false,
+            onInkEscape: () => callbacksRef.current.onInkEscape?.() ?? false,
         });
 
         let isCancelled = false;

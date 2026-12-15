@@ -62,10 +62,16 @@ function isReflowPoint(value: unknown): boolean {
   if (!value || typeof value !== "object") return false;
   const point = value as Record<string, unknown>;
   if (point.kind === "text") {
-    return typeof point.cfi === "string" && isFiniteNumber(point.dx) && isFiniteNumber(point.dy);
+    return typeof point.cfi === "string"
+      && point.cfi.trim().length > 0
+      && isFiniteNumber(point.dx)
+      && isFiniteNumber(point.dy);
   }
   if (point.kind === "block") {
-    return typeof point.locator === "string" && isFiniteNumber(point.dx) && isFiniteNumber(point.dy);
+    return typeof point.locator === "string"
+      && point.locator.trim().length > 0
+      && isFiniteNumber(point.dx)
+      && isFiniteNumber(point.dy);
   }
   if (point.kind === "section") {
     return isFiniteNumber(point.fx) && isFiniteNumber(point.fy);
