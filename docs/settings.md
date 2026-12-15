@@ -106,6 +106,7 @@ Visibility lives in persisted store fields `showDiscover` and `showFeeds`, outsi
 `settingsLastModifiedAt`. Existing peers keep the same synced settings format.
 
 Key migrations in history:
+- **v15→v16**: Added ink color/width defaults (`blue`, width 2) and normalized persisted reader settings.
 - **v14→v15**: Added device-local Discover/Feeds visibility, defaulting to visible for older stores.
 - **v0→v1**: Initial structured settings
 - **v0→v4**: Added TTS defaults

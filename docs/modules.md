@@ -111,7 +111,7 @@ identity, and levels. `core/lib/reading-rhythm.ts` calls the offloaded
 `evaluate_reading_rhythm` command on Tauri and lazily loads the bundled Rust WASM
 rules in the browser; native `combine_doc_values` uses the same crate when
 combining peer copies of `reading_stats`. `core/lib/reading-records.ts` owns the
-device-local retry outbox. State lives in settings-store persistence version 15;
+device-local retry outbox. State lives in settings-store persistence version 16;
 `stats.rhythm` has its own version 1. No new primary route or tab is introduced.
 `ReadingRhythm.tsx` presents read-only XP and levels in Statistics;
 `WeeklyReadingGoal.tsx` configures the target in Settings with the shared Dropdown.
