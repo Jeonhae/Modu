@@ -296,13 +296,25 @@ mod tests {
     #[test]
     fn keeps_non_ascii_and_odd_file_names() {
         let dir = tempfile::tempdir().unwrap();
-        let names = [
-            "Ünïcödé – 書名 📚.epub",
-            "quote's \"double\".epub",
-            "hash#percent%20.epub",
-            "-leading.epub",
-            "Война и мир.epub",
-        ];
+        // Windows forbids double quotes in file names; the rest still exercise
+        // Unicode, apostrophes, URL punctuation and a leading dash.
+        let names = if cfg!(windows) {
+            [
+                "Ünïcödé – 書名 📚.epub",
+                "quote's (double).epub",
+                "hash#percent%20.epub",
+                "-leading.epub",
+                "Война и мир.epub",
+            ]
+        } else {
+            [
+                "Ünïcödé – 書名 📚.epub",
+                "quote's \"double\".epub",
+                "hash#percent%20.epub",
+                "-leading.epub",
+                "Война и мир.epub",
+            ]
+        };
         for name in names {
             write(&dir.path().join("Odd ü").join(name), b"x");
         }

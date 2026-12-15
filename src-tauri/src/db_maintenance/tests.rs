@@ -120,7 +120,8 @@ fn maintenance_does_everything_the_old_startup_pass_did() {
             healed: vec![crate::database::HealedBook {
                 id: "healable".into(),
                 storage_path: dir
-                    .join("book-cache/healable.book")
+                    .join("book-cache")
+                    .join("healable.book")
                     .to_string_lossy()
                     .into_owned(),
             }],
@@ -649,7 +650,7 @@ fn heal_copies_the_original_file_when_the_cache_copy_is_missing() {
     .unwrap();
     let healed = crate::database::reconcile_synced_without_file_metadata(&conn, dir).unwrap();
     assert_eq!(healed.len(), 1);
-    let cached = dir.join("book-cache/c.book");
+    let cached = dir.join("book-cache").join("c.book");
     assert_eq!(std::fs::read(&cached).unwrap(), b"PK original");
     assert_eq!(healed[0].storage_path, cached.to_string_lossy());
     // Sent to the interface as `{ id, storagePath }`.

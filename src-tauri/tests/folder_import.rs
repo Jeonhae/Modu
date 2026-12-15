@@ -122,14 +122,26 @@ fn messy_library() -> Library {
     let epub = std::fs::read(fixture("epub/multi-chapter.epub")).unwrap();
     let pdf = std::fs::read(fixture("pdf/page-labels.pdf")).unwrap();
 
-    let names = [
-        "Ünïcödé – 書名 📚",
-        "Война и мир",
-        "quote's \"double\"",
-        "hash#percent%20",
-        "-leading",
-        "50%25 off",
-    ];
+    // Windows forbids double quotes in file names; keep the other odd shapes.
+    let names = if cfg!(windows) {
+        [
+            "Ünïcödé – 書名 📚",
+            "Война и мир",
+            "quote's (double)",
+            "hash#percent%20",
+            "-leading",
+            "50%25 off",
+        ]
+    } else {
+        [
+            "Ünïcödé – 書名 📚",
+            "Война и мир",
+            "quote's \"double\"",
+            "hash#percent%20",
+            "-leading",
+            "50%25 off",
+        ]
+    };
     let mut distinct = 0;
     for n in 0..60 {
         let depth = n % 9;
