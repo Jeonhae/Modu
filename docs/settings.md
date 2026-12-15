@@ -2,7 +2,7 @@
 
 ## Architecture
 
-Settings live in `settingsStore` (Zustand, version 15, persisted). `AppSettings` holds syncable user preferences, divided into sub-stores for logical grouping:
+Settings live in `settingsStore` (Zustand, version 16, persisted). `AppSettings` holds syncable user preferences, divided into sub-stores for logical grouping:
 
 | Sub-store | What it controls |
 |-----------|-----------------|
@@ -89,7 +89,7 @@ three-column, two-row grid with every tab visible.
 
 ## Migration Strategy
 
-Settings have the longest migration chain (v0 → v15). Each migration maps the previous schema to the next. The pattern:
+Settings have the longest migration chain (v0 → v16). Each migration maps the previous schema to the next. The pattern:
 
 ```typescript
 migrate: (persisted, version) => {

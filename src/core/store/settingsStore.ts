@@ -42,6 +42,20 @@ const defaultReaderSettings: ReaderSettings = {
     inkWidth: 2,
 };
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function normalizeReaderSettings(value: unknown): ReaderSettings {
+    if (!isRecord(value)) {
+        return { ...defaultReaderSettings };
+    }
+    return {
+        ...defaultReaderSettings,
+        ...(value as Partial<ReaderSettings>),
+    };
+}
+
 const defaultVocabularySettings: VocabularySettings = {
     vocabularyEnabled: true,
     showPronunciation: true,
@@ -264,16 +278,13 @@ export const useSettingsStore = create<SettingsStore>()(
                         : {}
                 ) as any;
 
+                if ("settings" in state && !isRecord(state.settings)) {
+                    state.settings = undefined;
+                }
+
                 if (version < 15) {
                     state.showDiscover = typeof state.showDiscover === "boolean" ? state.showDiscover : true;
                     state.showFeeds = typeof state.showFeeds === "boolean" ? state.showFeeds : true;
-                }
-
-                if (version < 16 && state.settings) {
-                    state.settings.readerSettings = {
-                        ...defaultReaderSettings,
-                        ...(state.settings.readerSettings || {}),
-                    };
                 }
 
                 if (version < 14) { state.readingSetupStep = 0; state.readingOutbox = {}; state.rhythmOutbox = {}; }
@@ -386,10 +397,7 @@ export const useSettingsStore = create<SettingsStore>()(
                     state.settings = {
                         ...defaultAppSettings,
                         ...state.settings,
-                        readerSettings: {
-                            ...defaultReaderSettings,
-                            ...(state.settings.readerSettings || {}),
-                        },
+                        readerSettings: normalizeReaderSettings(state.settings.readerSettings),
                         vocabulary: {
                             ...defaultVocabularySettings,
                             ...(state.settings.vocabulary || {}),
@@ -425,21 +433,25 @@ export const useSettingsStore = create<SettingsStore>()(
                 return state;
             },
             onRehydrateStorage: () => (state) => {
-                if (state?.settings) {
-                    if (state.settings.readerSettings) {
-                        initReaderStyles(state.settings.readerSettings);
-                    }
-                    applyAppTheme(state.settings.theme, state.settings.accentColor);
-                }
+                if (!state) return;
 
-                if (state?.settings?.readerSettings) {
-                    state.settings.readerSettings = {
-                        ...defaultReaderSettings,
-                        ...state.settings.readerSettings,
+                if (!isRecord(state.settings)) {
+                    state.settings = {
+                        ...defaultAppSettings,
+                        readerSettings: { ...defaultReaderSettings },
+                        vocabulary: { ...defaultVocabularySettings },
+                        tts: { ...defaultTtsSettings },
+                        vault: { ...defaultVaultSettings },
+                        deviceSync: { ...defaultDeviceSyncSettings },
                     };
+                } else {
+                    state.settings.readerSettings = normalizeReaderSettings(state.settings.readerSettings);
                 }
 
-                if (state && !state.settings.vocabulary) {
+                initReaderStyles(state.settings.readerSettings);
+                applyAppTheme(state.settings.theme, state.settings.accentColor);
+
+                if (!state.settings.vocabulary) {
                     state.settings.vocabulary = defaultVocabularySettings;
                 } else if (state?.settings.vocabulary) {
                     state.settings.vocabulary = {
