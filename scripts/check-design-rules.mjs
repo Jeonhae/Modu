@@ -27,10 +27,10 @@ const BASELINE = join(ROOT, "scripts", "design-rules-baseline.json");
 
 /** Directories and files that are vendored, generated, or define the tokens themselves. */
 const SKIP = [
-    `features${sep}reader${sep}foliate-js${sep}`,
-    `features${sep}reader${sep}foliate-js-runtime${sep}`,
-    `core${sep}lib${sep}design-tokens.ts`,
-    `core${sep}lib${sep}wasm`,
+    "features/reader/foliate-js/",
+    "features/reader/foliate-js-runtime/",
+    "core/lib/design-tokens.ts",
+    "core/lib/wasm",
 ];
 
 /**
@@ -78,7 +78,7 @@ const RULES = [
         id: "no-raw-safe-area-env",
         pattern: /env\(safe-area-inset/g,
         files: "all",
-        skipFiles: [`core${sep}styles${sep}design-tokens.css`, `core${sep}lib${sep}system-insets.ts`],
+        skipFiles: ["core/styles/design-tokens.css", "core/lib/system-insets.ts"],
         fix: "Use `var(--safe-area-top|right|bottom|left)`; Android's WebView reports wrong insets through env().",
     },
     {
@@ -115,7 +115,7 @@ function scan() {
     /** @type {{ rule: string, file: string, line: number, text: string, fix: string }[]} */
     const hits = [];
     for (const abs of walk(SRC)) {
-        const rel = relative(SRC, abs);
+        const rel = relative(SRC, abs).split(sep).join("/");
         if (SKIP.some((s) => rel.startsWith(s) || rel === s)) continue;
         const isTsx = abs.endsWith(".tsx");
         const lines = readFileSync(abs, "utf8").split("\n");

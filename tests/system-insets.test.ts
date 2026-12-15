@@ -5,9 +5,8 @@
  * the --safe-area-* tokens, which take the larger of the two.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
-import { resolve } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative, resolve, sep } from "node:path";
 import { applySystemInsets, startSystemInsets, type SystemInsets } from "../src/core/lib/system-insets";
 
 const ANDROID = "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
@@ -122,12 +121,29 @@ describe("layout uses the safe-area tokens", () => {
     });
 
     it("never reads env(safe-area-inset-*) anywhere else", () => {
-        const hits = execFileSync("grep", ["-rnE", "env\\(safe-area-inset-", "src", "--include=*.ts", "--include=*.tsx", "--include=*.css"], { cwd: root })
-            .toString()
-            .trim()
-            .split("\n")
-            .filter((line) => !/design-tokens\.css:\d+:\s+(--safe-area-|\s*env\(safe-area-inset-\*\) directly)/.test(line));
-        expect(hits).toEqual([]);
+        const scan = (dir: string): string[] => {
+            const hits: string[] = [];
+            for (const entry of readdirSync(dir, { withFileTypes: true })) {
+                const path = join(dir, entry.name);
+                if (entry.isDirectory()) {
+                    hits.push(...scan(path));
+                } else if (/\.(ts|tsx|css)$/.test(entry.name)) {
+                    const rel = relative(root, path).split(sep).join("/");
+                    readFileSync(path, "utf8").split(/\r?\n/).forEach((line, index) => {
+                        if (line.includes("env(safe-area-inset-")) {
+                            hits.push(`${rel}:${index + 1}:${line}`);
+                        }
+                    });
+                }
+            }
+            return hits;
+        };
+        const hits = scan(resolve(root, "src"));
+        expect(hits.length).toBeGreaterThan(0);
+        const disallowed = hits.filter(
+            (line) => !/design-tokens\.css:\d+:\s+(--safe-area-|\s*env\(safe-area-inset-\*\) directly)/.test(line),
+        );
+        expect(disallowed).toEqual([]);
     });
 
     it("pads the bottom bar and onboarding's Skip and footer", () => {

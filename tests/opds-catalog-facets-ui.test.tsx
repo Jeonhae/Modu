@@ -19,6 +19,7 @@ vi.mock("../src/core/services/OpdsService", async (importOriginal) => {
 
 import { useOpdsStore } from "../src/core/store";
 import { resetOpdsBrowserSession } from "../src/features/catalogs/opds/useOpdsBrowser";
+import { languageName } from "../src/features/catalogs/opds/opds-ui-utils";
 import { CATALOG, clickButton, flush, makeEntry, makeFeed, renderBrowser, shownTitles, stubLayout, unmountAll } from "./helpers/opds-browser-harness";
 
 const withFormat = (e: OpdsEntry, format: "epub" | "pdf" | "cbz"): OpdsEntry => ({
@@ -35,6 +36,8 @@ const entries: OpdsEntry[] = [
 
 const served = (feed: OpdsFeed) => load.mockResolvedValue({ feed, finalUrl: CATALOG.url });
 const chip = (c: HTMLElement, label: string) => Array.from(c.querySelectorAll("button[aria-pressed]")).find((b) => b.textContent?.trim() === label) as HTMLElement | undefined;
+// Chip labels follow the host locale via Intl.DisplayNames; resolve them the same way the UI does.
+const langChip = (c: HTMLElement, tag: string) => chip(c, languageName(tag) ?? tag);
 const count = (c: HTMLElement) => c.querySelector("[data-opds-count]")?.textContent ?? "";
 
 describe("catalog sort and filters", () => {
@@ -64,7 +67,7 @@ describe("catalog sort and filters", () => {
         const c = renderBrowser();
         await flush();
         expect(count(c)).toContain("4 books");
-        act(() => chip(c, "English")!.click());
+        act(() => langChip(c, "en")!.click());
         await flush();
         expect(shownTitles(c)).toEqual(["Zebra", "Apple"]);
         expect(count(c)).toContain("2 books");
@@ -75,23 +78,23 @@ describe("catalog sort and filters", () => {
         served(makeFeed({ entries }));
         const c = renderBrowser();
         await flush();
-        act(() => chip(c, "English")!.click());
+        act(() => langChip(c, "en")!.click());
         await flush();
         // The options come from the whole list, not just what is currently shown.
-        expect(chip(c, "Swedish")).toBeDefined();
-        expect(chip(c, "French")).toBeDefined();
+        expect(langChip(c, "sv")).toBeDefined();
+        expect(langChip(c, "fr")).toBeDefined();
     });
 
     it("toggles a filter off when its chip is pressed again", async () => {
         served(makeFeed({ entries }));
         const c = renderBrowser();
         await flush();
-        act(() => chip(c, "English")!.click());
+        act(() => langChip(c, "en")!.click());
         await flush();
-        act(() => chip(c, "English")!.click());
+        act(() => langChip(c, "en")!.click());
         await flush();
         expect(shownTitles(c)).toHaveLength(4);
-        expect(chip(c, "English")!.getAttribute("aria-pressed")).toBe("false");
+        expect(langChip(c, "en")!.getAttribute("aria-pressed")).toBe("false");
     });
 
     it("filters by format and combines it with language", async () => {
@@ -101,7 +104,7 @@ describe("catalog sort and filters", () => {
         act(() => chip(c, "PDF")!.click());
         await flush();
         expect(shownTitles(c)).toEqual(["Apple", "Mango"]);
-        act(() => chip(c, "English")!.click());
+        act(() => langChip(c, "en")!.click());
         await flush();
         expect(shownTitles(c)).toEqual(["Apple"]);
     });
@@ -111,7 +114,7 @@ describe("catalog sort and filters", () => {
         const c = renderBrowser();
         await flush();
         act(() => chip(c, "PDF")!.click());
-        act(() => chip(c, "English")!.click());
+        act(() => langChip(c, "en")!.click());
         await flush();
         clickButton(c, "Clear");
         await flush();
@@ -123,7 +126,7 @@ describe("catalog sort and filters", () => {
         const c = renderBrowser();
         await flush();
         act(() => chip(c, "CBZ")!.click());
-        act(() => chip(c, "English")!.click());
+        act(() => langChip(c, "en")!.click());
         await flush();
         expect(shownTitles(c)).toHaveLength(0);
         expect(c.querySelector("[data-opds-empty]")!.textContent).toContain("Nothing here yet");
@@ -162,7 +165,7 @@ describe("catalog sort and filters", () => {
         }));
         const c = renderBrowser();
         await flush();
-        act(() => chip(c, "French")!.click());
+        act(() => langChip(c, "fr")!.click());
         await flush();
         expect(shownTitles(c)).toEqual(["Banana"]);
         act(() => (Array.from(c.querySelectorAll("button")).find((b) => b.textContent?.includes("Other")) as HTMLElement).click());
