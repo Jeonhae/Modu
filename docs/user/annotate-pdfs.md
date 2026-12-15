@@ -59,7 +59,7 @@ Choose the Eraser in the annotation panel, then click a highlight, a pen stroke 
 
 ## Can I navigate while drawing?
 
-Yes. While the annotation panel is open, the top bar and panel stay visible instead of auto-hiding. On PDFs and comics the panel's Prev/Next controls and page indicator can turn pages without leaving drawing mode. Reflowable books keep the bottom progress bar visible during drawing mode, and keyboard navigation continues to work. Turning the page, loading a section, resizing/rotating the window, changing layout/zoom/flow or leaving drawing mode cancels any unfinished stroke.
+Yes. While the annotation panel is open, the top bar and panel stay visible instead of auto-hiding. On PDFs the panel's Prev/Next controls and page indicator can turn pages without leaving drawing mode. Reflowable books keep the bottom progress bar visible during drawing mode, and keyboard navigation continues to work. Turning the page, loading a section, resizing/rotating the window, changing layout/zoom/flow or leaving drawing mode cancels any unfinished stroke.
 
 ## Which annotation tools work on which platform?
 
@@ -92,4 +92,4 @@ Theorem does not write marks into the PDF file. The original file is unchanged, 
 
 ## Can I annotate EPUB and other books too?
 
-Yes. EPUB, MOBI, AZW, AZW3, FB2 and RSS articles support highlights in six colours, notes, bookmarks and freehand ink. Reflowable ink is anchored to text, content blocks or the section so it follows font, zoom, window and layout changes; strokes stay with the section where they were drawn. The same top-bar Pen button opens the unified panel there, with Pen, Eraser, colours, widths, Undo/Redo and Done (Highlight and Text are PDF-only). RSS articles use the same ink flow and Ink tab as library books. Pre-paginated (fixed-layout) EPUB is a known limitation and does not support page ink; it stays on the reflow path. See [highlights and notes](highlights-and-notes.md). Format-by-format details are in [supported formats](supported-formats.md).
+Yes. EPUB, MOBI, AZW, AZW3, FB2 and RSS articles support highlights in six colours, notes, bookmarks and freehand ink. Reflowable ink is anchored to text, content blocks or the section so it follows font, zoom, window and layout changes; strokes stay with the section where they were drawn. The same top-bar Pen button opens the unified panel there, with Pen, Eraser, colours, widths, Undo/Redo and Done (Highlight and Text are PDF-only). RSS articles use the same ink flow and Ink tab as library books. Pre-paginated (fixed-layout) EPUB is a known limitation and does not support page ink; it stays on the reflow path. Fixed-layout comic archives (CBZ/CBR) do not support freehand ink yet. See [highlights and notes](highlights-and-notes.md). Format-by-format details are in [supported formats](supported-formats.md).

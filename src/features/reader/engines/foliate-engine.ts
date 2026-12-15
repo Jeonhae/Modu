@@ -212,6 +212,8 @@ export class FoliateEngine {
     private inkOverlayerKeys: WeakMap<object, Set<string>> = new WeakMap();
     private inkOverlayerSignatures: WeakMap<object, Map<string, string>> = new WeakMap();
     private inkRenderedOverlayers: WeakMap<object, RenderedInkOverlayerState> = new WeakMap();
+    /** Last observed pagination/layout signature per loaded section. */
+    private inkPaginationSignatures: Map<number, string> = new Map();
     private inkRefreshFrame: number | null = null;
     private inkTool: FoliateInkTool = "none";
     private inkColor: HighlightColor = INK_DEFAULT_COLOR;
@@ -729,6 +731,18 @@ export class FoliateEngine {
             if (this.inkGesture) {
                 this.cancelActiveInkGesture();
             }
+            const renderer = this.view?.renderer as any;
+            const relocateSectionIndex = typeof detail?.index === 'number'
+                ? detail.index
+                : typeof detail?.section?.current === 'number'
+                    ? detail.section.current
+                    : -1;
+            if (this.shouldInvalidateInkForPagination(relocateSectionIndex, detail)) {
+                // Async font/image reflow can repaginate a section without an
+                // outer resize/setter call; relocate reports the new page
+                // count/layout metrics for the same section.
+                this.invalidateInkLayout();
+            }
             
             let cfi = detail.cfi || '';
             
@@ -743,7 +757,6 @@ export class FoliateEngine {
                 }
             }
             
-            const renderer = this.view?.renderer as any;
             const isPaginator = renderer && typeof renderer.page === 'number' && typeof renderer.pages === 'number' && !renderer.scrolled;
             const isSingleSection = !detail.section || detail.section.total <= 1;
             const sectionIndex = typeof detail.index === 'number' ? detail.index
@@ -1648,6 +1661,7 @@ export class FoliateEngine {
         ) {
             return;
         }
+        this.rememberInkPaginationSignature(sectionIndex);
 
         const doc = content.doc ?? null;
         const offset = computeInkOverlayOffset(inkOverlayContextFor(doc, overlayer));
@@ -1711,6 +1725,64 @@ export class FoliateEngine {
         return data;
     }
 
+    /**
+     * Layout metrics exposed by the foliate paginator for the active section.
+     * Deliberately excludes page position (`page`, `fraction`, `start`) and
+     * the CFI range: page turns and scroll steps within unchanged pagination
+     * must not invalidate ink caches, while a changed page count or viewport/
+     * content size means anchors must be re-resolved.
+     */
+    private readInkPaginationSignature(detail?: any): string | null {
+        const renderer = this.view?.renderer as any;
+        if (!renderer || typeof renderer !== "object") return null;
+        const parts: string[] = [];
+        let hasMetric = false;
+        const pushRounded = (key: string, value: unknown, digits = 2): void => {
+            if (typeof value !== "number" || !Number.isFinite(value)) return;
+            const factor = 10 ** digits;
+            parts.push(`${key}:${Math.round(value * factor) / factor}`);
+            hasMetric = true;
+        };
+        try {
+            parts.push(`scrolled:${renderer.scrolled ? 1 : 0}`);
+            if (typeof renderer.pages === "number" && Number.isFinite(renderer.pages)) {
+                parts.push(`pages:${Math.round(renderer.pages)}`);
+                hasMetric = true;
+            }
+            pushRounded("size", renderer.size);
+            pushRounded("viewSize", renderer.viewSize);
+        } catch {
+            // A renderer without a mounted view can throw from its getters.
+            return null;
+        }
+        if (detail && typeof detail === "object") {
+            pushRounded("detailSize", (detail as { size?: unknown }).size, 4);
+        }
+        return hasMetric ? parts.join("|") : null;
+    }
+
+    private rememberInkPaginationSignature(sectionIndex: number, detail?: any): void {
+        if (!Number.isInteger(sectionIndex) || sectionIndex < 0) return;
+        const signature = this.readInkPaginationSignature(detail);
+        if (signature !== null) {
+            this.inkPaginationSignatures.set(sectionIndex, signature);
+        }
+    }
+
+    private shouldInvalidateInkForPagination(sectionIndex: number, detail?: any): boolean {
+        if (!Number.isInteger(sectionIndex) || sectionIndex < 0) return false;
+        const signature = this.readInkPaginationSignature(detail);
+        if (signature === null) return false;
+        const previous = this.inkPaginationSignatures.get(sectionIndex);
+        if (previous === undefined) {
+            this.inkPaginationSignatures.set(sectionIndex, signature);
+            return false;
+        }
+        if (previous === signature) return false;
+        this.inkPaginationSignatures.set(sectionIndex, signature);
+        return true;
+    }
+
     private refreshLoadedInkSections(force = false): void {
         if (!this.view || !this.book) return;
         for (const content of this.getInkContents()) {
@@ -1767,6 +1839,7 @@ export class FoliateEngine {
         this.inkOverlayerKeys = new WeakMap();
         this.inkOverlayerSignatures = new WeakMap();
         this.inkRenderedOverlayers = new WeakMap();
+        this.inkPaginationSignatures.clear();
     }
 
     private removeInkKeyFromOverlayers(id: string): void {
@@ -3082,6 +3155,7 @@ export class FoliateEngine {
         this.inkOverlayerKeys = new WeakMap();
         this.inkOverlayerSignatures = new WeakMap();
         this.inkRenderedOverlayers = new WeakMap();
+        this.inkPaginationSignatures.clear();
         this.annotationSectionCache.clear();
         this.sectionPageCounts.clear();
         if (this.book && !isBookInModelCache(this.book)) {

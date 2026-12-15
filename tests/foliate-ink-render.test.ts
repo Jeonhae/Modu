@@ -132,11 +132,14 @@ function makeHarness(options: {
         if (options.resolveNavigation) return options.resolveNavigation(target);
         return undefined;
     });
-    const view = {
+    const view = Object.assign(new EventTarget(), {
+        style: { setProperty: vi.fn(), removeProperty: vi.fn() },
         renderer: {
             getContents: () => contents,
             render: vi.fn(),
             setStyles: vi.fn(),
+            setAttribute: vi.fn(),
+            removeAttribute: vi.fn(),
         },
         resolveNavigation,
         resolveCFI: vi.fn(),
@@ -147,10 +150,17 @@ function makeHarness(options: {
         search: vi.fn(() => {
             throw new Error("placeholder text search must not run for ink");
         }),
-    };
+    });
     Object.assign(engine as object, { view, book: {} });
     return { engine, view, contents, resolveNavigation };
 }
+
+const nextFrame = () => new Promise<void>((resolve) => {
+    const raf = typeof requestAnimationFrame === "function"
+        ? requestAnimationFrame
+        : (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0) as unknown as number;
+    raf(() => resolve());
+});
 
 beforeEach(() => {
     document.body.innerHTML = "";
@@ -874,6 +884,131 @@ describe("FoliateEngine ink rendering", () => {
         await engine.goToInkAnnotation(cfiInk);
         expect(view.goTo).toHaveBeenLastCalledWith("epubcfi(/6/2!/4/2,/1:0,/1:1)");
         expect(view.search).not.toHaveBeenCalled();
+    });
+
+    it("re-resolves and redraws ink when relocate reports a pagination change, but not on page turns or scroll steps", async () => {
+        const doc = makeSectionDoc();
+        const p = doc.createElement("p");
+        p.textContent = "alpha beta gamma";
+        doc.body.appendChild(p);
+        mockElementRect(p, { left: 10, top: 20, width: 100, height: 40 });
+        const mock = makeOverlayerMock();
+        const resolveNavigation = vi.fn((target: string) => {
+            if (target === "block-locator") return { index: 1, anchor: () => p };
+            return null;
+        });
+        const { engine, view } = makeHarness({
+            sections: [{ index: 1, doc, overlayer: mock.overlayer }],
+            resolveNavigation,
+        });
+        const renderer = view.renderer as unknown as Record<string, unknown>;
+        renderer.page = 1;
+        renderer.pages = 5;
+        renderer.size = 400;
+        renderer.viewSize = 2000;
+        renderer.scrolled = false;
+        (engine as unknown as { setupEventListeners: () => void }).setupEventListeners();
+
+        const ink = sectionInk("ink-1", 1, [
+            { kind: "block", locator: "block-locator", dx: 5, dy: 5 },
+            { kind: "block", locator: "block-locator", dx: 25, dy: 15 },
+        ]);
+        await engine.addInkAnnotation(ink);
+        expect(mock.addInk).toHaveBeenLastCalledWith(
+            "ink-1",
+            [{ x: 15, y: 25 }, { x: 35, y: 35 }],
+            getHighlightSolidColor("blue"),
+            3,
+        );
+        const generationBefore = engine.getInkLayoutGeneration();
+        const resolutionsBefore = resolveNavigation.mock.calls.length;
+        const addCallsBefore = mock.addInk.mock.calls.length;
+
+        // Ordinary page turns change only the page position; the layout
+        // signature is unchanged and cached anchors must not be recomputed.
+        renderer.page = 2;
+        view.dispatchEvent(new CustomEvent("relocate", {
+            detail: { index: 1, reason: "page", section: { current: 1, total: 3 } },
+        }));
+        expect(engine.getInkLayoutGeneration()).toBe(generationBefore);
+        expect(resolveNavigation.mock.calls.length).toBe(resolutionsBefore);
+        expect(mock.addInk.mock.calls.length).toBe(addCallsBefore);
+
+        renderer.page = 3;
+        view.dispatchEvent(new CustomEvent("relocate", {
+            detail: { index: 1, reason: "page", section: { current: 1, total: 3 } },
+        }));
+        expect(engine.getInkLayoutGeneration()).toBe(generationBefore);
+        expect(mock.addInk.mock.calls.length).toBe(addCallsBefore);
+
+        // Async reflow (fonts/images) repaginates the same section: the page
+        // count changes and relocate is emitted without an outer resize/setter.
+        mockElementRect(p, { left: 100, top: 200, width: 100, height: 40 });
+        renderer.pages = 9;
+        renderer.page = 2;
+        view.dispatchEvent(new CustomEvent("relocate", {
+            detail: { index: 1, reason: "anchor", section: { current: 1, total: 3 } },
+        }));
+        expect(engine.getInkLayoutGeneration()).toBe(generationBefore + 1);
+        expect(resolveNavigation.mock.calls.length).toBeGreaterThan(resolutionsBefore);
+        expect(mock.addInk).toHaveBeenLastCalledWith(
+            "ink-1",
+            [{ x: 105, y: 205 }, { x: 125, y: 215 }],
+            getHighlightSolidColor("blue"),
+            3,
+        );
+        const addCallsAfterReflow = mock.addInk.mock.calls.length;
+        expect(addCallsAfterReflow).toBe(addCallsBefore + 1);
+
+        // Let the scheduled rAF refresh run; the unchanged signature/points
+        // must not thrash another redraw.
+        await nextFrame();
+        expect(mock.addInk.mock.calls.length).toBe(addCallsAfterReflow);
+
+        // Same new pagination followed by another page turn stays cached.
+        renderer.page = 4;
+        view.dispatchEvent(new CustomEvent("relocate", {
+            detail: { index: 1, reason: "page", section: { current: 1, total: 3 } },
+        }));
+        expect(engine.getInkLayoutGeneration()).toBe(generationBefore + 1);
+        expect(mock.addInk.mock.calls.length).toBe(addCallsAfterReflow);
+
+        // Scrolled mode: ordinary scroll steps change only position; a changed
+        // content/viewport size signature invalidates and redraws.
+        renderer.scrolled = true;
+        renderer.viewSize = 2400;
+        renderer.size = 600;
+        view.dispatchEvent(new CustomEvent("relocate", {
+            detail: { index: 1, reason: "scroll", section: { current: 1, total: 3 } },
+        }));
+        const generationAfterScrollSetup = engine.getInkLayoutGeneration();
+        // First scrolled relocate sees a changed mode signature (paged -> scrolled).
+        expect(generationAfterScrollSetup).toBe(generationBefore + 2);
+        const addCallsAfterScrollSetup = mock.addInk.mock.calls.length;
+        // Reflow in scrolled mode changes content height but not scroll offset.
+        mockElementRect(p, { left: 50, top: 100, width: 100, height: 40 });
+        renderer.viewSize = 3600;
+        view.dispatchEvent(new CustomEvent("relocate", {
+            detail: { index: 1, reason: "scroll", section: { current: 1, total: 3 } },
+        }));
+        expect(engine.getInkLayoutGeneration()).toBe(generationAfterScrollSetup + 1);
+        expect(mock.addInk).toHaveBeenLastCalledWith(
+            "ink-1",
+            [{ x: 55, y: 105 }, { x: 75, y: 115 }],
+            getHighlightSolidColor("blue"),
+            3,
+        );
+        const addCallsAfterScrollReflow = mock.addInk.mock.calls.length;
+        expect(addCallsAfterScrollReflow).toBe(addCallsAfterScrollSetup + 1);
+
+        renderer.start = 400;
+        view.dispatchEvent(new CustomEvent("relocate", {
+            detail: { index: 1, reason: "scroll", section: { current: 1, total: 3 } },
+        }));
+        expect(engine.getInkLayoutGeneration()).toBe(generationAfterScrollSetup + 1);
+        expect(mock.addInk.mock.calls.length).toBe(addCallsAfterScrollReflow);
+        await nextFrame();
+        expect(mock.addInk.mock.calls.length).toBe(addCallsAfterScrollReflow);
     });
 
     it("does not render ink on overlayers without ink methods", async () => {

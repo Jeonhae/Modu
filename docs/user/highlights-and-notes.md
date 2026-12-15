@@ -1,8 +1,8 @@
 # Highlights and Notes
 
-Highlight text in six colors, attach notes, save bookmarks, draw freehand in books, PDFs and RSS articles, and share any highlight as an image.
+Highlight text in six colors, attach notes, save bookmarks, draw freehand in reflowable books, PDFs and RSS articles, and share any highlight as an image.
 
-Highlights, notes, bookmarks and freehand ink work in books, PDFs, comics and RSS articles. Everything is stored on your device. To get highlights and notes into another app from the desktop app, see [Markdown export for Obsidian and Logseq](vault-sync.md). Freehand ink is never exported to Markdown.
+Highlights, notes and bookmarks work in books, PDFs, comics and RSS articles. Freehand ink works in reflowable books (EPUB, MOBI, AZW, AZW3, FB2), PDFs and RSS articles; fixed-layout comics (CBZ/CBR) do not support freehand ink yet. Everything is stored on your device. To get highlights and notes into another app from the desktop app, see [Markdown export for Obsidian and Logseq](vault-sync.md). Freehand ink is never exported to Markdown.
 
 ## Highlight text
 
@@ -63,7 +63,7 @@ Bookmarks mark a position. They have no text and no color. They are not written 
 
 ## Draw freehand on books and RSS articles
 
-Reflowable books (EPUB, MOBI, AZW, AZW3, FB2) and RSS articles support freehand ink. Pre-paginated (fixed-layout) EPUB is a known limitation and is not supported for page ink.
+Reflowable books (EPUB, MOBI, AZW, AZW3, FB2) and RSS articles support freehand ink. Pre-paginated (fixed-layout) EPUB is a known limitation and is not supported for page ink. Fixed-layout comic archives (CBZ/CBR) do not support freehand ink yet.
 
 1. Click the **Pen** icon button in the reader top bar. It is icon-only; its tooltip and screen-reader name are Pen. The annotation panel opens with Pen active.
 2. Choose a tool in the panel:
