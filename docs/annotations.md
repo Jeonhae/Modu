@@ -66,7 +66,7 @@ A highlight is one CFI range; the overlayer draws it as per-line rects, so a sen
 
 ### Freehand ink (PDF)
 
-New PDF pen strokes are stored twice: legacy `pdfAnnotationType: "drawing"` + `drawingData` for older clients, and a versioned `ink` page payload with normalized canonical coordinates on the unrotated page. Current builds render the `ink` payload once and transform it through the page's zoom and total rotation (`viewRotation` combines the viewer rotation with the PDF's intrinsic `/Rotate`). Historical records that only have `drawingData` still render from their original layer-local points, so those legacy strokes do not follow page rotation; old clients likewise ignore the canonical `ink` payload and render the dual-written legacy points.
+New PDF pen strokes are stored twice: legacy `pdfAnnotationType: "drawing"` + `drawingData` for older clients, and a versioned `ink` page payload with normalized canonical coordinates on the unrotated page. Current builds render the `ink` payload once and transform it through the page's zoom and total rotation (`viewRotation` combines the viewer rotation with the PDF's intrinsic `/Rotate`). Historical records that only have `drawingData` still render from their original layer-local points, so those legacy strokes do not follow page rotation; old clients likewise ignore the canonical `ink` payload and render the dual-written legacy points. Unsupported or incomplete `ink` payloads fall back to legacy `drawingData` when present, and malformed legacy polylines (including point holes) are skipped rather than splicing distant segments into one stroke.
 
 ### Syncing Annotations Between Engine and Panel
 

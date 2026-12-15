@@ -25,6 +25,7 @@ import { attachmentBytes, listPdfAttachments } from "./pdf-attachments";
 import { clearPrintJob, printPdfDocument, type PrintOptions } from "./pdf-print";
 import { viewRotation } from "./pdf-rotation";
 import { isFastScroll } from "./pdf-render-quality";
+import { groupPdfAnnotationsByPage } from "../lib/pdf-annotation-pages";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import type { Annotation, HighlightColor, PdfZoomMode, SearchResult } from "../../../core/types";
 import { PdfLinkHandlersContext, type PdfLinkHandlers } from "../components/PDFLinkLayer";
@@ -814,15 +815,10 @@ export const PDFJsEngine = memo(forwardRef<PDFJsEngineRef, PDFJsEngineProps>(
             yield "done";
         }, [pdfDocument]);
 
-        const annotationsByPage = useMemo(() => {
-            const grouped = new Map<number, Annotation[]>();
-            for (const annotation of annotations) {
-                if (annotation.pageNumber == null) continue;
-                const arr = grouped.get(annotation.pageNumber);
-                if (arr) arr.push(annotation); else grouped.set(annotation.pageNumber, [annotation]);
-            }
-            return grouped;
-        }, [annotations]);
+        const annotationsByPage = useMemo(
+            () => groupPdfAnnotationsByPage(annotations),
+            [annotations],
+        );
 
         useEffect(() => {
             let cancelled = false;

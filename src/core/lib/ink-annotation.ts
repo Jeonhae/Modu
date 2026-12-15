@@ -30,6 +30,22 @@ export function isTextAnnotation(
   return annotation.type === "highlight" || annotation.type === "note";
 }
 
+/**
+ * The page an annotation belongs to. A supported page-ink payload is the
+ * authoritative identity for ink records (which may omit the legacy top-level
+ * pageNumber or disagree with it); everything else uses the top-level field.
+ */
+export function getAnnotationPageNumber(
+  annotation: Pick<Annotation, "pageNumber" | "ink"> | null | undefined,
+): number | undefined {
+  if (!annotation) return undefined;
+  const ink = annotation.ink;
+  if (ink !== undefined && isSupportedInkPayload(ink) && ink.kind === "page") {
+    return ink.pageNumber;
+  }
+  return annotation.pageNumber;
+}
+
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }

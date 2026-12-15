@@ -6,6 +6,7 @@ import { PDFAnnotationLayer } from "../src/features/reader/components/PDFAnnotat
 import { getHighlightSolidColor } from "../src/core/lib/design-tokens";
 import { INK_WIDTH_VALUES } from "../src/core/lib/ink-annotation";
 import { viewRotation } from "../src/features/reader/engines/pdf-rotation";
+import { groupPdfAnnotationsByPage } from "../src/features/reader/lib/pdf-annotation-pages";
 import type { Annotation, HighlightColor, InkPagePayload } from "../src/core/types";
 
 // @ts-expect-error React 19 act environment flag
@@ -351,6 +352,41 @@ describe("PDFAnnotationLayer pen strokes", () => {
         expect(harness.onAnnotationAdd).not.toHaveBeenCalled();
     });
 
+    it("ignores cancel, leave and lost capture events from non-active pointers during a pen stroke", () => {
+        const harness = renderLayer({ mode: "pen", scale: 1 });
+        const start = harness.toClient(100, 100);
+        const end = harness.toClient(200, 200);
+        dispatchPointer(harness.layer, "pointerdown", { ...start, buttons: 1, pointerId: 1 });
+        dispatchPointer(harness.layer, "pointermove", { ...end, buttons: 1, pointerId: 1 });
+
+        dispatchPointer(harness.layer, "pointercancel", { ...end, buttons: 0, pointerId: 2 });
+        dispatchPointer(harness.layer, "pointerout", {
+            clientX: 0,
+            clientY: 0,
+            pointerId: 2,
+            relatedTarget: document.body,
+        });
+        dispatchPointer(harness.layer, "lostpointercapture", { ...end, buttons: 0, pointerId: 2 });
+        expect(harness.onAnnotationAdd).not.toHaveBeenCalled();
+
+        dispatchPointer(harness.layer, "pointermove", { ...end, buttons: 1, pointerId: 1 });
+        dispatchPointer(harness.layer, "pointerup", { ...end, buttons: 0, pointerId: 1 });
+        expect(harness.onAnnotationAdd).toHaveBeenCalledTimes(1);
+        expect(harness.releasePointerCapture).toHaveBeenCalledWith(1);
+        expect(harness.releasePointerCapture).not.toHaveBeenCalledWith(2);
+    });
+
+    it("discards the unfinished stroke when the active pointer loses capture", () => {
+        const harness = renderLayer({ mode: "pen", scale: 1 });
+        const start = harness.toClient(100, 100);
+        const end = harness.toClient(200, 200);
+        dispatchPointer(harness.layer, "pointerdown", { ...start, buttons: 1, pointerId: 3 });
+        dispatchPointer(harness.layer, "pointermove", { ...end, buttons: 1, pointerId: 3 });
+        dispatchPointer(harness.layer, "lostpointercapture", { ...end, buttons: 0, pointerId: 3 });
+        dispatchPointer(harness.layer, "pointerup", { ...end, buttons: 0, pointerId: 3 });
+        expect(harness.onAnnotationAdd).not.toHaveBeenCalled();
+    });
+
     it("discards the unfinished stroke when the window loses focus", () => {
         const harness = renderLayer({ mode: "pen", scale: 1 });
         const start = harness.toClient(100, 100);
@@ -511,7 +547,7 @@ describe("PDFAnnotationLayer ink rendering", () => {
         expect(path.getAttribute("stroke-width")).toBe("4");
     });
 
-    it("falls back to legacy drawingData when ink is unsupported and skips malformed data", () => {
+    it("falls back to legacy drawingData when ink is unsupported, incomplete, or malformed", () => {
         const unsupported = annotation({
             id: "future-ink",
             type: "note",
@@ -520,6 +556,16 @@ describe("PDFAnnotationLayer ink rendering", () => {
             pdfAnnotationType: "drawing",
             drawingData: JSON.stringify([{ x: 5, y: 6 }, { x: 7, y: 8 }]),
             ink: { version: 99, kind: "page", color: "blue", widthLevel: 2, pageNumber: 1, points: [] } as never,
+            createdAt: new Date("2026-01-01T00:00:00.000Z"),
+        });
+        const incomplete = annotation({
+            id: "incomplete-ink",
+            type: "note",
+            location: "pdf:page:1",
+            pageNumber: 1,
+            pdfAnnotationType: "drawing",
+            drawingData: JSON.stringify([{ x: 15, y: 16 }, { x: 17, y: 18 }]),
+            ink: { version: 1, kind: "page", color: "blue", widthLevel: 2, pageNumber: 1, points: [{ x: 0.5, y: 0.5 }] },
             createdAt: new Date("2026-01-01T00:00:00.000Z"),
         });
         const malformed = annotation({
@@ -531,12 +577,27 @@ describe("PDFAnnotationLayer ink rendering", () => {
             drawingData: "not-json",
             createdAt: new Date("2026-01-01T00:00:00.000Z"),
         });
-        const harness = renderLayer({ annotations: [unsupported, malformed], rotation: 0 });
-        expect(harness.container.querySelectorAll("svg")).toHaveLength(1);
-        expect(pathData(harness.container)).toBe("M 5 6 L 7 8");
+        const harness = renderLayer({ annotations: [unsupported, incomplete, malformed], rotation: 0 });
+        expect(harness.container.querySelectorAll("svg")).toHaveLength(2);
+        const paths = Array.from(harness.container.querySelectorAll("svg path")).map((path) => path.getAttribute("d"));
+        expect(paths).toEqual(["M 5 6 L 7 8", "M 15 16 L 17 18"]);
     });
 
-    it("only renders annotations matching the current page, including ink page identity", () => {
+    it("rejects legacy drawingData with a malformed point hole instead of splicing segments", () => {
+        const holed = annotation({
+            id: "holed",
+            type: "note",
+            location: "pdf:page:1",
+            pageNumber: 1,
+            pdfAnnotationType: "drawing",
+            drawingData: "[{\"x\":10,\"y\":10},null,{\"x\":50,\"y\":50}]",
+            createdAt: new Date("2026-01-01T00:00:00.000Z"),
+        });
+        const harness = renderLayer({ annotations: [holed], rotation: 0 });
+        expect(harness.container.querySelectorAll("svg")).toHaveLength(0);
+    });
+
+    it("only renders annotations matching the current page, including ink-only and differing page identity", () => {
         const pageTwoInk = inkAnnotation([{ x: 0.1, y: 0.1 }, { x: 0.2, y: 0.2 }], {
             id: "ink-page-2",
             pageNumber: 2,
@@ -550,10 +611,48 @@ describe("PDFAnnotationLayer ink rendering", () => {
                 points: [{ x: 0.1, y: 0.1 }, { x: 0.2, y: 0.2 }],
             },
         });
-        const harness = renderLayer({ pageNumber: 1, annotations: [pageTwoInk] });
+        const inkOnly = inkAnnotation([{ x: 0.3, y: 0.3 }, { x: 0.4, y: 0.4 }], {
+            id: "ink-only",
+            location: "pdf:page:2",
+            pageNumber: undefined,
+            ink: {
+                version: 1,
+                kind: "page",
+                color: "green",
+                widthLevel: 2,
+                pageNumber: 2,
+                points: [{ x: 0.3, y: 0.3 }, { x: 0.4, y: 0.4 }],
+            },
+        });
+        const differingTop = inkAnnotation([{ x: 0.5, y: 0.5 }, { x: 0.6, y: 0.6 }], {
+            id: "ink-differing",
+            location: "pdf:page:2",
+            pageNumber: 1,
+            ink: {
+                version: 1,
+                kind: "page",
+                color: "red",
+                widthLevel: 2,
+                pageNumber: 2,
+                points: [{ x: 0.5, y: 0.5 }, { x: 0.6, y: 0.6 }],
+            },
+        });
+        const unresolved = annotation({
+            id: "unresolved",
+            type: "note",
+            location: "pdf:page:unknown",
+            createdAt: new Date("2026-01-01T00:00:00.000Z"),
+        });
+
+        const grouped = groupPdfAnnotationsByPage([pageTwoInk, inkOnly, differingTop, unresolved]);
+        expect(grouped.get(1)).toBeUndefined();
+        expect(grouped.get(2)?.map((item) => item.id)).toEqual(["ink-page-2", "ink-only", "ink-differing"]);
+        expect(grouped.size).toBe(1);
+
+        const harness = renderLayer({ pageNumber: 1, annotations: [pageTwoInk, inkOnly, differingTop, unresolved] });
         expect(harness.container.querySelectorAll("svg")).toHaveLength(0);
         harness.rerender({ pageNumber: 2 });
-        expect(harness.container.querySelectorAll("svg")).toHaveLength(1);
+        expect(harness.container.querySelectorAll("svg")).toHaveLength(3);
     });
 
     it("keeps highlight and text-note rendering unchanged alongside ink", () => {
@@ -719,6 +818,126 @@ describe("PDFAnnotationLayer eraser", () => {
         expect(harness.onAnnotationRemove).toHaveBeenCalledWith("ink-1");
         dispatchPointer(harness.layer, "pointerup", { ...harness.toClient(67, 120), buttons: 0, pointerId: 21 });
         expect(harness.onAnnotationAdd).not.toHaveBeenCalled();
+    });
+
+    it("ignores a second eraser pointerdown and non-active pointer moves", () => {
+        const highlightA = annotation({
+            id: "hl-a",
+            type: "highlight",
+            location: "pdf:page:1",
+            pageNumber: 1,
+            pdfAnnotationType: "highlight",
+            rect: { x: 20, y: 20, width: 40, height: 20 },
+            createdAt: new Date("2026-01-01T00:00:00.000Z"),
+        });
+        const highlightB = annotation({
+            id: "hl-b",
+            type: "highlight",
+            location: "pdf:page:1",
+            pageNumber: 1,
+            pdfAnnotationType: "highlight",
+            rect: { x: 200, y: 200, width: 40, height: 20 },
+            createdAt: new Date("2026-01-01T00:00:00.000Z"),
+        });
+        const harness = renderLayer({ annotations: [highlightA, highlightB], mode: "erase" });
+        dispatchPointer(harness.layer, "pointerdown", { ...harness.toClient(30, 30), buttons: 1, pointerId: 41 });
+        expect(harness.onAnnotationRemove).toHaveBeenLastCalledWith("hl-a");
+        expect(harness.setPointerCapture).toHaveBeenCalledTimes(1);
+
+        dispatchPointer(harness.layer, "pointerdown", { ...harness.toClient(210, 210), buttons: 1, pointerId: 42 });
+        expect(harness.onAnnotationRemove).toHaveBeenCalledTimes(1);
+        expect(harness.setPointerCapture).toHaveBeenCalledTimes(1);
+        expect(harness.setPointerCapture).not.toHaveBeenCalledWith(42);
+
+        // A move from the non-active pointer cannot erase, even over a mark.
+        dispatchPointer(harness.layer, "pointermove", { ...harness.toClient(210, 210), buttons: 1, pointerId: 42 });
+        expect(harness.onAnnotationRemove).toHaveBeenCalledTimes(1);
+
+        // The active pointer still erases during the same captured drag.
+        dispatchPointer(harness.layer, "pointermove", { ...harness.toClient(210, 210), buttons: 1, pointerId: 41 });
+        expect(harness.onAnnotationRemove).toHaveBeenLastCalledWith("hl-b");
+        dispatchPointer(harness.layer, "pointerup", { ...harness.toClient(210, 210), buttons: 0, pointerId: 41 });
+        expect(harness.releasePointerCapture).toHaveBeenCalledWith(41);
+    });
+
+    it("ignores eraser pointer moves after pointerup or pointercancel clears the active pointer", () => {
+        const highlight = annotation({
+            id: "hl",
+            type: "highlight",
+            location: "pdf:page:1",
+            pageNumber: 1,
+            pdfAnnotationType: "highlight",
+            rect: { x: 20, y: 20, width: 40, height: 20 },
+            createdAt: new Date("2026-01-01T00:00:00.000Z"),
+        });
+        const harness = renderLayer({ annotations: [highlight], mode: "erase" });
+        dispatchPointer(harness.layer, "pointerdown", { ...harness.toClient(300, 300), buttons: 1, pointerId: 50 });
+        expect(harness.onAnnotationRemove).not.toHaveBeenCalled();
+        dispatchPointer(harness.layer, "pointerup", { ...harness.toClient(300, 300), buttons: 0, pointerId: 50 });
+        dispatchPointer(harness.layer, "pointermove", { ...harness.toClient(30, 30), buttons: 1, pointerId: 50 });
+        expect(harness.onAnnotationRemove).not.toHaveBeenCalled();
+
+        dispatchPointer(harness.layer, "pointerdown", { ...harness.toClient(300, 300), buttons: 1, pointerId: 51 });
+        dispatchPointer(harness.layer, "pointercancel", { ...harness.toClient(300, 300), buttons: 0, pointerId: 51 });
+        dispatchPointer(harness.layer, "pointermove", { ...harness.toClient(30, 30), buttons: 1, pointerId: 51 });
+        expect(harness.onAnnotationRemove).not.toHaveBeenCalled();
+        expect(harness.onAnnotationAdd).not.toHaveBeenCalled();
+    });
+
+    it("applies ink width tolerance to an eraser move captured outside the page boundary", () => {
+        const edgeInk = inkAnnotation([{ x: 0.01, y: 0.2 }, { x: 0.01, y: 0.8 }], {
+            ink: {
+                version: 1,
+                kind: "page",
+                color: "blue",
+                widthLevel: 3,
+                pageNumber: 1,
+                points: [{ x: 0.01, y: 0.2 }, { x: 0.01, y: 0.8 }],
+            },
+        });
+        const harness = renderLayer({ annotations: [edgeInk], mode: "erase" });
+        // Display stroke sits at x = 6 (600 * 0.01), y = 160..640.
+        dispatchPointer(harness.layer, "pointerdown", { ...harness.toClient(100, 100), buttons: 1, pointerId: 61 });
+        expect(harness.onAnnotationRemove).not.toHaveBeenCalled();
+        // Pointer moves left of the page boundary (local x = -2); distance to the
+        // stroke is 8px, inside widthLevel 3's 5px + 4px tolerance.
+        dispatchPointer(harness.layer, "pointermove", { ...harness.toClient(-2, 400), buttons: 1, pointerId: 61 });
+        expect(harness.onAnnotationRemove).toHaveBeenCalledWith("ink-1");
+        dispatchPointer(harness.layer, "pointerup", { ...harness.toClient(-2, 400), buttons: 0, pointerId: 61 });
+        expect(harness.onAnnotationAdd).not.toHaveBeenCalled();
+    });
+
+    it("clears eraser capture on mode change and blur without blocking a later pen stroke", () => {
+        const highlight = annotation({
+            id: "hl",
+            type: "highlight",
+            location: "pdf:page:1",
+            pageNumber: 1,
+            pdfAnnotationType: "highlight",
+            rect: { x: 20, y: 20, width: 40, height: 20 },
+            createdAt: new Date("2026-01-01T00:00:00.000Z"),
+        });
+        const harness = renderLayer({ annotations: [highlight], mode: "erase" });
+        dispatchPointer(harness.layer, "pointerdown", { ...harness.toClient(300, 300), buttons: 1, pointerId: 70 });
+        harness.rerender({ mode: "pen" });
+        expect(harness.releasePointerCapture).toHaveBeenCalledWith(70);
+        harness.rerender({ mode: "erase" });
+        dispatchPointer(harness.layer, "pointermove", { ...harness.toClient(30, 30), buttons: 1, pointerId: 70 });
+        expect(harness.onAnnotationRemove).not.toHaveBeenCalled();
+
+        dispatchPointer(harness.layer, "pointerdown", { ...harness.toClient(300, 300), buttons: 1, pointerId: 71 });
+        act(() => { window.dispatchEvent(new Event("blur")); });
+        expect(harness.releasePointerCapture).toHaveBeenCalledWith(71);
+        dispatchPointer(harness.layer, "pointermove", { ...harness.toClient(30, 30), buttons: 1, pointerId: 71 });
+        expect(harness.onAnnotationRemove).not.toHaveBeenCalled();
+
+        harness.rerender({ mode: "pen" });
+        const start = harness.toClient(100, 100);
+        const end = harness.toClient(200, 200);
+        dispatchPointer(harness.layer, "pointerdown", { ...start, buttons: 1, pointerId: 72 });
+        dispatchPointer(harness.layer, "pointermove", { ...end, buttons: 1, pointerId: 72 });
+        dispatchPointer(harness.layer, "pointerup", { ...end, buttons: 0, pointerId: 72 });
+        expect(harness.onAnnotationAdd).toHaveBeenCalledTimes(1);
     });
 
     it("erases a single highlight on click and cancels eraser capture on pointercancel without adding ink", () => {

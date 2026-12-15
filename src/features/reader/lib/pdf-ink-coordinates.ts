@@ -55,7 +55,6 @@ export function rotatedViewportSize(page: PageSize, rotation: number): ViewportS
 /** Convert canonical unrotated page coordinates [0..1] to display coordinates. */
 export function canonicalPointToDisplay(
     point: Point,
-    _page: PageSize,
     viewport: ViewportSize,
     rotation: number,
 ): Point {
@@ -77,7 +76,6 @@ export function canonicalPointToDisplay(
 /** Convert display coordinates for the current rotation to canonical page [0..1]. */
 export function displayPointToCanonical(
     point: Point,
-    _page: PageSize,
     viewport: ViewportSize,
     rotation: number,
 ): Point {
@@ -112,7 +110,12 @@ export function clampCanonicalPoint(point: Point): Point {
     return { x: clamp(point.x), y: clamp(point.y) };
 }
 
-/** Parse legacy PDF drawingData, preserving valid points (best-effort). */
+/**
+ * Parse legacy PDF drawingData. A record with any malformed point is rejected
+ * as a whole so filtering holes can never splice distant path segments into a
+ * misleading straight line. Legacy points remain in their original layer-local
+ * coordinates (never rotation-corrected).
+ */
 export function parseLegacyPdfDrawingPoints(drawingData: string | null | undefined): Point[] {
     if (typeof drawingData !== "string" || drawingData.trim().length === 0) {
         return [];
@@ -129,34 +132,14 @@ export function parseLegacyPdfDrawingPoints(drawingData: string | null | undefin
     const points: Point[] = [];
     for (const item of parsed) {
         if (!item || typeof item !== "object") {
-            continue;
+            return [];
         }
         const point = item as Record<string, unknown>;
-        if (typeof point.x === "number" && Number.isFinite(point.x)
-            && typeof point.y === "number" && Number.isFinite(point.y)) {
-            points.push({ x: point.x, y: point.y });
+        if (typeof point.x !== "number" || !Number.isFinite(point.x)
+            || typeof point.y !== "number" || !Number.isFinite(point.y)) {
+            return [];
         }
+        points.push({ x: point.x, y: point.y });
     }
     return points;
-}
-
-/**
- * Legacy drawings stored layer-local points at the zoom scale they were drawn
- * at. Best-effort normalization for consumers that know the saved CSS viewport.
- * Note the historical limitation: those points were never rotation-corrected.
- */
-export function legacyPdfDrawingToPagePoints(
-    drawingData: string,
-    scale: number,
-    viewportWidth: number,
-    viewportHeight: number,
-): Point[] {
-    const points = parseLegacyPdfDrawingPoints(drawingData);
-    const safeScale = Number.isFinite(scale) ? scale : 1;
-    const width = Number.isFinite(viewportWidth) ? Math.max(1, viewportWidth) : 1;
-    const height = Number.isFinite(viewportHeight) ? Math.max(1, viewportHeight) : 1;
-    return points.map((point) => ({
-        x: (point.x * safeScale) / width,
-        y: (point.y * safeScale) / height,
-    }));
 }

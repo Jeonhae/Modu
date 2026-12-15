@@ -5,13 +5,14 @@ import {
 } from "../../../core/lib/design-tokens";
 import {
     INK_WIDTH_VALUES,
+    getAnnotationPageNumber,
     getInkColor,
     getInkWidthLevel,
     isInkAnnotation,
     isSupportedInkPayload,
 } from "../../../core/lib/ink-annotation";
 import { cn } from "../../../core/lib/utils";
-import type { Annotation, HighlightColor } from "../../../core/types";
+import type { Annotation, HighlightColor, InkPagePayload } from "../../../core/types";
 import { viewRotation } from "../engines/pdf-rotation";
 import {
     canonicalPointToDisplay,
@@ -56,13 +57,6 @@ interface PDFAnnotationLayerProps {
     onAnnotationRemove: (id: string) => void;
 }
 
-function getAnnotationPageNumber(annotation: Annotation): number | undefined {
-    if (annotation.ink !== undefined && isSupportedInkPayload(annotation.ink) && annotation.ink.kind === "page") {
-        return annotation.ink.pageNumber;
-    }
-    return annotation.pageNumber;
-}
-
 function setPointerCaptureSafe(element: Element | null | undefined, pointerId: number): void {
     if (!element || typeof element.setPointerCapture !== "function") {
         return;
@@ -89,6 +83,19 @@ function buildSvgPathData(points: Point[]): string {
     return points
         .map((point, index) => `${index === 0 ? "M" : "L"} ${point.x} ${point.y}`)
         .join(" ");
+}
+
+/**
+ * Canonical page ink is only renderable with a complete stroke (at least two
+ * points). Incomplete/malformed supported payloads fall back to legacy
+ * drawingData when present instead of silently hiding the legacy stroke.
+ */
+function getRenderablePageInk(annotation: Annotation): InkPagePayload | null {
+    const ink = annotation.ink;
+    if (ink === undefined || !isSupportedInkPayload(ink) || ink.kind !== "page" || ink.points.length < 2) {
+        return null;
+    }
+    return ink;
 }
 
 const PDF_HIGHLIGHT_COLORS: Record<HighlightColor, string> = HIGHLIGHT_COLORS;
@@ -291,7 +298,7 @@ export function PDFAnnotationLayer({
     }, [clearTempCanvas]);
 
     const startDrawing = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-        if (activePointerIdRef.current !== null) {
+        if (activePointerIdRef.current !== null || eraserPointerIdRef.current !== null) {
             return;
         }
         const localPoint = getLocalPoint(event);
@@ -349,7 +356,7 @@ export function PDFAnnotationLayer({
         }
 
         const canonicalPoints = path.map((point) => (
-            clampCanonicalPoint(displayPointToCanonical(point, pageSize, pageViewport, effectiveRotation))
+            clampCanonicalPoint(displayPointToCanonical(point, pageViewport, effectiveRotation))
         ));
         if (canonicalPoints.length <= 1) {
             return;
@@ -379,7 +386,6 @@ export function PDFAnnotationLayer({
         effectiveRotation,
         onAnnotationAdd,
         pageNumber,
-        pageSize,
         pageViewport,
         penColor,
         penWidth,
@@ -395,8 +401,8 @@ export function PDFAnnotationLayer({
     }, []);
 
     const canonicalPageToDisplayPoints = useCallback((points: Array<{ x: number; y: number }>): Point[] => (
-        points.map((point) => canonicalPointToDisplay(point, pageSize, pageViewport, effectiveRotation))
-    ), [effectiveRotation, pageSize, pageViewport]);
+        points.map((point) => canonicalPointToDisplay(point, pageViewport, effectiveRotation))
+    ), [effectiveRotation, pageViewport]);
 
     // Mode/rotation/layout changes discard any unfinished stroke or eraser drag.
     useEffect(() => {
@@ -531,16 +537,14 @@ export function PDFAnnotationLayer({
                 }
             }
 
-            if (annotation.ink !== undefined && isSupportedInkPayload(annotation.ink)) {
-                const ink = annotation.ink;
-                if (ink.kind === "page" && ink.points.length >= 2) {
-                    const displayPoints = canonicalPageToDisplayPoints(ink.points);
-                    const strokeWidth = INK_WIDTH_VALUES[ink.widthLevel];
-                    const tolerance = Math.max(strokeWidth + 4, 8 / Math.max(scale, 0.01));
-                    if (isPointNearPolyline(point, displayPoints, tolerance)) {
-                        onAnnotationRemove(annotation.id);
-                        return;
-                    }
+            const pageInk = getRenderablePageInk(annotation);
+            if (pageInk) {
+                const displayPoints = canonicalPageToDisplayPoints(pageInk.points);
+                const strokeWidth = INK_WIDTH_VALUES[pageInk.widthLevel];
+                const tolerance = Math.max(strokeWidth + 4, 8 / Math.max(scale, 0.01));
+                if (isPointNearPolyline(point, displayPoints, tolerance)) {
+                    onAnnotationRemove(annotation.id);
+                    return;
                 }
                 continue;
             }
@@ -725,6 +729,9 @@ export function PDFAnnotationLayer({
         if (mode === "erase") {
             event.preventDefault();
             event.stopPropagation();
+            if (eraserPointerIdRef.current !== null || activePointerIdRef.current !== null) {
+                return;
+            }
             const localPoint = getLocalPoint(event);
             if (!localPoint) {
                 return;
@@ -744,7 +751,7 @@ export function PDFAnnotationLayer({
         }
 
         if (mode === "erase") {
-            if (eraserPointerIdRef.current !== null && eraserPointerIdRef.current !== event.pointerId) {
+            if (eraserPointerIdRef.current === null || eraserPointerIdRef.current !== event.pointerId) {
                 return;
             }
             if ((event.buttons & 1) !== 1) {
@@ -778,22 +785,30 @@ export function PDFAnnotationLayer({
 
     const handleLayerPointerCancel = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
         if (mode === "pen") {
+            if (activePointerIdRef.current === null || activePointerIdRef.current !== event.pointerId) {
+                return;
+            }
             event.preventDefault();
             event.stopPropagation();
             cancelDrawing();
             return;
         }
         if (mode === "erase") {
+            if (eraserPointerIdRef.current !== event.pointerId) {
+                return;
+            }
             event.preventDefault();
             event.stopPropagation();
-            if (eraserPointerIdRef.current === event.pointerId) {
-                releaseEraserPointer(event.currentTarget);
-            }
+            releaseEraserPointer(event.currentTarget);
         }
     }, [cancelDrawing, mode, releaseEraserPointer]);
 
     const handleLayerPointerLeave = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-        if (mode !== "pen" || activePointerIdRef.current === null) {
+        if (
+            mode !== "pen"
+            || activePointerIdRef.current === null
+            || activePointerIdRef.current !== event.pointerId
+        ) {
             return;
         }
         event.preventDefault();
@@ -803,9 +818,10 @@ export function PDFAnnotationLayer({
 
     const handleLayerLostPointerCapture = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
         if (mode === "pen") {
-            if (activePointerIdRef.current === event.pointerId) {
-                cancelDrawing();
+            if (activePointerIdRef.current === null || activePointerIdRef.current !== event.pointerId) {
+                return;
             }
+            cancelDrawing();
             return;
         }
         if (mode === "erase" && eraserPointerIdRef.current === event.pointerId) {
@@ -861,15 +877,11 @@ export function PDFAnnotationLayer({
             />
 
             {pageAnnotations.map((annotation) => {
-                if (annotation.ink !== undefined && isSupportedInkPayload(annotation.ink)) {
-                    const ink = annotation.ink;
-                    if (ink.kind !== "page" || ink.points.length < 2) {
-                        return null;
-                    }
-                    const displayPoints = ink.points.map((point) => {
+                const pageInk = getRenderablePageInk(annotation);
+                if (pageInk) {
+                    const displayPoints = pageInk.points.map((point) => {
                         const localPoint = canonicalPointToDisplay(
                             point,
-                            pageSize,
                             pageViewport,
                             effectiveRotation,
                         );
