@@ -101,6 +101,7 @@ export const AnnotationSchema = z.object({
     strokeWidth: z.number().optional(),
     chapterTitle: z.string().optional(),
     chapterIndex: z.number().int().nonnegative().optional(),
+    // Loose on purpose: unknown/newer ink payload versions must round-trip through sync untouched.
     ink: z.unknown().optional(),
 }).passthrough();
 

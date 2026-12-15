@@ -13,7 +13,8 @@ export const INK_WIDTH_VALUES: Record<InkWidthLevel, number> = { 1: 1.5, 2: 3, 3
 export function isLegacyPdfDrawing(
   annotation: Pick<Annotation, "pdfAnnotationType" | "drawingData"> | null | undefined,
 ): boolean {
-  return annotation?.pdfAnnotationType === "drawing" && typeof annotation.drawingData === "string";
+  // Classify by type alone so malformed/missing drawingData still skips text-note rendering.
+  return annotation?.pdfAnnotationType === "drawing";
 }
 
 export function isInkAnnotation(
@@ -29,6 +30,39 @@ export function isTextAnnotation(
   return annotation.type === "highlight" || annotation.type === "note";
 }
 
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function isNonNegativeInteger(value: unknown): value is number {
+  return isFiniteNumber(value) && Number.isInteger(value) && value >= 0;
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return isFiniteNumber(value) && Number.isInteger(value) && value > 0;
+}
+
+function isReflowPoint(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  const point = value as Record<string, unknown>;
+  if (point.kind === "text") {
+    return typeof point.cfi === "string" && isFiniteNumber(point.dx) && isFiniteNumber(point.dy);
+  }
+  if (point.kind === "block") {
+    return typeof point.locator === "string" && isFiniteNumber(point.dx) && isFiniteNumber(point.dy);
+  }
+  if (point.kind === "section") {
+    return isFiniteNumber(point.fx) && isFiniteNumber(point.fy);
+  }
+  return false;
+}
+
+function isPagePoint(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  const point = value as Record<string, unknown>;
+  return isFiniteNumber(point.x) && isFiniteNumber(point.y);
+}
+
 export function isSupportedInkPayload(value: unknown): value is InkPayload {
   if (!value || typeof value !== "object") return false;
   const payload = value as Record<string, unknown>;
@@ -39,27 +73,24 @@ export function isSupportedInkPayload(value: unknown): value is InkPayload {
   if (payload.widthLevel !== 1 && payload.widthLevel !== 2 && payload.widthLevel !== 3) return false;
   if (!Array.isArray(payload.points)) return false;
   if (payload.kind === "page") {
-    return typeof payload.pageNumber === "number" && payload.pageNumber > 0
-      && payload.points.every((p) => {
-        const point = p as { x?: unknown; y?: unknown };
-        return typeof point?.x === "number" && typeof point?.y === "number";
-      });
+    return isPositiveInteger(payload.pageNumber) && payload.points.every(isPagePoint);
   }
-  return typeof payload.sectionIndex === "number" && payload.sectionIndex >= 0;
+  return isNonNegativeInteger(payload.sectionIndex) && payload.points.every(isReflowPoint);
 }
 
 export function getInkColor(
   annotation: Pick<Annotation, "ink" | "color" | "pdfAnnotationType" | "drawingData">,
 ): HighlightColor {
   if (annotation.ink && isSupportedInkPayload(annotation.ink)) return annotation.ink.color;
-  return annotation.color ?? "blue";
+  return annotation.color ?? INK_DEFAULT_COLOR;
 }
 
 export function getInkWidthLevel(
   annotation: Pick<Annotation, "ink" | "strokeWidth" | "pdfAnnotationType" | "drawingData">,
 ): InkWidthLevel {
   if (annotation.ink && isSupportedInkPayload(annotation.ink)) return annotation.ink.widthLevel;
-  const width = annotation.strokeWidth ?? 2;
+  const width = annotation.strokeWidth ?? INK_WIDTH_VALUES[INK_DEFAULT_WIDTH];
+  // Legacy PDF stroke widths map to the three ink width levels: <=2 thin, <=3.5 medium, thicker heavy.
   if (width <= 2) return 1;
   if (width <= 3.5) return 2;
   return 3;
