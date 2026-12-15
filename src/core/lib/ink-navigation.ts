@@ -24,8 +24,12 @@ export function getInkLocationTarget(annotation: Annotation): InkNavigationTarge
     if (first?.kind === "block") return { kind: "cfi", cfi: first.locator };
     return { kind: "section", sectionIndex: ink.sectionIndex };
   }
-  if (annotation.pdfAnnotationType === "drawing" && isLegacyPageNumber(annotation.pageNumber)) {
-    return { kind: "page", pageNumber: annotation.pageNumber };
+  if (annotation.pdfAnnotationType === "drawing") {
+    // Legacy drawings are ink too: only a usable page number can navigate them.
+    if (isLegacyPageNumber(annotation.pageNumber)) {
+      return { kind: "page", pageNumber: annotation.pageNumber };
+    }
+    return { kind: "unknown" };
   }
   if (annotation.location?.startsWith("epubcfi(")) {
     return { kind: "cfi", cfi: annotation.location };

@@ -118,6 +118,45 @@ describe("dedicated ink navigation", () => {
     expect(
       getInkLocationTarget({ ...base, location: "1", pdfAnnotationType: "drawing", pageNumber: NaN } as never),
     ).toEqual({ kind: "unknown" });
+    expect(
+      getInkLocationTarget({ ...base, location: "1", pdfAnnotationType: "drawing", pageNumber: -1 } as never),
+    ).toEqual({ kind: "unknown" });
+    expect(
+      getInkLocationTarget({ ...base, location: "1", pdfAnnotationType: "drawing", pageNumber: 1.5 } as never),
+    ).toEqual({ kind: "unknown" });
+    expect(
+      getInkLocationTarget({ ...base, location: "1", pdfAnnotationType: "drawing", pageNumber: Infinity } as never),
+    ).toEqual({ kind: "unknown" });
+  });
+
+  it("never falls back to CFI for legacy PDF drawings without a usable pageNumber", () => {
+    expect(
+      getInkLocationTarget({ ...base, location: "epubcfi(/6/2)", pdfAnnotationType: "drawing" } as never),
+    ).toEqual({ kind: "unknown" });
+    expect(
+      getInkLocationTarget({
+        ...base,
+        location: "epubcfi(/6/2)",
+        pdfAnnotationType: "drawing",
+        pageNumber: 0,
+      } as never),
+    ).toEqual({ kind: "unknown" });
+    expect(
+      getInkLocationTarget({
+        ...base,
+        location: "epubcfi(/6/2)",
+        pdfAnnotationType: "drawing",
+        pageNumber: NaN,
+      } as never),
+    ).toEqual({ kind: "unknown" });
+    expect(
+      getInkLocationTarget({
+        ...base,
+        location: "epubcfi(/6/2)",
+        pdfAnnotationType: "drawing",
+        pageNumber: 1.5,
+      } as never),
+    ).toEqual({ kind: "unknown" });
   });
 
   it("keeps legacies for non-ink annotations", () => {
