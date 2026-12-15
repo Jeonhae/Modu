@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InkPointAnchor } from "../src/core/types";
+import * as CFI from "../src/features/reader/foliate-js-runtime/epubcfi.js";
 import {
     blockAnchorForPoint,
+    createInkAnchorCache,
     createInkPointAnchor,
     makeReflowAnchor,
     makeTextAnchor,
@@ -125,7 +127,9 @@ describe("resolveReflowPoint", () => {
             dx: 2,
             dy: -1,
         };
-        expect(resolveReflowPoint(resolved)).toEqual({ x: 102, y: 49 });
+        const point = resolveReflowPoint(resolved);
+        expect(point).not.toBeNull();
+        expect(point).toEqual({ x: 102, y: 49 });
     });
 
     it("resolves block and section fallback anchors", () => {
@@ -411,7 +415,11 @@ describe("blockAnchorForPoint", () => {
     });
 
     it("matches every supported block tag", () => {
-        const tags = ["p", "li", "blockquote", "figure", "img", "div", "section"];
+        const tags = [
+            "p", "li", "blockquote", "figure", "figcaption", "img", "picture",
+            "div", "section", "article", "aside", "pre", "table", "td", "th",
+            "h1", "h2", "h3", "h4", "h5", "h6", "svg", "canvas",
+        ];
         for (const tag of tags) {
             const element = document.createElement(tag);
             document.body.appendChild(element);
@@ -468,6 +476,57 @@ describe("blockAnchorForPoint", () => {
             dy: 5,
         });
         expect(selected).toBe(second);
+    });
+
+    it("caches nearest-block measurements across points in one layout generation", () => {
+        const first = document.createElement("p");
+        const second = document.createElement("p");
+        first.textContent = "first";
+        second.textContent = "second";
+        document.body.append(first, second);
+        const firstRect = vi.fn(() => domRect({ left: 0, top: 0, width: 100, height: 20 }));
+        const secondRect = vi.fn(() => domRect({ left: 0, top: 100, width: 100, height: 20 }));
+        Object.defineProperty(first, "getBoundingClientRect", { configurable: true, value: firstRect });
+        Object.defineProperty(second, "getBoundingClientRect", { configurable: true, value: secondRect });
+        setDocumentMethod("elementsFromPoint", vi.fn(() => [document.body]));
+        const view = { getCFI: vi.fn(() => "cfi-nearest") };
+        const cache = createInkAnchorCache(1);
+
+        expect(blockAnchorForPoint(document, view, 0, { x: 10, y: 105 }, cache)).toEqual({
+            kind: "block",
+            locator: "cfi-nearest",
+            dx: 10,
+            dy: 5,
+        });
+        expect(blockAnchorForPoint(document, view, 0, { x: 20, y: 10 }, cache)).toEqual({
+            kind: "block",
+            locator: "cfi-nearest",
+            dx: 20,
+            dy: 10,
+        });
+        expect(blockAnchorForPoint(document, view, 0, { x: 30, y: 110 }, cache)).toEqual({
+            kind: "block",
+            locator: "cfi-nearest",
+            dx: 30,
+            dy: 10,
+        });
+        expect(firstRect).toHaveBeenCalledTimes(1);
+        expect(secondRect).toHaveBeenCalledTimes(1);
+
+        cache.generation = 2;
+        expect(blockAnchorForPoint(document, view, 0, { x: 30, y: 110 }, cache)).toEqual({
+            kind: "block",
+            locator: "cfi-nearest",
+            dx: 30,
+            dy: 10,
+        });
+        expect(firstRect).toHaveBeenCalledTimes(2);
+        expect(secondRect).toHaveBeenCalledTimes(2);
+
+        cache.clear();
+        blockAnchorForPoint(document, view, 0, { x: 30, y: 110 }, cache);
+        expect(firstRect).toHaveBeenCalledTimes(3);
+        expect(secondRect).toHaveBeenCalledTimes(3);
     });
 
     it("returns null for missing/invalid blocks, rects, CFIs, or non-finite points", () => {
@@ -583,6 +642,36 @@ describe("makeReflowAnchor / createInkPointAnchor fallback hierarchy", () => {
 
         const anchor = createInkPointAnchor(document, view, 2, { x: 25, y: 45 }, box);
         expect(anchor).toEqual({ kind: "block", locator: "cfi-block", dx: 5, dy: 5 });
+    });
+
+    it("reuses a cache across createInkPointAnchor points in one stroke", () => {
+        const first = document.createElement("p");
+        const second = document.createElement("p");
+        first.textContent = "first";
+        second.textContent = "second";
+        document.body.append(first, second);
+        const firstRect = vi.fn(() => domRect({ left: 0, top: 0, width: 100, height: 20 }));
+        const secondRect = vi.fn(() => domRect({ left: 0, top: 100, width: 100, height: 20 }));
+        Object.defineProperty(first, "getBoundingClientRect", { configurable: true, value: firstRect });
+        Object.defineProperty(second, "getBoundingClientRect", { configurable: true, value: secondRect });
+        setDocumentMethod("elementsFromPoint", vi.fn(() => [document.body]));
+        const view = { getCFI: vi.fn(() => "cfi-block") };
+        const cache = createInkAnchorCache();
+
+        expect(createInkPointAnchor(document, view, 0, { x: 10, y: 105 }, box, cache)).toEqual({
+            kind: "block",
+            locator: "cfi-block",
+            dx: 10,
+            dy: 5,
+        });
+        expect(createInkPointAnchor(document, view, 0, { x: 20, y: 10 }, box, cache)).toEqual({
+            kind: "block",
+            locator: "cfi-block",
+            dx: 20,
+            dy: 10,
+        });
+        expect(firstRect).toHaveBeenCalledTimes(1);
+        expect(secondRect).toHaveBeenCalledTimes(1);
     });
 
     it("falls back to the section when text and block anchors both fail", () => {
@@ -786,6 +875,90 @@ describe("resolveStoredAnchor / resolveInkPointAnchor", () => {
             .toEqual({ x: 41, y: 62 });
     });
 
+    it("rejects an indexed CFI when sectionIndex is omitted and the context document is unproven", () => {
+        const otherDoc = document.implementation.createHTMLDocument("other");
+        const fake = fakeRange({ left: 40, top: 60, width: 10, height: 12 });
+        const anchor: InkPointAnchor = { kind: "text", cfi: "cfi-cross", dx: 1, dy: 2 };
+
+        const anchorFn = vi.fn(() => fake);
+        const view: ReflowAnchorView = {
+            resolveNavigation: vi.fn(() => ({ index: 1, anchor: anchorFn })),
+        };
+        expect(resolveStoredAnchor(anchor, { view, doc: document, sectionBox })).toBeNull();
+        expect(anchorFn).not.toHaveBeenCalled();
+
+        expect(resolveStoredAnchor(anchor, {
+            view,
+            doc: document,
+            sectionIndex: 1,
+            sectionBox,
+        })).toEqual({ x: 41, y: 62 });
+        expect(anchorFn).toHaveBeenCalledWith(document);
+
+        anchorFn.mockClear();
+        const getDocument = vi.fn((index: number) => (index === 1 ? otherDoc : null));
+        expect(resolveStoredAnchor(anchor, {
+            view,
+            doc: document,
+            getDocument,
+            sectionBox,
+        })).toEqual({ x: 41, y: 62 });
+        expect(getDocument).toHaveBeenCalledWith(1);
+        expect(anchorFn).toHaveBeenCalledWith(otherDoc);
+    });
+
+    it("round-trips character and collapsed CFIs through real epubcfi fromRange/toRange", () => {
+        const { textNode } = makeTextFixture("Hello");
+        setCaretPosition(textNode, 2);
+        const glyphRect = { left: 100, top: 50, width: 8, height: 16 };
+        rangeRectResolver = (range) => (
+            range.startContainer === textNode
+            && range.startOffset === 2
+            && range.endOffset === 3
+                ? glyphRect
+                : null
+        );
+        const view: ReflowAnchorView = {
+            getCFI: vi.fn((index: number, range: Range) => (
+                CFI.joinIndir(CFI.fake.fromIndex(index), CFI.fromRange(range))
+            )),
+            resolveNavigation: vi.fn((target: string) => {
+                const parts = CFI.parse(target) as {
+                    parent?: unknown[];
+                    shift?: () => unknown;
+                };
+                // Emulate book.resolveCFI stripping the package indirection
+                // before handing the section-local CFI parts to toRange.
+                if (parts.parent) parts.parent.shift();
+                else parts.shift?.();
+                return {
+                    index: 0,
+                    anchor: (doc: Document) => CFI.toRange(doc, parts),
+                };
+            }),
+        };
+        const point = { x: 103, y: 55 };
+        const anchor = makeTextAnchor(document, view, 0, point);
+
+        expect(anchor?.kind).toBe("text");
+        expect((anchor as { cfi: string }).cfi).toMatch(/^epubcfi\(/);
+        expect(resolveStoredAnchor(anchor!, {
+            view,
+            doc: document,
+            sectionIndex: 0,
+            sectionBox,
+        })).toEqual(point);
+
+        const collapsedCfi = CFI.joinIndir(
+            CFI.fake.fromIndex(0),
+            CFI.fromRange(makeRange(textNode, 2, 2)),
+        );
+        expect(resolveStoredAnchor(
+            { kind: "text", cfi: collapsedCfi, dx: 3, dy: 5 },
+            { view, doc: document, sectionIndex: 0, sectionBox },
+        )).toEqual(point);
+    });
+
     it("resolves a block anchor from a locator range rect", () => {
         const p = document.createElement("p");
         const textNode = document.createTextNode("block");
@@ -815,7 +988,47 @@ describe("resolveStoredAnchor / resolveInkPointAnchor", () => {
             .toEqual({ x: 50, y: 70 });
     });
 
-    it("resolves block anchors returned as elements or ranges with element fallback", () => {
+    it("prefers the block element rect over a differing range rect to preserve round-trips", () => {
+        const p = document.createElement("p");
+        const textNode = document.createTextNode("padded block");
+        p.appendChild(textNode);
+        document.body.appendChild(p);
+        mockElementRect(p, { left: 20, top: 30, width: 200, height: 40 });
+        // Simulate a content range rect that differs from the padded block box.
+        rangeRectResolver = (range) => (
+            range.commonAncestorContainer === p
+                ? { left: 30, top: 36, width: 160, height: 24 }
+                : null
+        );
+        const view: ReflowAnchorView = {
+            getCFI: vi.fn(() => "cfi-padded-block"),
+            resolveNavigation: vi.fn(() => ({
+                index: 0,
+                anchor: () => {
+                    const range = document.createRange();
+                    range.selectNodeContents(p);
+                    return range;
+                },
+            })),
+        };
+        const point = { x: 57, y: 63 };
+        const anchor = blockAnchorForPoint(document, view, 0, point);
+
+        expect(anchor).toEqual({
+            kind: "block",
+            locator: "cfi-padded-block",
+            dx: 37,
+            dy: 33,
+        });
+        expect(resolveStoredAnchor(anchor!, {
+            view,
+            doc: document,
+            sectionIndex: 0,
+            sectionBox,
+        })).toEqual(point);
+    });
+
+    it("resolves block anchors returned as elements or ranges with unmeasurable element fallback", () => {
         const p = document.createElement("p");
         p.textContent = "block";
         document.body.appendChild(p);
@@ -1016,7 +1229,7 @@ describe("resolveStoredAnchor / resolveInkPointAnchor", () => {
         } as unknown as Range))))).toBeNull();
     });
 
-    it("treats a non-string returned CFI target as unresolvable and supports resolveInkPointAnchor alias", () => {
+    it("treats malformed resolved targets as unresolvable and supports resolveInkPointAnchor alias", () => {
         rangeRectResolver = () => ({ left: 100, top: 50, width: 8, height: 16 });
         const view: ReflowAnchorView = {
             resolveNavigation: vi.fn(() => ({
@@ -1029,16 +1242,18 @@ describe("resolveStoredAnchor / resolveInkPointAnchor", () => {
         expect(resolveInkPointAnchor(anchor, context)).toEqual(resolveStoredAnchor(anchor, context));
         expect(resolveInkPointAnchor(anchor, context)).toEqual({ x: 102, y: 49 });
 
-        expect(resolveStoredAnchor(
-            anchor,
-            {
-                view: {
-                    resolveNavigation: vi.fn(() => ({ index: 0, anchor: { not: "a range" } })),
+        for (const anchorValue of [{ not: "a range" }, 42, "not-a-range", true]) {
+            expect(resolveStoredAnchor(
+                anchor,
+                {
+                    view: {
+                        resolveNavigation: vi.fn(() => ({ index: 0, anchor: anchorValue })),
+                    },
+                    doc: document,
+                    sectionIndex: 0,
+                    sectionBox,
                 },
-                doc: document,
-                sectionIndex: 0,
-                sectionBox,
-            },
-        )).toBeNull();
+            )).toBeNull();
+        }
     });
 });

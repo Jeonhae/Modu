@@ -99,6 +99,20 @@ export interface StoredAnchorResolutionContext {
     getSectionBox?: (doc: Document) => Box | null | undefined;
 }
 
+/**
+ * Reusable cache for the nearest-block candidate scan while anchoring many
+ * points of one stroke in a stable layout.
+ *
+ * Candidate elements and their measured rects are cached per document. Bump
+ * `generation` or call `clear()` when a section reloads, reflows, resizes,
+ * zooms, or repaginates. Callers can reuse one cache across all points of a
+ * stroke (and even across loaded section documents).
+ */
+export interface InkAnchorCache {
+    generation: number;
+    clear(): void;
+}
+
 const INK_BLOCK_SELECTOR = [
     "p",
     "li",
@@ -143,7 +157,7 @@ function clampUnit(value: number): number {
     return Math.min(1, Math.max(0, value));
 }
 
-function readBox(rect: unknown): Box | null {
+function readBox(rect: unknown, requirePositive = false): Box | null {
     if (!rect || typeof rect !== "object") return null;
     const candidate = rect as Record<string, unknown>;
     if (
@@ -155,6 +169,7 @@ function readBox(rect: unknown): Box | null {
         return null;
     }
     if (candidate.width < 0 || candidate.height < 0) return null;
+    if (requirePositive && (candidate.width <= 0 || candidate.height <= 0)) return null;
     return {
         left: candidate.left,
         top: candidate.top,
@@ -164,23 +179,7 @@ function readBox(rect: unknown): Box | null {
 }
 
 function readMeasuredRect(rect: unknown): Box | null {
-    if (!rect || typeof rect !== "object") return null;
-    const candidate = rect as Record<string, unknown>;
-    if (
-        !isFiniteNumber(candidate.left)
-        || !isFiniteNumber(candidate.top)
-        || !isFiniteNumber(candidate.width)
-        || !isFiniteNumber(candidate.height)
-    ) {
-        return null;
-    }
-    if (candidate.width <= 0 || candidate.height <= 0) return null;
-    return {
-        left: candidate.left,
-        top: candidate.top,
-        width: candidate.width,
-        height: candidate.height,
-    };
+    return readBox(rect, true);
 }
 
 function measureRangeRect(range: Range): Box | null {
@@ -298,10 +297,10 @@ function textLengthOf(node: Node): number {
     return 0;
 }
 
-export function resolveReflowPoint(anchor: ResolvedAnchor): InkAnchorPoint;
-export function resolveReflowPoint(
-    anchor: ResolvedAnchor | null | undefined,
-): InkAnchorPoint | null;
+/**
+ * Convert a resolved anchor into section-local client coordinates. Returns
+ * `null` when the anchor or any coordinate is malformed/non-finite.
+ */
 export function resolveReflowPoint(
     anchor: ResolvedAnchor | null | undefined,
 ): InkAnchorPoint | null {
@@ -447,30 +446,108 @@ function elementDepth(element: Element): number {
     return depth;
 }
 
-function findNearestBlock(
-    doc: Document,
-    point: InkAnchorPoint,
-): { element: Element; rect: Box } | null {
-    let candidates: Element[] = [];
+interface CachedBlockCandidate {
+    element: Element;
+    rect: Box;
+    area: number;
+    /** Computed lazily, only when distance and area tie exactly. */
+    depth?: number;
+}
+
+interface InkAnchorCacheState {
+    generation: number;
+    docs: WeakMap<Document, CachedBlockCandidate[]>;
+}
+
+const inkAnchorCacheStates = new WeakMap<InkAnchorCache, InkAnchorCacheState>();
+
+/**
+ * Create a layout-generation-aware block-scan cache. Reuse one instance for
+ * all points of a stroke; bump `cache.generation` (or call `cache.clear()`)
+ * when layout changes.
+ */
+export function createInkAnchorCache(generation = 0): InkAnchorCache {
+    const state: InkAnchorCacheState = {
+        generation: isFiniteNumber(generation) ? generation : 0,
+        docs: new WeakMap(),
+    };
+    const cache: InkAnchorCache = {
+        generation: state.generation,
+        clear() {
+            const current = inkAnchorCacheStates.get(cache);
+            if (!current) return;
+            current.docs = new WeakMap();
+            current.generation = cache.generation;
+        },
+    };
+    inkAnchorCacheStates.set(cache, state);
+    return cache;
+}
+
+function buildBlockCandidates(doc: Document): CachedBlockCandidate[] | null {
+    let elements: Element[];
     try {
-        if (typeof doc.querySelectorAll === "function") {
-            candidates = Array.from(doc.querySelectorAll(INK_BLOCK_SELECTOR));
-        }
+        if (typeof doc.querySelectorAll !== "function") return null;
+        elements = Array.from(doc.querySelectorAll(INK_BLOCK_SELECTOR));
     } catch {
         return null;
     }
-
-    let best: {
-        element: Element;
-        rect: Box;
-        distance: number;
-        area: number;
-        depth: number;
-    } | null = null;
-
-    for (const element of candidates) {
+    const candidates: CachedBlockCandidate[] = [];
+    for (const element of elements) {
         const rect = measureElementRect(element);
         if (!rect) continue;
+        candidates.push({
+            element,
+            rect,
+            area: rect.width * rect.height,
+        });
+    }
+    return candidates;
+}
+
+function blockCandidatesFor(
+    doc: Document,
+    cache: InkAnchorCache | null | undefined,
+): CachedBlockCandidate[] | null {
+    if (!cache) return buildBlockCandidates(doc);
+    let state = inkAnchorCacheStates.get(cache);
+    if (!state) {
+        state = {
+            generation: isFiniteNumber(cache.generation) ? cache.generation : 0,
+            docs: new WeakMap(),
+        };
+        inkAnchorCacheStates.set(cache, state);
+    }
+    if (state.generation !== cache.generation) {
+        state.generation = cache.generation;
+        state.docs = new WeakMap();
+    }
+    const cached = state.docs.get(doc);
+    if (cached) return cached;
+    const built = buildBlockCandidates(doc);
+    if (built) state.docs.set(doc, built);
+    return built;
+}
+
+function candidateDepth(candidate: CachedBlockCandidate): number {
+    if (candidate.depth === undefined) {
+        candidate.depth = elementDepth(candidate.element);
+    }
+    return candidate.depth;
+}
+
+function findNearestBlock(
+    doc: Document,
+    point: InkAnchorPoint,
+    cache?: InkAnchorCache | null,
+): { element: Element; rect: Box } | null {
+    const candidates = blockCandidatesFor(doc, cache);
+    if (!candidates || candidates.length === 0) return null;
+
+    let best: { candidate: CachedBlockCandidate; distance: number } | null = null;
+
+    for (const candidate of candidates) {
+        const rect = candidate.rect;
         const dx = point.x < rect.left
             ? rect.left - point.x
             : point.x > rect.left + rect.width
@@ -482,25 +559,38 @@ function findNearestBlock(
                 ? point.y - (rect.top + rect.height)
                 : 0;
         const distance = dx * dx + dy * dy;
-        const area = rect.width * rect.height;
-        const depth = elementDepth(element);
-        const better = !best
-            || distance < best.distance
-            || (distance === best.distance && area < best.area)
-            || (distance === best.distance && area === best.area && depth > best.depth);
+        let better = !best || distance < best.distance;
+        if (!better && best && distance === best.distance) {
+            if (candidate.area < best.candidate.area) {
+                better = true;
+            } else if (
+                candidate.area === best.candidate.area
+                && candidateDepth(candidate) > candidateDepth(best.candidate)
+            ) {
+                better = true;
+            }
+        }
         if (better) {
-            best = { element, rect, distance, area, depth };
+            best = { candidate, distance };
         }
     }
 
-    return best ? { element: best.element, rect: best.rect } : null;
+    return best
+        ? { element: best.candidate.element, rect: best.candidate.rect }
+        : null;
 }
 
+/**
+ * Anchor a point to the nearest content block. Pass a shared `InkAnchorCache`
+ * when anchoring multiple points in the same layout so the nearest-block
+ * candidate scan measures blocks once per document/layout generation.
+ */
 export function blockAnchorForPoint(
     doc: Document,
     view: ReflowAnchorView | null | undefined,
     sectionIndex: number,
     point: InkAnchorPoint,
+    cache?: InkAnchorCache | null,
 ): InkPointAnchor | null {
     if (!doc || typeof doc !== "object" || typeof doc.createRange !== "function") return null;
     if (!Number.isInteger(sectionIndex) || sectionIndex < 0) return null;
@@ -518,7 +608,7 @@ export function blockAnchorForPoint(
     }
 
     if (!block || !blockRect) {
-        const nearest = findNearestBlock(doc, point);
+        const nearest = findNearestBlock(doc, point, cache);
         if (nearest) {
             block = nearest.element;
             blockRect = nearest.rect;
@@ -584,12 +674,17 @@ export function sectionBoxForDocument(doc: Document | null | undefined): Box | n
     return zeroFallback;
 }
 
+/**
+ * Canonical reflow anchor factory: tries text -> block -> section fallback.
+ * Reuse a shared `InkAnchorCache` across every point of one stroke.
+ */
 export function createInkPointAnchor(
     doc: Document | null | undefined,
     view: ReflowAnchorView | null | undefined,
     sectionIndex: number,
     point: InkAnchorPoint,
     sectionBox?: Box | null,
+    cache?: InkAnchorCache | null,
 ): InkPointAnchor {
     const resolvedBox = sectionBox ?? sectionBoxForDocument(doc) ?? { left: 0, top: 0, width: 0, height: 0 };
 
@@ -605,7 +700,7 @@ export function createInkPointAnchor(
             // Fall through to block anchoring.
         }
         try {
-            const block = blockAnchorForPoint(doc, view, sectionIndex, point);
+            const block = blockAnchorForPoint(doc, view, sectionIndex, point, cache);
             if (block) return block;
         } catch {
             // Fall through to section anchoring.
@@ -615,14 +710,16 @@ export function createInkPointAnchor(
     return sectionAnchorForPoint(resolvedBox, point);
 }
 
+/** Alias of `createInkPointAnchor` for the full fallback hierarchy. */
 export function makeReflowAnchor(
     doc: Document | null | undefined,
     view: ReflowAnchorView | null | undefined,
     sectionIndex: number,
     point: InkAnchorPoint,
     sectionBox?: Box | null,
+    cache?: InkAnchorCache | null,
 ): InkPointAnchor {
-    return createInkPointAnchor(doc, view, sectionIndex, point, sectionBox);
+    return createInkPointAnchor(doc, view, sectionIndex, point, sectionBox, cache);
 }
 
 function isNodeLike(value: unknown): value is Node {
@@ -708,26 +805,25 @@ function selectDocumentForResolved(
         ? context.doc
         : null;
 
-    if (contextDoc && (
-        resolvedIndex === undefined
-        || context.sectionIndex === undefined
-        || resolvedIndex === context.sectionIndex
-    )) {
-        return contextDoc;
-    }
+    // A CFI resolution without a section index has no cross-section identity
+    // to check, so the caller's current document is the only document.
+    if (resolvedIndex === undefined) return contextDoc;
 
-    if (resolvedIndex !== undefined) {
-        if (typeof context.getDocument === "function") {
-            try {
-                const found = context.getDocument(resolvedIndex);
-                if (found && typeof found === "object") return found;
-            } catch {
-                // Try the view's loaded contents next.
-            }
+    // When a CFI resolves to a section index, only trust context.doc if the
+    // caller explicitly identified that same section. Otherwise a stored
+    // anchor from another chapter could be measured against the wrong layout.
+    if (contextDoc && context.sectionIndex === resolvedIndex) return contextDoc;
+
+    if (typeof context.getDocument === "function") {
+        try {
+            const found = context.getDocument(resolvedIndex);
+            if (found && typeof found === "object") return found;
+        } catch {
+            // Try the view's loaded contents next.
         }
-        const loaded = findLoadedDocument(context.view, resolvedIndex);
-        if (loaded) return loaded;
     }
+    const loaded = findLoadedDocument(context.view, resolvedIndex);
+    if (loaded) return loaded;
 
     return null;
 }
@@ -887,19 +983,17 @@ function prepareTextRange(range: Range, doc: Document | null): Range | null {
 
     if (startContainer.nodeType === 3) {
         textNode = startContainer;
-    } else if (collapsed || candidate.endContainer === startContainer) {
-        if (collapsed) {
-            const near = findTextNodeAt(startContainer, startOffset);
-            if (!near) return null;
-            textNode = near.node;
-            startOffset = near.offset;
-        }
+    } else if (collapsed) {
+        const near = findTextNodeAt(startContainer, startOffset);
+        if (!near) return null;
+        textNode = near.node;
+        startOffset = near.offset;
     }
 
     if (!textNode) {
         // A non-collapsed range whose boundaries are elements: use its rect
         // as-is (the caller validates it).
-        return collapsed ? null : range;
+        return range;
     }
 
     const length = textLengthOf(textNode);
@@ -920,11 +1014,11 @@ function prepareTextRange(range: Range, doc: Document | null): Range | null {
         return range;
     }
 
-    const ownerDoc = doc && typeof doc.createRange === "function"
-        ? doc
-        : (startContainer.ownerDocument ?? null);
+    const ownerDoc = textNode.ownerDocument ?? startContainer.ownerDocument ?? doc;
     try {
-        const next = ownerDoc?.createRange?.();
+        const next = ownerDoc && typeof ownerDoc.createRange === "function"
+            ? ownerDoc.createRange()
+            : null;
         if (next && typeof next.setStart === "function" && typeof next.setEnd === "function") {
             next.setStart(textNode, clampedStart);
             next.setEnd(textNode, wantedEnd);
@@ -961,8 +1055,6 @@ function textTargetRect(target: ResolvedAnchorTarget): Box | null {
 function blockTargetRect(target: ResolvedAnchorTarget): Box | null {
     const value = target.value;
     if (isRangeLike(value)) {
-        const rect = measureRangeRect(value);
-        if (rect) return rect;
         const rangeCandidate = value as unknown as {
             commonAncestorContainer?: Node | null;
             startContainer?: Node | null;
@@ -971,7 +1063,12 @@ function blockTargetRect(target: ResolvedAnchorTarget): Box | null {
         const element = common && common.nodeType === 1
             ? common as Element
             : rangeCandidate.startContainer?.parentElement ?? null;
-        return element ? measureElementRect(element) : null;
+        // Generation measured offsets from the block element's border box.
+        // Prefer that same element box on resolution and only fall back to
+        // the content range rect when the element itself is unmeasurable.
+        const elementRect = measureElementRect(element);
+        if (elementRect) return elementRect;
+        return measureRangeRect(value);
     }
     if (isElementLike(value)) {
         return measureElementRect(value);
@@ -1008,6 +1105,11 @@ function resolveSectionPoint(
     });
 }
 
+/**
+ * Canonical stored-anchor resolver: maps a persisted `InkPointAnchor` to
+ * current section-local client coordinates, or `null` when it cannot be
+ * resolved safely in the current layout/section.
+ */
 export function resolveStoredAnchor(
     anchor: InkPointAnchor,
     context: StoredAnchorResolutionContext,
@@ -1067,6 +1169,7 @@ export function resolveStoredAnchor(
     return null;
 }
 
+/** Alias of `resolveStoredAnchor`. */
 export function resolveInkPointAnchor(
     anchor: InkPointAnchor,
     context: StoredAnchorResolutionContext,
