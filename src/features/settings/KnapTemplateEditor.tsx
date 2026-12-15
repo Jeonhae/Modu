@@ -6,6 +6,7 @@ import {
     type KnapBookData,
 } from "../../core/lib/knap-templates";
 import { useLibraryStore } from "../../core/store";
+import { isTextAnnotation } from "../../core/lib/ink-annotation";
 import { RotateCcw, Eye, EyeOff, AlertCircle, CheckCircle2 } from "lucide-react";
 
 interface KnapTemplateEditorProps {
@@ -66,7 +67,7 @@ export function KnapTemplateEditor({ template, onChange }: KnapTemplateEditorPro
     // Pick first real book with annotations if available, otherwise canonical sample
     const sampleData: KnapBookData = useMemo(() => {
         for (const book of books) {
-            const bookAnnos = annotations.filter((a) => a.bookId === book.id && a.selectedText);
+            const bookAnnos = annotations.filter((a) => isTextAnnotation(a) && a.bookId === book.id && a.selectedText);
             if (bookAnnos.length > 0) {
                 return {
                     id: book.id,

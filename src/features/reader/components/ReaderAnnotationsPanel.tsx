@@ -10,6 +10,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { Backdrop, FloatingPanel } from "../../../ui";
 import { ShareMenu } from "../../library/components/ShareMenu";
 import { resolveAnnotationSource } from "../../../core/lib/annotation-source";
+import { isTextAnnotation } from "../../../core/lib/ink-annotation";
 import type { Annotation, HighlightColor } from "../../../core/types";
 
 interface ReaderAnnotationsPanelProps {
@@ -53,7 +54,7 @@ export function ReaderAnnotationsPanel({
         [annotations],
     );
     const highlights = useMemo(
-        () => annotations.filter((annotation) => annotation.type === 'highlight' || annotation.type === 'note'),
+        () => annotations.filter(isTextAnnotation),
         [annotations],
     );
     const vaultStatusText = {

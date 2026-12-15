@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState, type Dispatch, type MutableRefObject, t
 import { toast } from "sonner";
 import { vocabularyTermFromLookup, type DictionaryLookupResult } from "../../../core/services/DictionaryService";
 import type { Annotation, DocLocation, HighlightColor, VocabularyTerm } from "../../../core/types";
+import { isTextAnnotation } from "../../../core/lib/ink-annotation";
 import type { ReaderViewportHandle } from "../components/ReaderViewport";
 import { findAnnotationForSelection, findMergeTargets, pickVisibleAnchorRect, unionCfis } from "../foliate/selection-anchor";
 import { usePdfTextSelection } from "./index";
@@ -83,7 +84,7 @@ export function useReaderAnnotationsAndDictionary({
         debug(
             "[Reader] Available highlight/note annotations:",
             freshAnnotations
-                .filter(a => a.type === "highlight" || a.type === "note")
+                .filter(isTextAnnotation)
                 .map(a => ({ id: a.id.substring(0, 8), loc: a.location?.substring(0, 40), text: a.selectedText?.substring(0, 30) })),
         );
 
@@ -352,7 +353,8 @@ export function useReaderAnnotationsAndDictionary({
         const freshAnnotations = getBookAnnotations(activeDocId);
 
         if (editingHighlightId) {
-            const existingAnnotation = annotationsById.get(editingHighlightId) || freshAnnotations.find(a => a.id === editingHighlightId);
+            const candidate = annotationsById.get(editingHighlightId) || freshAnnotations.find(a => a.id === editingHighlightId);
+            const existingAnnotation = candidate && isTextAnnotation(candidate) ? candidate : undefined;
             if (existingAnnotation) {
                 updateAnnotation(editingHighlightId, { color });
                 setAnnotations(prev => prev.map(a =>
@@ -450,6 +452,9 @@ export function useReaderAnnotationsAndDictionary({
         let existingHighlight = editingHighlightId
             ? (annotationsById.get(editingHighlightId) ?? null)
             : null;
+        if (existingHighlight && !isTextAnnotation(existingHighlight)) {
+            existingHighlight = null;
+        }
 
         if (!existingHighlight) {
             existingHighlight = findAnnotationForSelection(annotations, selectedCfi, selectedText) ?? null;

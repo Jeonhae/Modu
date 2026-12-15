@@ -11,6 +11,8 @@
  */
 
 import * as CFI from "../foliate-js-runtime/epubcfi.js";
+import { isTextAnnotation } from "../../../core/lib/ink-annotation";
+import type { Annotation } from "../../../core/types";
 
 export interface AnchorRect {
     left: number;
@@ -129,6 +131,14 @@ interface MatchableAnnotation {
     type: string;
     location?: string;
     selectedText?: string;
+    ink?: Annotation["ink"];
+    pdfAnnotationType?: Annotation["pdfAnnotationType"];
+    drawingData?: string;
+}
+
+function isTextMatch(annotation: MatchableAnnotation): boolean {
+    if (annotation.type !== "highlight" && annotation.type !== "note") return false;
+    return isTextAnnotation({ ...annotation, type: annotation.type });
 }
 
 /**
@@ -144,7 +154,7 @@ export function findAnnotationForSelection<T extends MatchableAnnotation>(
     text: string,
 ): T | undefined {
     const candidates = annotations.filter(
-        (a) => (a.type === "highlight" || a.type === "note") && a.location,
+        (a) => isTextMatch(a) && a.location,
     );
     const exact = candidates.find((a) => a.location === cfi);
     if (exact) return exact;
@@ -196,7 +206,7 @@ export function findMergeTargets<T extends MatchableAnnotation>(
     const section = sectionOf(cfi);
     return annotations.filter(
         (a) =>
-            (a.type === "highlight" || a.type === "note")
+            isTextMatch(a)
             && a.location
             && sectionOf(a.location) === section
             && cfiRangesConnect(a.location, cfi),

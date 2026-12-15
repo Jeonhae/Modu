@@ -6,7 +6,8 @@ import { useFuzzyRank } from "../../core/lib/search/useFuzzyRank";
 import { sanitizeHtmlForDisplay } from "../../core/lib/sanitize";
 import { useLibraryStore, useUIStore, useVocabularyStore, useRssStore, getRssArticleById } from "../../core/store";
 import { HIGHLIGHT_SOLID_COLORS } from "../../core/lib/design-tokens";
-import type { HighlightColor, VocabularyTerm } from "../../core/types";
+import { isInkAnnotation, isTextAnnotation } from "../../core/lib/ink-annotation";
+import type { Annotation, HighlightColor, VocabularyTerm } from "../../core/types";
 import {
     resolveAnnotationSource,
     navigateToAnnotationSource,
@@ -55,9 +56,21 @@ function isVisibleSource(sourceId: string, sourceLookup: Map<string, ResolvedAnn
     return sourceLookup.has(sourceId);
 }
 
+type WorkbenchMark = {
+    type: string;
+    noteContent?: string;
+    ink?: Annotation["ink"];
+    pdfAnnotationType?: Annotation["pdfAnnotationType"];
+    drawingData?: string;
+};
+
+function isTextMark(mark: WorkbenchMark): boolean {
+    return !isInkAnnotation(mark) && (mark.type === "highlight" || mark.type === "note");
+}
+
 // Workbench edits and older peers can attach a note without changing a highlight's type.
-function hasNote(mark: { type: string; noteContent?: string }): boolean {
-    return mark.type === "note" || (mark.type === "highlight" && !!mark.noteContent?.trim());
+function hasNote(mark: WorkbenchMark): boolean {
+    return isTextMark(mark) && (mark.type === "note" || (mark.type === "highlight" && !!mark.noteContent?.trim()));
 }
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
@@ -65,14 +78,15 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
 /** The Workbench subtitle, in the words its tabs use (highlights, notes, words). */
 export function workbenchSummary(
     filter: string,
-    marks: ReadonlyArray<{ type: string; bookId: string; noteContent?: string }>,
+    marks: ReadonlyArray<WorkbenchMark & { bookId: string }>,
     wordCount: number,
 ): string {
     const words = plural(wordCount, "word", "words");
     if (filter === "vocabulary") return words;
-    const notes = marks.filter(hasNote).length;
-    const highlights = marks.filter((m) => m.type === "highlight").length;
-    const books = new Set(marks.map((m) => m.bookId)).size;
+    const textMarks = marks.filter(isTextMark);
+    const notes = textMarks.filter(hasNote).length;
+    const highlights = textMarks.filter((m) => m.type === "highlight").length;
+    const books = new Set(textMarks.map((m) => m.bookId)).size;
     const parts = filter === "notes"
         ? [plural(notes, "note", "notes")]
         : filter === "highlights"
@@ -259,10 +273,10 @@ export function AnnotationsPage() {
     const bookCount = useLibraryStore((state) => state.books.length);
     const sourceLookup = useMemo(
         () => {
-            const sourceIds = new Set(annotations.map((a) => a.bookId));
+            const sourceIds = new Set(annotations.filter(isTextAnnotation).map((a) => a.bookId));
             const lookup = new Map<string, ResolvedAnnotationSource>();
             for (const id of sourceIds) {
-                const ann = annotations.find((a) => a.bookId === id);
+                const ann = annotations.find((a) => a.bookId === id && isTextAnnotation(a));
                 const resolved = resolveAnnotationSource(id, getBook, rssArticles, rssFeeds, ann?.chapterTitle);
                 if (resolved) lookup.set(id, resolved);
             }
@@ -276,6 +290,7 @@ export function AnnotationsPage() {
     // load them from SQLite in the background so full metadata becomes available.
     useEffect(() => {
         for (const ann of annotations) {
+            if (!isTextAnnotation(ann)) continue;
             const { isArticle, cleanId } = parseAnnotationSourceId(ann.bookId);
             if (isArticle || (!getBook(ann.bookId) && ann.bookId)) {
                 if (!getRssArticleById(rssArticles, cleanId)) {
@@ -286,7 +301,7 @@ export function AnnotationsPage() {
     }, [annotations, rssArticles, getBook, loadArticle]);
 
     const scopedAnnotations = useMemo(() => {
-        let filtered = annotations.filter((a) => a.type !== "bookmark" && isVisibleSource(a.bookId, sourceLookup));
+        let filtered = annotations.filter((a) => isTextAnnotation(a) && isVisibleSource(a.bookId, sourceLookup));
 
         if (currentBookId) {
             filtered = filtered.filter((annotation) => annotation.bookId === currentBookId);
@@ -490,7 +505,7 @@ export function AnnotationsPage() {
     };
 
     const handleEdit = (id: string) => {
-        const annotation = annotations.find((a) => a.id === id);
+        const annotation = annotations.find((a) => a.id === id && isTextAnnotation(a));
         if (annotation) {
             setEditingId(id);
             setEditContent(annotation.noteContent || "");
@@ -501,7 +516,7 @@ export function AnnotationsPage() {
 
     const handleGoToSource = useCallback((sourceId: string, location?: string) => {
         const ann = annotations.find(
-            (a) => a.bookId === sourceId && (location ? a.location === location : true),
+            (a) => isTextAnnotation(a) && a.bookId === sourceId && (location ? a.location === location : true),
         );
         navigateToAnnotationSource(sourceId, location, {
             setPendingReaderLocation,
@@ -518,7 +533,7 @@ export function AnnotationsPage() {
         setSharingId(id);
     };
 
-    const annotationCount = annotations.filter((a) => a.type !== "bookmark" && isVisibleSource(a.bookId, sourceLookup)).length;
+    const annotationCount = annotations.filter((a) => isTextAnnotation(a) && isVisibleSource(a.bookId, sourceLookup)).length;
     const hasAnyContent = annotationCount > 0 || vocabularyTerms.length > 0;
     const selectedBookTitle = currentBookId
         ? (sourceLookup.get(currentBookId)?.title || "Selected reference")

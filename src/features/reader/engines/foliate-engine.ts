@@ -18,6 +18,7 @@ import type {
 import { isFixedLayout } from '../../../core/types';
 import { computeTextSelectionRects } from '../foliate/selection-rects';
 import { isNativeRangeFile, openNativeRangeFile, type BookSource } from '../../../core/lib/native-range-file';
+import { isTextAnnotation } from '../../../core/lib/ink-annotation';
 import { 
     registerEngineStyleCallback,
     getCurrentReaderSettings,
@@ -1237,24 +1238,22 @@ export class FoliateEngine {
     }
 
     async addAnnotation(annotation: Annotation): Promise<void> {
+        if (!isTextAnnotation(annotation)) return;
         this.annotations.set(annotation.id, annotation);
-        if (annotation.location) {
-            this.annotationLocations.set(annotation.location, annotation);
-        }
-        
-        if ((annotation.type === 'highlight' || annotation.type === 'note') && annotation.location) {
-            try {
-                await this.view?.addAnnotation?.({
-                    value: annotation.location,
-                    color: annotation.color,
-                    selectedText: annotation.selectedText,
-                });
-                const contents = this.view?.renderer?.getContents?.() || [];
-                for (const content of contents) {
-                    content.overlayer?.redraw();
-                }
-            } catch (e) {
+        if (!annotation.location) return;
+        this.annotationLocations.set(annotation.location, annotation);
+
+        try {
+            await this.view?.addAnnotation?.({
+                value: annotation.location,
+                color: annotation.color,
+                selectedText: annotation.selectedText,
+            });
+            const contents = this.view?.renderer?.getContents?.() || [];
+            for (const content of contents) {
+                content.overlayer?.redraw();
             }
+        } catch (e) {
         }
     }
 
@@ -1398,7 +1397,7 @@ export class FoliateEngine {
         const docText = content?.doc?.body?.textContent || '';
 
         for (const annotation of this.annotations.values()) {
-            if ((annotation.type !== 'highlight' && annotation.type !== 'note') || !annotation.location) continue;
+            if (!isTextAnnotation(annotation) || !annotation.location) continue;
             let index = this.annotationSectionIndex(annotation.location);
 
             // Resilient text check: if the CFI index didn't point here, check if text belongs to this section
@@ -1460,7 +1459,7 @@ export class FoliateEngine {
         this.annotationLocations.clear();
 
         const toRender = annotations.filter(
-            (a) => a.location && (a.type === 'highlight' || a.type === 'note'),
+            (a) => a.location && isTextAnnotation(a),
         );
         for (const annotation of toRender) {
             this.annotations.set(annotation.id, annotation);

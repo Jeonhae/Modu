@@ -19,6 +19,7 @@ import {
 import { isTauri } from "../lib/env";
 import { withMetadataStamp } from "../lib/book-edit-stamp";
 import { isBookCompleted } from "../lib/statistics";
+import { isTextAnnotation } from "../lib/ink-annotation";
 import { useSettingsStore } from "./settingsStore";
 import {
     booksByCategoryResultCache,
@@ -1112,7 +1113,7 @@ export const useLibraryStore = create<LibraryStore>()(
                 const cached = cache.get(bookId);
                 if (cached) return cached;
                 const slice = getBookAnnotationSlice(annotations, bookId)
-                    .filter((annotation) => annotation.type === 'highlight' || annotation.type === 'note');
+                    .filter(isTextAnnotation);
                 cache.set(bookId, slice);
                 return slice;
             },
@@ -1137,7 +1138,7 @@ export const useLibraryStore = create<LibraryStore>()(
                 if (!book) return '';
 
                 const annotations = get().getBookAnnotations(bookId);
-                const highlights = annotations.filter(a => a.type === 'highlight' || a.type === 'note');
+                const highlights = annotations.filter(isTextAnnotation);
                 const bookmarks = annotations.filter(a => a.type === 'bookmark');
 
                 let markdown = buildBookPageMarkdown(

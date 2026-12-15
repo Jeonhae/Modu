@@ -1,4 +1,5 @@
 import type { Annotation } from "../types";
+import { isInkAnnotation } from "./ink-annotation";
 
 export interface DailyReviewStatus {
     date: string;
@@ -53,7 +54,7 @@ export function seededShuffle<T>(items: readonly T[], prng: () => number): T[] {
 
 /** Filter valid candidate annotations for review (must have meaningful text or note) */
 export function isEligibleReviewAnnotation(a: Annotation): boolean {
-    if (a.type === "bookmark") return false;
+    if (a.type === "bookmark" || isInkAnnotation(a)) return false;
     const text = (a.selectedText ?? "").trim();
     const note = (a.noteContent ?? "").trim();
     return text.length >= 5 || note.length >= 5;

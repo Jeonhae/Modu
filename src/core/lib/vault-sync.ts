@@ -16,6 +16,7 @@ import type {
     VocabularyTerm,
 } from "../types";
 import { DEFAULT_KNAP_TEMPLATE } from "./knap-default-template";
+import { isTextAnnotation } from "./ink-annotation";
 // The template engine (`knap`, ~74 kB) loads on first export, not at app start.
 import type { KnapBookData } from "./knap-templates";
 
@@ -228,7 +229,7 @@ function joinPath(basePath: string, part: string): string {
 
 
 function getHighlightAnnotations(annotations: Annotation[]): Annotation[] {
-    return annotations.filter((annotation) => annotation.type === "highlight" || annotation.type === "note");
+    return annotations.filter(isTextAnnotation);
 }
 
 function sortAnnotations(annotations: Annotation[]): Annotation[] {
@@ -708,7 +709,7 @@ export async function syncVaultMarkdownSnapshot({
                             format: b.format,
                             filePath: b.filePath,
                         })),
-                        annotations: annotations.map((a) => ({
+                        annotations: annotations.filter(isTextAnnotation).map((a) => ({
                             id: a.id,
                             bookId: a.bookId,
                             type: a.type,

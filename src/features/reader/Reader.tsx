@@ -18,6 +18,7 @@ import { isTauri, isTauriDesktop, isTauriMobile, useAndroidBackButton } from "..
 import { sqliteShrinkMemory } from "../../core/lib/sqlite-storage";
 import { registerPrePersistFlush } from "../../core/lib/persist-storage";
 import { isNativeRangeFile, type BookSource } from "../../core/lib/native-range-file";
+import { isTextAnnotation } from "../../core/lib/ink-annotation";
 import {
     useVocabularyStore,
     useLibraryStore,
@@ -1212,7 +1213,7 @@ const BookReaderPage = memo(function BookReaderPage() {
     const annotationsByLocation = useMemo(() => {
         const m = new Map<string, Annotation>();
         for (const a of annotations) {
-            if (a.type === 'highlight' || a.type === 'note') m.set(a.location, a);
+            if (isTextAnnotation(a)) m.set(a.location, a);
         }
         return m;
     }, [annotations]);
@@ -1630,7 +1631,7 @@ const BookReaderPage = memo(function BookReaderPage() {
         if (initialLocation) {
             debug('[Reader] CFI was provided, engine should have navigated');
             hasAppliedInitialLocationRef.current = true;
-            const ann = annotationsByLocation.get(initialLocation) || (activeDocId ? getBookAnnotations(activeDocId).find(a => a.location === initialLocation) : undefined);
+            const ann = annotationsByLocation.get(initialLocation) || (activeDocId ? getBookAnnotations(activeDocId).find(a => isTextAnnotation(a) && a.location === initialLocation) : undefined);
             if (ann) {
                 readerRef.current?.goToAnnotation(ann);
             }

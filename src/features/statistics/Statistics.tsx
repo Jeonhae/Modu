@@ -6,7 +6,8 @@ import { HIGHLIGHT_SOLID_COLORS } from "../../core/lib/design-tokens";
 import { PageHeader, TheoremBookCover } from "../../ui";
 import { useLibraryStore, useSettingsStore, useUIStore } from "../../core/store";
 import { countBooksReadThisYear, isBookCompleted } from "../../core/lib/statistics";
-import type { DailyReadingActivity } from "../../core/types";
+import { isTextAnnotation } from "../../core/lib/ink-annotation";
+import type { Annotation, DailyReadingActivity, HighlightColor } from "../../core/types";
 import {
     CheckCircle2,
     BookOpen,
@@ -219,6 +220,33 @@ function ActivityHeatmap({ dailyActivity }: { dailyActivity: DailyReadingActivit
     );
 }
 
+export interface AnnotationStats {
+    totalHighlights: number;
+    totalNotes: number;
+    totalBookmarks: number;
+    colorCounts: Record<HighlightColor, number>;
+}
+
+export function getAnnotationStats(annotations: readonly Annotation[]): AnnotationStats {
+    const colorCounts: Record<HighlightColor, number> = {
+        yellow: 0, green: 0, blue: 0, red: 0, orange: 0, purple: 0,
+    };
+    let totalHighlights = 0;
+    let totalNotes = 0;
+    let totalBookmarks = 0;
+    for (const annotation of annotations) {
+        if (annotation.type === "bookmark") {
+            totalBookmarks++;
+            continue;
+        }
+        if (!isTextAnnotation(annotation)) continue;
+        if (annotation.type === "highlight") totalHighlights++;
+        else if (annotation.type === "note") totalNotes++;
+        if (annotation.color) colorCounts[annotation.color]++;
+    }
+    return { totalHighlights, totalNotes, totalBookmarks, colorCounts };
+}
+
 export function StatisticsPage() {
     const books = useLibraryStore((state) => state.books);
     const annotations = useLibraryStore((state) => state.annotations);
@@ -232,6 +260,7 @@ export function StatisticsPage() {
     }, [stats.dailyActivity, todayStr]);
 
     const booksReadThisYear = useMemo(() => countBooksReadThisYear(books), [books]);
+    const annotationStats = useMemo(() => getAnnotationStats(annotations), [annotations]);
 
     const shareStatsData = useMemo(() => {
         const completedBooks = books.filter((book) => {
@@ -253,7 +282,7 @@ export function StatisticsPage() {
             longestStreak: stats.longestStreak,
             booksReadThisYear,
             yearlyBookGoal: stats.yearlyBookGoal,
-            totalHighlights: annotations.filter((a) => a.type === "highlight").length,
+            totalHighlights: annotationStats.totalHighlights,
             dailyActivity: stats.dailyActivity,
             recentlyReading: topRecent.map((b) => ({
                 title: b.title,
@@ -263,14 +292,14 @@ export function StatisticsPage() {
                 isCompleted: isBookCompleted(b),
             })),
         };
-    }, [books, stats, annotations, booksReadThisYear]);
+    }, [books, stats, annotationStats, booksReadThisYear]);
 
     const totalBooks = books.length;
     const completedBooks = useMemo(() => books.filter((book) => isBookCompleted(book)).length, [books]);
     const inProgressBooks = useMemo(() => books.filter((book) => !isBookCompleted(book) && book.progress > 0).length, [books]);
-    const totalHighlights = useMemo(() => annotations.filter((a) => a.type === "highlight").length, [annotations]);
-    const totalNotes = useMemo(() => annotations.filter((a) => a.type === "note").length, [annotations]);
-    const totalBookmarks = useMemo(() => annotations.filter((a) => a.type === "bookmark").length, [annotations]);
+    const totalHighlights = annotationStats.totalHighlights;
+    const totalNotes = annotationStats.totalNotes;
+    const totalBookmarks = annotationStats.totalBookmarks;
 
     const recentBooks = useMemo(() => {
         return [...books]
@@ -511,7 +540,7 @@ export function StatisticsPage() {
                         </section>
                     )}
 
-                    {annotations.filter(a => a.type !== "bookmark").length > 0 && (
+                    {totalHighlights + totalNotes > 0 && (
                         <section className="border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-6">
                             <div className="flex items-center gap-3 mb-4 sm:mb-5">
                                 <div className="p-2 bg-[var(--color-surface-muted)]">
@@ -521,7 +550,7 @@ export function StatisticsPage() {
                             </div>
                             <div className="space-y-2">
                                 {(["yellow", "green", "blue", "red", "orange", "purple"] as const).map((color) => {
-                                    const count = annotations.filter((a) => a.type !== "bookmark" && a.color === color).length;
+                                    const count = annotationStats.colorCounts[color];
                                     if (count === 0) return null;
                                     const label = color === "yellow" ? "Important" : color === "green" ? "Key Idea" : color === "blue" ? "Interesting" : color === "red" ? "Critical" : color === "orange" ? "Action" : "Beautiful";
                                     return (
