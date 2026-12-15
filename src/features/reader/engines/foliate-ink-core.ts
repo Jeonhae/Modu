@@ -11,6 +11,7 @@ import {
 import type {
     Annotation,
     HighlightColor,
+    InkPagePayload,
     InkPointAnchor,
     InkReflowPayload,
     InkWidthLevel,
@@ -23,6 +24,7 @@ import {
     type ResolvedAnchor,
     type StoredAnchorResolutionContext,
 } from "../lib/ink-anchors";
+import { clampComicPagePoint, type Point, type Rect } from "../lib/comic-ink-coordinates";
 import { quantize, strokeWidthForLevel } from "../lib/ink-stroke";
 
 /**
@@ -226,6 +228,112 @@ export function getInkAnnotationSectionIndex(
 ): number | null {
     const ink = getRenderableReflowInk(annotation);
     return ink ? ink.sectionIndex : null;
+}
+
+/**
+ * Supported, renderable fixed-page ink payload for an annotation. Unknown
+ * versions, malformed payloads, legacy PDF drawings and strokes with fewer
+ * than two points are skipped safely (`null`).
+ */
+export function getRenderablePageInk(
+    annotation: Annotation | null | undefined,
+): InkPagePayload | null {
+    if (!annotation || typeof annotation !== "object") return null;
+    if (!isInkAnnotation(annotation)) return null;
+    const ink = annotation.ink;
+    if (ink === undefined || !isSupportedInkPayload(ink)) return null;
+    if (ink.kind !== "page") return null;
+    if (!Array.isArray(ink.points) || ink.points.length < 2) return null;
+    return ink;
+}
+
+/**
+ * Section/page identity used for incremental engine rendering/cleanup. Reflow
+ * strokes map to their source section; page ink maps its persisted 1-based
+ * `pageNumber` to the zero-based comic section/page index.
+ */
+export function getInkAnnotationRenderSectionIndex(
+    annotation: Annotation | null | undefined,
+): number | null {
+    const reflow = getRenderableReflowInk(annotation);
+    if (reflow) return reflow.sectionIndex;
+    if (!annotation || typeof annotation !== "object" || !isInkAnnotation(annotation)) return null;
+    const ink = annotation.ink;
+    if (ink === undefined || !isSupportedInkPayload(ink) || ink.kind !== "page") return null;
+    return ink.pageNumber - 1;
+}
+
+/**
+ * Minimal overlayer contract shared by Foliate's tracked Overlayer and the
+ * engine-managed comic page overlays used where fixed-layout renderers do not
+ * provide one (paged comics and the continuous comic strip).
+ */
+export interface FoliateInkOverlayerLike {
+    element?: Element | null;
+    addInk(key: string, points: readonly InkAnchorPoint[], color: string, width: number): void;
+    removeInk?(key: string): void;
+}
+
+/**
+ * Adapter surface for one rendered comic page (zero-based section index). The
+ * event/display space is the section iframe viewport for paged comics and the
+ * top-level reading viewport for scroll comics; `normalizedToOverlay` maps
+ * canonical normalized page coordinates into the ink overlayer's local space.
+ */
+export interface ComicPageSurface {
+    sectionIndex: number;
+    pageNumber: number;
+    doc: Document | null;
+    image: Element | null;
+    overlayer: FoliateInkOverlayerLike;
+    /** Event target root receiving the page's pointer events. */
+    eventRoot: EventTarget;
+    /** Elements whose touch-action/user-select are suppressed while drawing. */
+    styleElements: Element[];
+    getImageRect(): Rect | null;
+    normalizedToOverlay(normalized: Point): InkAnchorPoint | null;
+    normalizedToDisplay(normalized: Point): InkAnchorPoint | null;
+    pointerToNormalized(point: InkAnchorPoint): InkAnchorPoint | null;
+}
+
+export interface BuildComicPageInkPayloadInput {
+    pageNumber: number;
+    color?: HighlightColor | string | null;
+    widthLevel?: InkWidthLevel | number | null;
+    points: readonly (Point | unknown)[];
+}
+
+/** Build a validated versioned comic page ink payload, or `null` when unusable. */
+export function buildComicPageInkPayload(
+    input: BuildComicPageInkPayloadInput,
+): InkPagePayload | null {
+    if (!input || typeof input !== "object") return null;
+    const pageNumber = input.pageNumber;
+    if (!isFiniteNumber(pageNumber) || !Number.isInteger(pageNumber) || pageNumber < 1) {
+        return null;
+    }
+    const points: Array<{ x: number; y: number }> = [];
+    if (Array.isArray(input.points)) {
+        for (const value of input.points) {
+            if (!isFiniteInkPoint(value)) continue;
+            points.push(clampComicPagePoint(value));
+        }
+    }
+    if (points.length < 2) return null;
+    return {
+        version: 1,
+        kind: "page",
+        color: normalizeInkColor(input.color),
+        widthLevel: normalizeInkWidthLevel(input.widthLevel),
+        pageNumber,
+        points,
+    };
+}
+
+export interface BuildComicInkAnnotationInput extends BuildComicPageInkPayloadInput {
+    bookId: string;
+    id?: string;
+    createdAt?: Date | string | number | null;
 }
 
 export interface ReflowStrokeResolveOptions {
@@ -519,6 +627,33 @@ export function buildReflowInkAnnotation(
         selectedText: INK_PLACEHOLDER_TEXT,
         color: payload.color,
         createdAt: toDate(input.createdAt),
+        ink: payload,
+    };
+}
+
+/**
+ * Build the complete legacy-visible `Annotation` envelope for a comic page ink
+ * stroke. `pageNumber` is the persisted 1-based section/page index; the
+ * dedicated `ink:comic:{pageNumber}` location is only a compatibility field.
+ */
+export function buildComicInkAnnotation(
+    input: BuildComicInkAnnotationInput,
+): Annotation | null {
+    if (!input || typeof input !== "object" || typeof input.bookId !== "string") return null;
+    const payload = buildComicPageInkPayload(input);
+    if (!payload) return null;
+    const id = typeof input.id === "string" && input.id.trim().length > 0
+        ? input.id
+        : createInkId();
+    return {
+        id,
+        bookId: input.bookId,
+        type: "note",
+        location: `ink:comic:${payload.pageNumber}`,
+        selectedText: INK_PLACEHOLDER_TEXT,
+        color: payload.color,
+        createdAt: toDate(input.createdAt),
+        pageNumber: payload.pageNumber,
         ink: payload,
     };
 }

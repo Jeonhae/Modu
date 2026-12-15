@@ -79,7 +79,7 @@ interface ReaderViewportProps {
      * none. Purely a display hint — `document.<ext>` is the last resort.
      */
     filenameHint?: string;
-    /** Active annotation tool; only pen/eraser enter reflowable ink drawing mode. */
+    /** Active annotation tool; only pen/eraser enter foliate/comic ink drawing mode. */
     inkTool?: ReaderAnnotationTool;
     inkColor?: HighlightColor;
     inkWidth?: InkWidthLevel;

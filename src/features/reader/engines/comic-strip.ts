@@ -175,6 +175,7 @@ export class ComicStrip extends HTMLElement {
                 if (index <= anchor.index) this.restorePosition(anchor);
                 this.position = this.readPosition();
                 resource.loaded = true;
+                this.dispatchEvent(new CustomEvent('load', { detail: { index, image } }));
                 resolve();
             } catch (error) {
                 if (generation !== this.generation && this.book.sections[index] !== section) section.unload?.();
@@ -252,6 +253,14 @@ export class ComicStrip extends HTMLElement {
     }
     get atEnd(): boolean { return this.pages.length > 0 && this.scroller.scrollHeight - this.scroller.clientHeight - this.scroller.scrollTop <= 2; }
     get atStart(): boolean { return this.scroller.scrollTop <= 2; }
+    /** Page elements currently hosted by the strip, for ink surface adaptation. */
+    getInkPages(): Array<{ index: number; page: HTMLElement; image: HTMLImageElement | null }> {
+        return this.pages.map((page, index) => ({
+            index,
+            page,
+            image: (page.querySelector('img') as HTMLImageElement | null) ?? null,
+        }));
+    }
     getContents(): Array<{ doc: Document; index: number }> { return []; }
     setStyles(_css: string | string[]): void { /* Comic images retain their own colors and contiguous geometry. */ }
     destroy(): void {

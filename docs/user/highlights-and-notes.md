@@ -1,8 +1,8 @@
 # Highlights and Notes
 
-Highlight text in six colors, attach notes, save bookmarks, draw freehand in reflowable books, PDFs and RSS articles, and share any highlight as an image.
+Highlight text in six colors, attach notes, save bookmarks, draw freehand in books, PDFs, comics and RSS articles, and share any highlight as an image.
 
-Highlights, notes and bookmarks work in books, PDFs, comics and RSS articles. Freehand ink works in reflowable books (EPUB, MOBI, AZW, AZW3, FB2), PDFs and RSS articles; fixed-layout comics (CBZ/CBR) do not support freehand ink yet. Everything is stored on your device. To get highlights and notes into another app from the desktop app, see [Markdown export for Obsidian and Logseq](vault-sync.md). Freehand ink is never exported to Markdown.
+Highlights, notes and bookmarks work in books, PDFs, comics and RSS articles. Freehand ink works in reflowable books (EPUB, MOBI, AZW, AZW3, FB2), PDFs, RSS articles and CBZ/CBR comics in both Paged and Scroll modes. Pre-paginated (fixed-layout) EPUB is a known limitation and is not supported for page ink. Everything is stored on your device. To get highlights and notes into another app from the desktop app, see [Markdown export for Obsidian and Logseq](vault-sync.md). Freehand ink is never exported to Markdown.
 
 ## Highlight text
 
@@ -61,22 +61,24 @@ Bookmarks mark a position. They have no text and no color. They are not written 
 3. Click an entry, or its Jump to link, to go to that spot in the book. Ink entries jump to the stroke's anchored section or page without searching for placeholder text. Each Ink row shows its colour swatch, **Ink**, location, date, Jump and Delete controls; stroke thumbnails are not shown.
 4. Click the three-dot menu on a highlight entry to choose Edit note, Share or Delete. Deleting ink from the Ink tab can be undone with Undo (`Ctrl/Cmd+Z`).
 
-## Draw freehand on books and RSS articles
+## Draw freehand on books, comics and RSS articles
 
-Reflowable books (EPUB, MOBI, AZW, AZW3, FB2) and RSS articles support freehand ink. Pre-paginated (fixed-layout) EPUB is a known limitation and is not supported for page ink. Fixed-layout comic archives (CBZ/CBR) do not support freehand ink yet.
+Reflowable books (EPUB, MOBI, AZW, AZW3, FB2), RSS articles and CBZ/CBR comics support freehand ink. Pre-paginated (fixed-layout) EPUB is a known limitation and is not supported for page ink.
 
 1. Click the **Pen** icon button in the reader top bar. It is icon-only; its tooltip and screen-reader name are Pen. The annotation panel opens with Pen active.
 2. Choose a tool in the panel:
    - **Pen** draws freehand lines with the mouse, a finger or a stylus.
-   - **Eraser** removes whole ink strokes touched by a click or drag. In reflowable books and RSS articles the Eraser removes ink only; text highlights and notes are not deleted by it.
+   - **Eraser** removes whole ink strokes touched by a click or drag. In reflowable books, RSS articles and comics the Eraser removes ink only; text highlights and notes are not deleted by it. In comics it erases only strokes on the page where the drag begins.
 3. Choose one of six colours (yellow, green, blue, red, orange or purple) and a width (**Thin**, **Medium** or **Thick**). New ink defaults to blue and medium; the chosen colour and width are remembered across books and restarts. Larger content zoom scales strokes with the text.
 4. Drag to draw. A live preview follows the pointer, and the stroke is saved when you lift the pointer. Pressure is ignored. Strokes too short to be a mark (about 2 px) are discarded, and only one pointer draws at a time.
 5. Use **Undo** and **Redo** in the panel, or `Ctrl/Cmd+Z` and `Ctrl/Cmd+Shift+Z` / `Ctrl+Y` when focus is not in a text field. These shortcuts and `Escape` also work while focus is inside the book page. History covers drawing, erasing and deleting ink from the Ink tab for the current reading session; it survives hiding the panel and turning pages, and clears when you close the book.
 6. Click **Done**, the Pen button again, press `Escape`, or use Android back to leave drawing mode.
 
-While drawing mode is active, text selection, tap-to-turn and swipe-to-turn are suspended so drags only draw ink. The bottom progress bar and keyboard navigation remain usable and keep drawing mode active. Starting a stroke then turning the page, loading another section, resizing or rotating the window, changing zoom/layout/flow, or leaving drawing mode discards the unfinished stroke. A stroke stays clipped to the section where it began.
+While drawing mode is active, text selection, tap-to-turn and swipe-to-turn are suspended so drags only draw ink. The bottom progress bar, the panel's Prev/Next page controls on comics, and keyboard navigation remain usable and keep drawing mode active. Starting a stroke then turning the page, loading another section, resizing or rotating the window, changing zoom/layout/flow or switching between Paged and Scroll on a comic, or leaving drawing mode discards the unfinished stroke. A stroke stays clipped to the section or comic page where it began.
 
-Each stroke point is anchored to the nearby text character, or to the nearest paragraph/content block, or to the overall section position when there is no text or block. Font, zoom, margin, window size, line-wrap and paginated/scroll changes relocate the stroke with its content. Ink stays with its section when you turn pages, leave, return or reopen the book. On RSS articles the same drawing, erasing, Ink tab and undo behaviour works.
+Each reflowable stroke point is anchored to the nearby text character, or to the nearest paragraph/content block, or to the overall section position when there is no text or block. Font, zoom, margin, window size, line-wrap and paginated/scroll changes relocate the stroke with its content. Ink stays with its section when you turn pages, leave, return or reopen the book. On RSS articles the same drawing, erasing, Ink tab and undo behaviour works.
+
+In CBZ/CBR comics, strokes are stored in normalized page coordinates relative to the page image. Each stroke stays on its original comic page when you resize the window, zoom, or switch between Paged and Scroll modes, and erasing affects only the page you touch. Ink in the Ink tab jumps back to the stroke's comic page without searching for placeholder text. PDFs use their own page ink behaviour, described under [Mark up a PDF](#mark-up-a-pdf).
 
 ## Mark up a PDF
 

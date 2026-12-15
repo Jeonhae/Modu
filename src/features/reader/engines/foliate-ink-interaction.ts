@@ -4,8 +4,10 @@ import {
 } from "../../../core/lib/ink-annotation";
 import type { Annotation, HighlightColor, InkPointAnchor, InkWidthLevel } from "../../../core/types";
 import { createInkPointAnchor, sectionBoxForDocument, type InkAnchorPoint } from "../lib/ink-anchors";
+import { clampComicPagePoint, comicPointToPage, type Point } from "../lib/comic-ink-coordinates";
 import { simplifyStroke } from "../lib/ink-stroke";
 import {
+    buildComicInkAnnotation,
     buildReflowInkAnnotation,
     computeInkOverlayOffset,
     convertInkPointsToOverlay,
@@ -14,6 +16,7 @@ import {
     formatInkColor,
     formatInkWidth,
     getInkStrokeStyle,
+    getRenderablePageInk,
     getRenderableReflowInk,
     inkOverlayContextFor,
     INK_PREVIEW_KEY,
@@ -21,6 +24,7 @@ import {
     normalizeInkColor,
     normalizeInkWidthLevel,
     quantizeInkAnchor,
+    type ComicPageSurface,
 } from "./foliate-ink-core";
 import type { FoliateInkRenderer } from "./foliate-ink-render-cache";
 
@@ -39,6 +43,9 @@ export interface FoliateInkInteractionHost {
     getView(): any;
     getRenderScale(): number;
     isFixedLayout(): boolean;
+    /** Whether the active format is a CBZ/CBR comic (paged or scroll). */
+    isComic?(): boolean;
+    getComicSurfaces?(): ComicPageSurface[];
 }
 
 interface InkStyleSnapshot {
@@ -47,11 +54,13 @@ interface InkStyleSnapshot {
 }
 
 interface InkDocSession {
-    doc: Document;
+    scopeTarget: EventTarget;
+    doc: Document | null;
     win: Window | null;
     sectionIndex: number | null;
     styles: Map<Element, Map<string, InkStyleSnapshot>>;
     cleanup: () => void;
+    isComicScope: boolean;
 }
 
 interface InkPenGesture {
@@ -77,7 +86,30 @@ interface InkEraserGesture {
     lastPoint: InkAnchorPoint | null;
 }
 
-type InkGesture = InkPenGesture | InkEraserGesture;
+interface ComicPenGesture {
+    kind: "comic-pen";
+    pointerId: number;
+    scope: EventTarget;
+    surface: ComicPageSurface;
+    captureTarget: Element | null;
+    captured: boolean;
+    points: InkAnchorPoint[];
+    color: HighlightColor;
+    widthLevel: InkWidthLevel;
+    bookId: string;
+}
+
+interface ComicEraserGesture {
+    kind: "comic-eraser";
+    pointerId: number;
+    scope: EventTarget;
+    surface: ComicPageSurface;
+    captureTarget: Element | null;
+    captured: boolean;
+    lastPoint: InkAnchorPoint | null;
+}
+
+type InkGesture = InkPenGesture | InkEraserGesture | ComicPenGesture | ComicEraserGesture;
 
 /**
  * Reflowable ink pointer interaction: drawing/erasing mode configuration,
@@ -92,6 +124,7 @@ export class FoliateInkInteractionController {
     private onAdd: ((annotation: Annotation) => void) | null = null;
     private onRemove: ((annotation: Annotation) => void) | null = null;
     private readonly docSessions: Map<Document, InkDocSession> = new Map();
+    private readonly comicScopeSessions: Map<EventTarget, InkDocSession> = new Map();
     private gesture: InkGesture | null = null;
     private globalListenersAttached = false;
     private globalListenerCleanup: Array<() => void> = [];
@@ -143,7 +176,7 @@ export class FoliateInkInteractionController {
     }
 
     isDrawingSupported(): boolean {
-        return this.tool !== "none" && !this.host.isFixedLayout();
+        return this.tool !== "none" && (this.host.isComic?.() === true || !this.host.isFixedLayout());
     }
 
     hasActiveGesture(): boolean {
@@ -157,6 +190,17 @@ export class FoliateInkInteractionController {
         this.releasePointer(gesture);
         if (gesture.kind === "pen") {
             this.clearPreview(gesture);
+        } else if (gesture.kind === "comic-pen") {
+            this.clearComicPreview(gesture.surface);
+        }
+    }
+
+    private getComicSurfaces(): ComicPageSurface[] {
+        try {
+            const surfaces = this.host.getComicSurfaces?.();
+            return Array.isArray(surfaces) ? surfaces : [];
+        } catch {
+            return [];
         }
     }
 
@@ -164,6 +208,7 @@ export class FoliateInkInteractionController {
         if (!this.isDrawingSupported()) {
             this.cancelActiveGesture();
             this.detachAllDocSessions();
+            this.detachAllComicScopeSessions();
             return;
         }
         const activeDocs = new Set<Document>();
@@ -176,10 +221,36 @@ export class FoliateInkInteractionController {
                 typeof content.index === "number" ? content.index : null,
             );
         }
+        const activeScopeRoots = new Set<EventTarget>();
+        if (this.host.isComic?.() === true) {
+            for (const surface of this.getComicSurfaces()) {
+                if (!surface) continue;
+                if (surface.doc && typeof surface.doc.addEventListener === "function") {
+                    activeDocs.add(surface.doc);
+                    this.ensureDocSession(surface.doc, surface.sectionIndex);
+                }
+                if (!surface.doc && surface.eventRoot
+                    && typeof surface.eventRoot.addEventListener === "function") {
+                    activeScopeRoots.add(surface.eventRoot);
+                    this.ensureComicScopeSession(surface.eventRoot);
+                }
+            }
+        }
         for (const [doc, session] of Array.from(this.docSessions.entries())) {
             if (!activeDocs.has(doc)) {
                 this.detachDocSession(doc, session);
             }
+        }
+        for (const [root, session] of Array.from(this.comicScopeSessions.entries())) {
+            if (!activeScopeRoots.has(root)) {
+                this.detachComicScopeSession(root, session);
+            }
+        }
+        for (const session of this.docSessions.values()) {
+            this.applyDrawingStyles(session);
+        }
+        for (const session of this.comicScopeSessions.values()) {
+            this.applyDrawingStyles(session);
         }
     }
 
@@ -195,15 +266,49 @@ export class FoliateInkInteractionController {
             this.applyDrawingStyles(existing);
             return;
         }
+        const session = this.createScopeSession(doc, doc, sectionIndex, false);
+        this.docSessions.set(doc, session);
+        this.applyDrawingStyles(session);
+    }
 
+    private ensureComicScopeSession(root: EventTarget): void {
+        if (!this.isDrawingSupported()) return;
+        if (!root || typeof root.addEventListener !== "function") return;
+        const existing = this.comicScopeSessions.get(root);
+        if (existing) {
+            this.applyDrawingStyles(existing);
+            return;
+        }
+        let win: Window | null = null;
+        try {
+            const ownerDocument = (root as ShadowRoot).ownerDocument
+                ?? (root as Document);
+            win = ownerDocument?.defaultView ?? (typeof window !== "undefined" ? window : null);
+        } catch {
+            win = typeof window !== "undefined" ? window : null;
+        }
+        const session = this.createScopeSession(root, null, null, true, win);
+        this.comicScopeSessions.set(root, session);
+        this.applyDrawingStyles(session);
+    }
+
+    private createScopeSession(
+        scopeTarget: EventTarget,
+        doc: Document | null,
+        sectionIndex: number | null,
+        isComicScope: boolean,
+        winOverride?: Window | null,
+    ): InkDocSession {
         this.attachGlobalListeners();
-        const win = doc.defaultView ?? null;
+        const win = winOverride !== undefined ? winOverride : (doc?.defaultView ?? null);
         const session: InkDocSession = {
+            scopeTarget,
             doc,
             win,
             sectionIndex,
             styles: new Map(),
             cleanup: () => undefined,
+            isComicScope,
         };
 
         const onPointerDown = (event: Event) => this.handlePointerDown(session, event);
@@ -236,23 +341,28 @@ export class FoliateInkInteractionController {
         };
 
         const pointerOptions: AddEventListenerOptions = { capture: true, passive: false };
-        add(doc, "pointerdown", onPointerDown, pointerOptions);
-        add(doc, "pointermove", onPointerMove, pointerOptions);
-        add(doc, "pointerup", onPointerUp, pointerOptions);
-        add(doc, "pointercancel", onPointerCancel, pointerOptions);
-        add(doc, "lostpointercapture", onLostPointerCapture, true);
-        add(doc, "pointerleave", onPointerLeave, true);
-        add(doc.documentElement, "pointerleave", onPointerLeave, true);
-        add(doc, "pointerout", onPointerOut, true);
-        add(doc, "contextmenu", onSuppress, true);
-        add(doc, "selectstart", onSuppress, true);
-        add(doc, "dragstart", onSuppress, true);
-        add(doc, "click", onSuppress, true);
-        add(doc, "dblclick", onSuppress, true);
-        add(doc, "touchstart", onTouch, { capture: true, passive: false });
-        add(doc, "touchmove", onTouch, { capture: true, passive: false });
-        add(doc, "touchend", onTouch, { capture: true, passive: false });
-        add(doc, "touchcancel", onTouch, { capture: true, passive: false });
+        add(scopeTarget, "pointerdown", onPointerDown, pointerOptions);
+        add(scopeTarget, "pointermove", onPointerMove, pointerOptions);
+        add(scopeTarget, "pointerup", onPointerUp, pointerOptions);
+        add(scopeTarget, "pointercancel", onPointerCancel, pointerOptions);
+        add(scopeTarget, "lostpointercapture", onLostPointerCapture, true);
+        add(scopeTarget, "pointerleave", onPointerLeave, true);
+        if (doc) {
+            add(doc, "pointerleave", onPointerLeave, true);
+            add(doc.documentElement, "pointerleave", onPointerLeave, true);
+        } else if (typeof (scopeTarget as ShadowRoot).host === "object") {
+            add((scopeTarget as ShadowRoot).host, "pointerleave", onPointerLeave, true);
+        }
+        add(scopeTarget, "pointerout", onPointerOut, true);
+        add(scopeTarget, "contextmenu", onSuppress, true);
+        add(scopeTarget, "selectstart", onSuppress, true);
+        add(scopeTarget, "dragstart", onSuppress, true);
+        add(scopeTarget, "click", onSuppress, true);
+        add(scopeTarget, "dblclick", onSuppress, true);
+        add(scopeTarget, "touchstart", onTouch, { capture: true, passive: false });
+        add(scopeTarget, "touchmove", onTouch, { capture: true, passive: false });
+        add(scopeTarget, "touchend", onTouch, { capture: true, passive: false });
+        add(scopeTarget, "touchcancel", onTouch, { capture: true, passive: false });
         add(win, "blur", onBlur as EventListener);
         add(win, "pointerleave", onPointerLeave, true);
 
@@ -261,13 +371,13 @@ export class FoliateInkInteractionController {
                 removals.pop()?.();
             }
         };
-        this.docSessions.set(doc, session);
-        this.applyDrawingStyles(session);
+        return session;
     }
 
     detachAllSessions(): void {
         this.cancelActiveGesture();
         this.detachAllDocSessions();
+        this.detachAllComicScopeSessions();
         this.removeGlobalListeners();
     }
 
@@ -280,8 +390,25 @@ export class FoliateInkInteractionController {
         this.detachAllSessions();
     }
 
+    private gestureScope(gesture: InkGesture): EventTarget {
+        if (gesture.kind === "comic-pen" || gesture.kind === "comic-eraser") {
+            return gesture.scope;
+        }
+        return gesture.doc;
+    }
+
+    private gestureMatchesSession(gesture: InkGesture, session: InkDocSession): boolean {
+        return this.gestureScope(gesture) === session.scopeTarget;
+    }
+
+    private isActiveSession(session: InkDocSession): boolean {
+        return session.doc
+            ? this.docSessions.get(session.doc) === session
+            : this.comicScopeSessions.get(session.scopeTarget) === session;
+    }
+
     private detachDocSession(doc: Document, session: InkDocSession): void {
-        if (this.gesture?.doc === doc) {
+        if (this.gesture && this.gestureMatchesSession(this.gesture, session)) {
             this.cancelActiveGesture();
         }
         try {
@@ -292,6 +419,21 @@ export class FoliateInkInteractionController {
         this.restoreDrawingStyles(session);
         if (this.docSessions.get(doc) === session) {
             this.docSessions.delete(doc);
+        }
+    }
+
+    private detachComicScopeSession(root: EventTarget, session: InkDocSession): void {
+        if (this.gesture && this.gestureMatchesSession(this.gesture, session)) {
+            this.cancelActiveGesture();
+        }
+        try {
+            session.cleanup();
+        } catch {
+            // Ignore teardown errors on unloaded documents.
+        }
+        this.restoreDrawingStyles(session);
+        if (this.comicScopeSessions.get(root) === session) {
+            this.comicScopeSessions.delete(root);
         }
     }
 
@@ -310,11 +452,46 @@ export class FoliateInkInteractionController {
         }
     }
 
+    private detachAllComicScopeSessions(): void {
+        this.cancelActiveGesture();
+        for (const [root, session] of Array.from(this.comicScopeSessions.entries())) {
+            try {
+                session.cleanup();
+            } catch {
+                // Ignore teardown errors on removed comic surfaces.
+            }
+            this.restoreDrawingStyles(session);
+            if (this.comicScopeSessions.get(root) === session) {
+                this.comicScopeSessions.delete(root);
+            }
+        }
+    }
+
     private isEventInsideInkSession(event: Event): boolean {
         const target = event.target as Node | null;
         if (!target || typeof target !== "object") return false;
         const owner = target.nodeType === 9 ? target as Document : target.ownerDocument;
-        return Boolean(owner && this.docSessions.has(owner));
+        if (owner && this.docSessions.has(owner)) return true;
+        if (this.comicScopeSessions.size === 0) return false;
+        try {
+            if (typeof (event as Event & { composedPath?: () => EventTarget[] }).composedPath === "function") {
+                const path = (event as Event & { composedPath: () => EventTarget[] }).composedPath();
+                for (const entry of path) {
+                    if (this.comicScopeSessions.has(entry)) return true;
+                }
+            }
+        } catch {
+            // Fall back to root-node inspection below.
+        }
+        try {
+            const root = typeof (target as Node & { getRootNode?: () => Node }).getRootNode === "function"
+                ? (target as Node & { getRootNode: () => Node }).getRootNode()
+                : null;
+            if (root && this.comicScopeSessions.has(root as unknown as EventTarget)) return true;
+        } catch {
+            // No root node available.
+        }
+        return false;
     }
 
     private attachGlobalListeners(): void {
@@ -368,9 +545,19 @@ export class FoliateInkInteractionController {
 
     private applyDrawingStyles(session: InkDocSession): void {
         if (!this.isDrawingSupported()) return;
-        const elements: Element[] = [];
-        if (session.doc.documentElement) elements.push(session.doc.documentElement);
-        if (session.doc.body) elements.push(session.doc.body);
+        const elements = new Set<Element>();
+        if (session.doc) {
+            if (session.doc.documentElement) elements.add(session.doc.documentElement);
+            if (session.doc.body) elements.add(session.doc.body);
+        }
+        if (this.host.isComic?.() === true) {
+            for (const surface of this.getComicSurfaces()) {
+                if (!surface || surface.eventRoot !== session.scopeTarget) continue;
+                for (const element of surface.styleElements) {
+                    if (element) elements.add(element);
+                }
+            }
+        }
         for (const element of elements) {
             for (const property of ["touch-action", "user-select", "-webkit-user-select"]) {
                 this.suppressStyle(session, element, property, "none");
@@ -515,6 +702,31 @@ export class FoliateInkInteractionController {
         return candidates[0] ?? null;
     }
 
+    private resolveSessionCaptureTarget(
+        event: Event,
+        session: InkDocSession,
+        surface: ComicPageSurface,
+    ): Element | null {
+        const candidates: Array<Element | null> = [
+            event.target && typeof event.target === "object" && (event.target as Node).nodeType === 1
+                ? event.target as Element
+                : null,
+            surface.image,
+            surface.image?.parentElement ?? null,
+            session.doc?.documentElement ?? null,
+            session.doc?.body ?? null,
+            (session.scopeTarget as ShadowRoot).host ?? null,
+            ...surface.styleElements,
+        ];
+        for (const candidate of candidates) {
+            if (!candidate) continue;
+            if (typeof (candidate as { setPointerCapture?: unknown }).setPointerCapture === "function") {
+                return candidate;
+            }
+        }
+        return candidates.find(Boolean) ?? null;
+    }
+
     private capturePointer(target: Element | null, pointerId: number): boolean {
         if (!target) return false;
         try {
@@ -543,6 +755,7 @@ export class FoliateInkInteractionController {
     private resolveContentForSession(
         session: InkDocSession,
     ): { content: any; sectionIndex: number } | null {
+        if (!session.doc) return null;
         const contents = this.renderer.getContents();
         let content = contents.find((entry) => entry?.doc === session.doc) ?? null;
         if (!content && session.sectionIndex !== null) {
@@ -564,6 +777,90 @@ export class FoliateInkInteractionController {
         return { content, sectionIndex };
     }
 
+    private findComicSurfaceForEvent(
+        session: InkDocSession,
+        event: Event,
+        point: InkAnchorPoint | null,
+    ): ComicPageSurface | null {
+        if (this.host.isComic?.() !== true) return null;
+        const surfaces = this.getComicSurfaces().filter((surface) => surface != null);
+        if (surfaces.length === 0) return null;
+        if (session.doc) {
+            const byDoc = surfaces.find((surface) => surface.doc === session.doc);
+            if (byDoc) return byDoc;
+            if (session.sectionIndex !== null) {
+                const byIndex = surfaces.find((surface) => surface.sectionIndex === session.sectionIndex);
+                if (byIndex && (!byIndex.doc || byIndex.doc === session.doc)) return byIndex;
+            }
+            return null;
+        }
+        const rooted = surfaces.filter((surface) => surface.eventRoot === session.scopeTarget);
+        if (rooted.length === 0) return null;
+        const target = event.target as Node | null;
+        let path: EventTarget[] = [];
+        try {
+            const composedPath = (event as Event & { composedPath?: () => EventTarget[] }).composedPath;
+            if (typeof composedPath === "function") path = composedPath.call(event);
+        } catch {
+            path = [];
+        }
+        for (const surface of rooted) {
+            const image = surface.image;
+            const page = image?.parentElement ?? null;
+            if (image && (target === image || path.includes(image))) return surface;
+            if (page && (target === page || path.includes(page))) return surface;
+        }
+        if (point) {
+            const hits = rooted.filter((surface) => {
+                const rect = surface.getImageRect();
+                if (!rect || !(rect.width > 0) || !(rect.height > 0)) return false;
+                return point.x >= rect.left && point.x <= rect.left + rect.width
+                    && point.y >= rect.top && point.y <= rect.top + rect.height;
+            });
+            if (hits.length > 0) return hits[hits.length - 1];
+        }
+        return rooted.length === 1 ? rooted[0] : null;
+    }
+
+    private startComicGesture(
+        session: InkDocSession,
+        event: Event,
+        surface: ComicPageSurface,
+        point: InkAnchorPoint,
+        pointerId: number,
+    ): void {
+        const captureTarget = this.resolveSessionCaptureTarget(event, session, surface);
+        const captured = this.capturePointer(captureTarget, pointerId);
+        if (this.tool === "eraser") {
+            const gesture: ComicEraserGesture = {
+                kind: "comic-eraser",
+                pointerId,
+                scope: session.scopeTarget,
+                surface,
+                captureTarget,
+                captured,
+                lastPoint: point,
+            };
+            this.gesture = gesture;
+            this.eraseComicAlongSegment(gesture, [point]);
+            return;
+        }
+        const gesture: ComicPenGesture = {
+            kind: "comic-pen",
+            pointerId,
+            scope: session.scopeTarget,
+            surface,
+            captureTarget,
+            captured,
+            points: [point],
+            color: this.color,
+            widthLevel: this.widthLevel,
+            bookId: this.bookId,
+        };
+        this.gesture = gesture;
+        this.updateComicPreview(gesture);
+    }
+
     private handlePointerDown(session: InkDocSession, event: Event): void {
         if (!this.isDrawingSupported()) return;
         const button = this.readPointerButton(event);
@@ -572,7 +869,7 @@ export class FoliateInkInteractionController {
         const isPrimary = (event as { isPrimary?: unknown }).isPrimary;
         if (isPrimary === false) {
             this.stopEvent(event);
-            if (this.gesture?.kind === "pen" && this.gesture.pointerId !== pointerId) {
+            if (this.gesture && this.isPenGesture(this.gesture) && this.gesture.pointerId !== pointerId) {
                 this.cancelActiveGesture();
             }
             return;
@@ -580,7 +877,7 @@ export class FoliateInkInteractionController {
 
         this.stopEvent(event);
         if (this.gesture) {
-            if (this.gesture.kind === "pen") {
+            if (this.isPenGesture(this.gesture)) {
                 if (this.gesture.pointerId !== pointerId) {
                     this.cancelActiveGesture();
                 }
@@ -594,16 +891,23 @@ export class FoliateInkInteractionController {
 
         const point = this.readPointerPoint(event);
         if (!point) return;
+        if (this.host.isComic?.() === true) {
+            const surface = this.findComicSurfaceForEvent(session, event, point);
+            if (!surface) return;
+            this.startComicGesture(session, event, surface, point, pointerId);
+            return;
+        }
         const resolved = this.resolveContentForSession(session);
-        if (!resolved) return;
-        const captureTarget = this.resolveCaptureTarget(event, session.doc);
+        if (!resolved || !session.doc) return;
+        const doc = session.doc;
+        const captureTarget = this.resolveCaptureTarget(event, doc);
         const captured = this.capturePointer(captureTarget, pointerId);
 
         if (this.tool === "eraser") {
             const gesture: InkEraserGesture = {
                 kind: "eraser",
                 pointerId,
-                doc: session.doc,
+                doc,
                 sectionIndex: resolved.sectionIndex,
                 captureTarget,
                 captured,
@@ -617,7 +921,7 @@ export class FoliateInkInteractionController {
         const gesture: InkPenGesture = {
             kind: "pen",
             pointerId,
-            doc: session.doc,
+            doc,
             sectionIndex: resolved.sectionIndex,
             captureTarget,
             captured,
@@ -629,16 +933,32 @@ export class FoliateInkInteractionController {
         this.gesture = gesture;
     }
 
+    private isPenGesture(gesture: InkGesture): boolean {
+        return gesture.kind === "pen" || gesture.kind === "comic-pen";
+    }
+
     private handlePointerMove(session: InkDocSession, event: Event): void {
         if (!this.isDrawingSupported()) return;
         const gesture = this.gesture;
-        if (!gesture || gesture.doc !== session.doc) return;
+        if (!gesture || !this.gestureMatchesSession(gesture, session)) return;
         const pointerId = this.readPointerId(event);
         if (gesture.pointerId !== pointerId) return;
         this.stopEvent(event);
 
         const positions = this.readMovePoints(event);
         if (positions.length === 0) return;
+
+        if (gesture.kind === "comic-pen") {
+            for (const point of positions) gesture.points.push(point);
+            this.updateComicPreview(gesture);
+            return;
+        }
+        if (gesture.kind === "comic-eraser") {
+            const segment = gesture.lastPoint ? [gesture.lastPoint, ...positions] : positions;
+            gesture.lastPoint = positions[positions.length - 1];
+            this.eraseComicAlongSegment(gesture, segment);
+            return;
+        }
 
         if (gesture.kind === "pen") {
             for (const point of positions) gesture.points.push(point);
@@ -654,7 +974,7 @@ export class FoliateInkInteractionController {
     private handlePointerUp(session: InkDocSession, event: Event): void {
         if (!this.isDrawingSupported()) return;
         const gesture = this.gesture;
-        if (!gesture || gesture.doc !== session.doc) return;
+        if (!gesture || !this.gestureMatchesSession(gesture, session)) return;
         const pointerId = this.readPointerId(event);
         if (gesture.pointerId !== pointerId) return;
         const button = this.readPointerButton(event);
@@ -663,6 +983,28 @@ export class FoliateInkInteractionController {
 
         this.gesture = null;
         this.releasePointer(gesture);
+
+        if (gesture.kind === "comic-pen") {
+            const finalPoint = this.readPointerPoint(event);
+            if (finalPoint) {
+                const last = gesture.points[gesture.points.length - 1];
+                if (!last || last.x !== finalPoint.x || last.y !== finalPoint.y) {
+                    gesture.points.push(finalPoint);
+                }
+            }
+            this.clearComicPreview(gesture.surface);
+            this.finishComicPenStroke(gesture);
+            return;
+        }
+        if (gesture.kind === "comic-eraser") {
+            const finalPoint = this.readPointerPoint(event);
+            if (finalPoint) {
+                const segment = gesture.lastPoint ? [gesture.lastPoint, finalPoint] : [finalPoint];
+                gesture.lastPoint = finalPoint;
+                this.eraseComicAlongSegment(gesture, segment);
+            }
+            return;
+        }
 
         if (gesture.kind === "pen") {
             const finalPoint = this.readPointerPoint(event);
@@ -687,7 +1029,7 @@ export class FoliateInkInteractionController {
 
     private handlePointerCancel(session: InkDocSession, event: Event): void {
         const gesture = this.gesture;
-        if (!gesture || gesture.doc !== session.doc) return;
+        if (!gesture || !this.gestureMatchesSession(gesture, session)) return;
         if (gesture.pointerId !== this.readPointerId(event)) return;
         this.stopEvent(event);
         this.cancelActiveGesture();
@@ -695,17 +1037,17 @@ export class FoliateInkInteractionController {
 
     private handleLostPointerCapture(session: InkDocSession, event: Event): void {
         const gesture = this.gesture;
-        if (!gesture || gesture.doc !== session.doc) return;
+        if (!gesture || !this.gestureMatchesSession(gesture, session)) return;
         if (gesture.pointerId !== this.readPointerId(event)) return;
         this.cancelActiveGesture();
     }
 
     private handlePointerLeave(session: InkDocSession, event: Event): void {
         const gesture = this.gesture;
-        if (!gesture || gesture.doc !== session.doc) return;
+        if (!gesture || !this.gestureMatchesSession(gesture, session)) return;
         const rawId = (event as { pointerId?: unknown }).pointerId;
         if (typeof rawId === "number" && Number.isFinite(rawId) && rawId !== gesture.pointerId) return;
-        if (gesture.kind === "pen" || !gesture.captured) {
+        if (this.isPenGesture(gesture) || !gesture.captured) {
             this.cancelActiveGesture();
         }
     }
@@ -724,33 +1066,52 @@ export class FoliateInkInteractionController {
         return false;
     }
 
+    private isRelatedTargetInsideSession(session: InkDocSession, related: unknown): boolean {
+        if (session.doc) return this.isRelatedTargetInsideDocument(session.doc, related);
+        if (!related || typeof related !== "object") return false;
+        try {
+            if (related === session.scopeTarget) return true;
+            const node = related as Node;
+            const root = typeof (node as Node & { getRootNode?: () => Node }).getRootNode === "function"
+                ? (node as Node & { getRootNode: () => Node }).getRootNode()
+                : null;
+            if (root === session.scopeTarget) return true;
+            if (session.scopeTarget instanceof ShadowRoot) {
+                return session.scopeTarget.contains(node);
+            }
+        } catch {
+            return false;
+        }
+        return false;
+    }
+
     private handlePointerOut(session: InkDocSession, event: Event): void {
         const gesture = this.gesture;
-        if (!gesture || gesture.doc !== session.doc) return;
+        if (!gesture || !this.gestureMatchesSession(gesture, session)) return;
         const rawId = (event as { pointerId?: unknown }).pointerId;
         if (typeof rawId === "number" && Number.isFinite(rawId) && rawId !== gesture.pointerId) return;
         const related = (event as { relatedTarget?: unknown }).relatedTarget;
-        if (this.isRelatedTargetInsideDocument(session.doc, related)) return;
-        if (gesture.kind === "pen" || !gesture.captured) {
+        if (this.isRelatedTargetInsideSession(session, related)) return;
+        if (this.isPenGesture(gesture) || !gesture.captured) {
             this.cancelActiveGesture();
         }
     }
 
     private handleBlur(session: InkDocSession): void {
         const gesture = this.gesture;
-        if (!gesture || gesture.doc !== session.doc) return;
+        if (!gesture || !this.gestureMatchesSession(gesture, session)) return;
         this.cancelActiveGesture();
     }
 
     private handleSuppressEvent(session: InkDocSession, event: Event): void {
         if (!this.isDrawingSupported()) return;
-        if (!this.docSessions.has(session.doc)) return;
+        if (!this.isActiveSession(session)) return;
         this.stopEvent(event);
     }
 
     private handleTouchEvent(session: InkDocSession, event: Event): void {
         if (!this.isDrawingSupported()) return;
-        if (!this.docSessions.has(session.doc)) return;
+        if (!this.isActiveSession(session)) return;
         this.stopEvent(event);
     }
 
@@ -832,6 +1193,120 @@ export class FoliateInkInteractionController {
             this.onAdd?.(annotation);
         } catch (error) {
             if (import.meta.env.DEV) console.warn('[foliate] ink add callback failed', error);
+        }
+    }
+
+    private clearComicPreview(surface: ComicPageSurface): void {
+        const overlayer = surface.overlayer;
+        if (overlayer && typeof overlayer.removeInk === "function") {
+            try {
+                overlayer.removeInk(INK_PREVIEW_KEY);
+            } catch {
+                // Preview cleanup is best-effort.
+            }
+        }
+    }
+
+    private updateComicPreview(gesture: ComicPenGesture): void {
+        if (gesture.points.length < 2) return;
+        const surface = gesture.surface;
+        const overlayer = surface.overlayer;
+        if (!overlayer || typeof overlayer.addInk !== "function") return;
+        const overlayPoints: InkAnchorPoint[] = [];
+        for (const point of gesture.points) {
+            const normalized = surface.pointerToNormalized(point);
+            if (!normalized) continue;
+            const clamped = clampComicPagePoint(normalized);
+            const mapped = surface.normalizedToOverlay(clamped);
+            if (!mapped || !Number.isFinite(mapped.x) || !Number.isFinite(mapped.y)) continue;
+            overlayPoints.push({ x: mapped.x, y: mapped.y });
+        }
+        if (overlayPoints.length < 2) return;
+        try {
+            overlayer.addInk(
+                INK_PREVIEW_KEY,
+                overlayPoints,
+                formatInkColor(gesture.color),
+                formatInkWidth(gesture.widthLevel, this.host.getRenderScale()),
+            );
+        } catch {
+            // A live preview failure must not abort the stroke.
+        }
+    }
+
+    private finishComicPenStroke(gesture: ComicPenGesture): void {
+        const surface = gesture.surface;
+        const rect = surface.getImageRect();
+        if (!rect || !(rect.width > 0) || !(rect.height > 0)) return;
+        const maxX = rect.left + rect.width;
+        const maxY = rect.top + rect.height;
+        // Clip raw display points to the source page image before simplifying
+        // in image-local CSS pixels so a stroke never spills to another page.
+        const localPoints: Point[] = [];
+        for (const point of gesture.points) {
+            if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) continue;
+            const x = Math.min(maxX, Math.max(rect.left, point.x));
+            const y = Math.min(maxY, Math.max(rect.top, point.y));
+            localPoints.push({ x: x - rect.left, y: y - rect.top });
+        }
+        const simplified = simplifyStroke(localPoints);
+        if (simplified.length < 2) return;
+        const normalizedPoints: Point[] = [];
+        for (const point of simplified) {
+            const display = { x: point.x + rect.left, y: point.y + rect.top };
+            normalizedPoints.push(clampComicPagePoint(comicPointToPage(display, rect)));
+        }
+        const annotation = buildComicInkAnnotation({
+            bookId: gesture.bookId,
+            pageNumber: surface.pageNumber,
+            color: gesture.color,
+            widthLevel: gesture.widthLevel,
+            points: normalizedPoints,
+        });
+        if (!annotation) return;
+        if (typeof this.renderer.addLocalPageStroke === "function") {
+            this.renderer.addLocalPageStroke(annotation);
+        } else {
+            this.renderer.add(annotation);
+        }
+        try {
+            this.onAdd?.(annotation);
+        } catch (error) {
+            if (import.meta.env.DEV) console.warn('[foliate] ink add callback failed', error);
+        }
+    }
+
+    private eraseComicAlongSegment(gesture: ComicEraserGesture, eraserPoints: InkAnchorPoint[]): void {
+        if (eraserPoints.length === 0) return;
+        const surface = gesture.surface;
+        if (!surface.getImageRect()) return;
+        const targets: Annotation[] = [];
+        for (const annotation of this.renderer.getAnnotations()) {
+            const payload = getRenderablePageInk(annotation);
+            if (!payload || payload.pageNumber !== surface.pageNumber) continue;
+            const displayPoints: InkAnchorPoint[] = [];
+            for (const normalized of payload.points) {
+                const mapped = surface.normalizedToDisplay(normalized);
+                if (!mapped || !Number.isFinite(mapped.x) || !Number.isFinite(mapped.y)) continue;
+                displayPoints.push({ x: mapped.x, y: mapped.y });
+            }
+            if (displayPoints.length < 2) continue;
+            const style = getInkStrokeStyle(annotation, this.host.getRenderScale());
+            if (eraserHitsStroke(displayPoints, eraserPoints, {
+                strokeWidth: style.width,
+                tolerance: DEFAULT_ERASER_TOLERANCE,
+            })) {
+                targets.push(annotation);
+            }
+        }
+        for (const annotation of targets) {
+            const removed = this.renderer.removeLocalStroke(annotation.id);
+            if (!removed) continue;
+            try {
+                this.onRemove?.(removed);
+            } catch (error) {
+                if (import.meta.env.DEV) console.warn('[foliate] ink remove callback failed', error);
+            }
         }
     }
 

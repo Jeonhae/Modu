@@ -333,14 +333,14 @@ const BookReaderPage = memo(function BookReaderPage() {
     });
 
     // Single session-history recording entry point for user-initiated ink
-    // mutations. Task 10's reflowable/comic ink helpers should pair
-    // applyInkAnnotation* with one recordInkHistory call per user action; the
-    // Ink tab deletion path still needs that wiring.
+    // mutations. Reflowable and comic drawing/erasing pair applyInkAnnotation*
+    // with one recordInkHistory call per user action; panel Ink-tab deletion
+    // records through its own owner helper.
     const recordInkHistory = useCallback((operation: InkHistoryOperation) => {
         annotationController.pushOperation(operation);
     }, [annotationController.pushOperation]);
 
-    // Reflowable drawing commits each finished stroke once through this path.
+    // Non-PDF drawing commits each finished stroke once through this path.
     // The engine also updates its own ink map/overlay immediately; the reactive
     // ink sync below sees the same id and applies an idempotent engine update.
     const handleReflowInkAdd = useCallback((annotation: Annotation) => {

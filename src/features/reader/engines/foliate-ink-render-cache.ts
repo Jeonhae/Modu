@@ -7,19 +7,31 @@ import {
     type InkAnchorPoint,
 } from "../lib/ink-anchors";
 import {
+    comicPointToPage,
+    pagePointToComic,
+    type Point as ComicPoint,
+    type Rect as ComicRect,
+} from "../lib/comic-ink-coordinates";
+import {
     computeInkOverlayOffset,
     convertInkPointsToOverlay,
-    getInkAnnotationSectionIndex,
+    getInkAnnotationRenderSectionIndex,
     getInkStrokeStyle,
+    getRenderablePageInk,
     getRenderableReflowInk,
     inkOverlayContextFor,
     resolveReflowStrokePoints,
+    type ComicPageSurface,
 } from "./foliate-ink-core";
 
 export interface FoliateInkRenderHost {
     getView(): any;
     getBook(): any;
     getRenderScale(): number;
+    /** Whether the active format is a CBZ/CBR comic with page ink surfaces. */
+    isComic?(): boolean;
+    /** Currently mounted comic page surfaces (paged fixed layout + scroll strip). */
+    getComicSurfaces?(): ComicPageSurface[];
 }
 
 export interface FoliateInkRenderInvalidateOptions {
@@ -306,8 +318,8 @@ export class FoliateInkRenderer {
         this.resolvedPointsCache.delete(annotation.id);
         this.revision += 1;
         const sections = new Set<number>();
-        const previousSection = previous ? getInkAnnotationSectionIndex(previous) : null;
-        const nextSection = getInkAnnotationSectionIndex(annotation);
+        const previousSection = previous ? getInkAnnotationRenderSectionIndex(previous) : null;
+        const nextSection = getInkAnnotationRenderSectionIndex(annotation);
         if (previousSection !== null) sections.add(previousSection);
         if (nextSection !== null) sections.add(nextSection);
         if (sections.size === 0) {
@@ -324,7 +336,7 @@ export class FoliateInkRenderer {
         this.annotations.delete(id);
         this.resolvedPointsCache.delete(id);
         this.revision += 1;
-        const sectionIndex = existing ? getInkAnnotationSectionIndex(existing) : null;
+        const sectionIndex = existing ? getInkAnnotationRenderSectionIndex(existing) : null;
         if (sectionIndex !== null) {
             this.renderForSection(sectionIndex, false);
         }
@@ -348,6 +360,19 @@ export class FoliateInkRenderer {
         });
         this.revision += 1;
         this.renderForSection(seed.sectionIndex, true);
+    }
+
+    /** Store a freshly drawn page stroke and render it on its page surface. */
+    addLocalPageStroke(annotation: Annotation): void {
+        if (!isInkAnnotation(annotation)) return;
+        this.annotations.set(annotation.id, annotation);
+        this.revision += 1;
+        const sectionIndex = getInkAnnotationRenderSectionIndex(annotation);
+        if (sectionIndex === null) {
+            this.removeInkKeyFromOverlayers(annotation.id);
+            return;
+        }
+        this.renderForSection(sectionIndex, true);
     }
 
     /** Remove a locally erased stroke from the map/overlay immediately. */
@@ -421,14 +446,149 @@ export class FoliateInkRenderer {
         };
     }
 
+    private getComicSurfaces(): ComicPageSurface[] {
+        try {
+            const surfaces = this.host.getComicSurfaces?.();
+            return Array.isArray(surfaces) ? surfaces : [];
+        } catch {
+            return [];
+        }
+    }
+
+    private findComicSurface(
+        sectionIndex: number,
+        doc?: Document | null,
+        content?: any,
+    ): ComicPageSurface | null {
+        const surfaces = this.getComicSurfaces();
+        if (doc) {
+            const byDoc = surfaces.find((surface) =>
+                surface.sectionIndex === sectionIndex && surface.doc === doc);
+            if (byDoc) return byDoc;
+        }
+        const byIndex = surfaces.find((surface) => surface.sectionIndex === sectionIndex);
+        if (byIndex) return byIndex;
+        return this.createFallbackComicSurface(sectionIndex, doc, content);
+    }
+
+    /**
+     * Direct renderer hosts (outside the engine's comic surface adapter) may
+     * still provide a content overlayer on a comic-like section containing a
+     * page image. Derive the page surface from that document so page ink works
+     * with the same offset conversion.
+     */
+    private createFallbackComicSurface(
+        sectionIndex: number,
+        doc: Document | null | undefined,
+        content: any,
+    ): ComicPageSurface | null {
+        if (!doc || this.host.isComic?.() === false) return null;
+        const overlayer = content?.overlayer;
+        if (!overlayer || typeof overlayer.addInk !== "function") return null;
+        let image: Element | null = null;
+        try {
+            image = doc.querySelector?.("img") ?? null;
+        } catch {
+            image = null;
+        }
+        if (!image) return null;
+        const measure = (element: Element | null | undefined): ComicRect | null => {
+            if (!element || typeof element.getBoundingClientRect !== "function") return null;
+            try {
+                const rect = element.getBoundingClientRect();
+                if (!rect) return null;
+                const { left, top, width, height } = rect;
+                if (![left, top, width, height].every((value) => Number.isFinite(value))) return null;
+                if (width <= 0 || height <= 0) return null;
+                return { left, top, width, height };
+            } catch {
+                return null;
+            }
+        };
+        const getImageRect = () => measure(image)
+            ?? measure(doc.documentElement)
+            ?? measure(doc.body);
+        const styleElements: Element[] = [];
+        if (doc.documentElement) styleElements.push(doc.documentElement);
+        if (doc.body) styleElements.push(doc.body);
+        return {
+            sectionIndex,
+            pageNumber: sectionIndex + 1,
+            doc,
+            image,
+            overlayer,
+            eventRoot: doc,
+            styleElements,
+            getImageRect,
+            normalizedToOverlay: (normalized: ComicPoint) => {
+                const rect = getImageRect();
+                if (!rect) return null;
+                const point = pagePointToComic(normalized, rect);
+                const offset = computeInkOverlayOffset(inkOverlayContextFor(doc, overlayer));
+                return { x: point.x + offset.dx, y: point.y + offset.dy };
+            },
+            normalizedToDisplay: (normalized: ComicPoint) => {
+                const rect = getImageRect();
+                if (!rect) return null;
+                return pagePointToComic(normalized, rect);
+            },
+            pointerToNormalized: (point: ComicPoint) => {
+                const rect = getImageRect();
+                if (!rect) return null;
+                return comicPointToPage(point, rect);
+            },
+        };
+    }
+
     renderForSection(sectionIndex: number, force = false): void {
         const view = this.host.getView();
         const book = this.host.getBook();
         if (!view || !book || !Number.isInteger(sectionIndex) || sectionIndex < 0) return;
         const content = this.findContent(sectionIndex);
-        const overlayer = content?.overlayer;
-        if (!content || !overlayer || typeof overlayer.addInk !== "function") return;
+        const doc = content?.doc ?? null;
+        const contentOverlayer = content?.overlayer;
+        const comicSurface = this.findComicSurface(sectionIndex, doc, content);
+        const comicOverlayer = comicSurface?.overlayer;
 
+        const overlayers: Array<{ overlayer: any; includeReflow: boolean; surface: ComicPageSurface | null }> = [];
+        if (contentOverlayer && typeof contentOverlayer.addInk === "function") {
+            const sameAsComic = Boolean(comicOverlayer && comicOverlayer === contentOverlayer);
+            overlayers.push({
+                overlayer: contentOverlayer,
+                includeReflow: !sameAsComic || !comicSurface,
+                surface: sameAsComic ? comicSurface : null,
+            });
+            if (sameAsComic) {
+                // The shared overlayer renders page ink below in one pass.
+            }
+        }
+        if (comicOverlayer && typeof comicOverlayer.addInk === "function"
+            && comicOverlayer !== contentOverlayer) {
+            overlayers.push({ overlayer: comicOverlayer, includeReflow: false, surface: comicSurface });
+        }
+        if (overlayers.length === 0) return;
+        this.rememberPaginationSignature(sectionIndex);
+
+        for (const target of overlayers) {
+            this.renderIntoOverlayer(
+                target.overlayer,
+                sectionIndex,
+                doc,
+                target.includeReflow,
+                target.surface,
+                force,
+            );
+        }
+    }
+
+    private renderIntoOverlayer(
+        overlayer: any,
+        sectionIndex: number,
+        doc: Document | null,
+        includeReflow: boolean,
+        comicSurface: ComicPageSurface | null,
+        force: boolean,
+    ): void {
         const rendered = this.renderedOverlayers.get(overlayer);
         if (
             !force
@@ -438,38 +598,67 @@ export class FoliateInkRenderer {
         ) {
             return;
         }
-        this.rememberPaginationSignature(sectionIndex);
 
-        const doc = content.doc ?? null;
-        const offset = computeInkOverlayOffset(inkOverlayContextFor(doc, overlayer));
+        const offset = includeReflow
+            ? computeInkOverlayOffset(inkOverlayContextFor(doc, overlayer))
+            : { dx: 0, dy: 0 };
         const keys = new Set<string>();
         const signatures = new Map<string, string>();
         const previousKeys = this.overlayerKeys.get(overlayer);
         const previousSignatures = this.overlayerSignatures.get(overlayer);
+        const renderScale = this.host.getRenderScale();
 
         for (const annotation of this.annotations.values()) {
-            const payload = getRenderableReflowInk(annotation);
-            if (!payload || payload.sectionIndex !== sectionIndex) continue;
-            const sectionPoints = this.resolvePointsForAnnotation(annotation, payload, sectionIndex, doc);
-            if (sectionPoints.length < 2) continue;
-            const overlayPoints = convertInkPointsToOverlay(sectionPoints, offset);
-            if (overlayPoints.length < 2) continue;
-            const style = getInkStrokeStyle(annotation, this.host.getRenderScale());
-            const signature = this.strokeSignature(overlayPoints, style.color, style.width);
-            const alreadyDrawn = previousKeys?.has(annotation.id)
-                && previousSignatures?.get(annotation.id) === signature;
-            if (alreadyDrawn) {
-                keys.add(annotation.id);
-                signatures.set(annotation.id, signature);
+            const reflowPayload = includeReflow ? getRenderableReflowInk(annotation) : null;
+            if (reflowPayload && reflowPayload.sectionIndex === sectionIndex) {
+                const sectionPoints = this.resolvePointsForAnnotation(
+                    annotation,
+                    reflowPayload,
+                    sectionIndex,
+                    doc,
+                );
+                if (sectionPoints.length < 2) continue;
+                const overlayPoints = convertInkPointsToOverlay(sectionPoints, offset);
+                if (overlayPoints.length < 2) continue;
+                this.drawInkStroke(
+                    overlayer,
+                    annotation,
+                    overlayPoints,
+                    getInkStrokeStyle(annotation, renderScale),
+                    previousKeys,
+                    previousSignatures,
+                    keys,
+                    signatures,
+                );
                 continue;
             }
-            try {
-                overlayer.addInk(annotation.id, overlayPoints, style.color, style.width);
-                keys.add(annotation.id);
-                signatures.set(annotation.id, signature);
-            } catch (error) {
-                if (import.meta.env.DEV) console.warn('[foliate] failed to render ink stroke', error);
+
+            if (!comicSurface) continue;
+            const pagePayload = getRenderablePageInk(annotation);
+            if (!pagePayload || pagePayload.pageNumber !== sectionIndex + 1) continue;
+            if (pagePayload.pageNumber !== comicSurface.pageNumber) continue;
+            const overlayPoints: InkAnchorPoint[] = [];
+            for (const normalized of pagePayload.points) {
+                let mapped: InkAnchorPoint | null = null;
+                try {
+                    mapped = comicSurface.normalizedToOverlay(normalized);
+                } catch {
+                    mapped = null;
+                }
+                if (!mapped || !Number.isFinite(mapped.x) || !Number.isFinite(mapped.y)) continue;
+                overlayPoints.push({ x: mapped.x, y: mapped.y });
             }
+            if (overlayPoints.length < 2) continue;
+            this.drawInkStroke(
+                overlayer,
+                annotation,
+                overlayPoints,
+                getInkStrokeStyle(annotation, renderScale),
+                previousKeys,
+                previousSignatures,
+                keys,
+                signatures,
+            );
         }
 
         if (previousKeys) {
@@ -490,6 +679,33 @@ export class FoliateInkRenderer {
             generation: this.layoutGeneration,
             revision: this.revision,
         });
+    }
+
+    private drawInkStroke(
+        overlayer: any,
+        annotation: Annotation,
+        overlayPoints: InkAnchorPoint[],
+        style: { color: string; width: number },
+        previousKeys: Set<string> | undefined,
+        previousSignatures: Map<string, string> | undefined,
+        keys: Set<string>,
+        signatures: Map<string, string>,
+    ): void {
+        const signature = this.strokeSignature(overlayPoints, style.color, style.width);
+        const alreadyDrawn = previousKeys?.has(annotation.id)
+            && previousSignatures?.get(annotation.id) === signature;
+        if (alreadyDrawn) {
+            keys.add(annotation.id);
+            signatures.set(annotation.id, signature);
+            return;
+        }
+        try {
+            overlayer.addInk(annotation.id, overlayPoints, style.color, style.width);
+            keys.add(annotation.id);
+            signatures.set(annotation.id, signature);
+        } catch (error) {
+            if (import.meta.env.DEV) console.warn('[foliate] failed to render ink stroke', error);
+        }
     }
 
     private strokeSignature(
@@ -565,11 +781,20 @@ export class FoliateInkRenderer {
         const view = this.host.getView();
         const book = this.host.getBook();
         if (!view || !book) return;
+        const indices = new Set<number>();
         for (const content of this.getContents()) {
             const index = content?.index;
             if (typeof index === "number" && Number.isInteger(index) && index >= 0) {
-                this.renderForSection(index, force);
+                indices.add(index);
             }
+        }
+        for (const surface of this.getComicSurfaces()) {
+            if (Number.isInteger(surface.sectionIndex) && surface.sectionIndex >= 0) {
+                indices.add(surface.sectionIndex);
+            }
+        }
+        for (const index of indices) {
+            this.renderForSection(index, force);
         }
     }
 
@@ -630,8 +855,14 @@ export class FoliateInkRenderer {
     }
 
     private removeInkKeyFromOverlayers(id: string): void {
+        const overlayers = new Set<any>();
         for (const content of this.getContents()) {
-            const overlayer = content?.overlayer;
+            if (content?.overlayer) overlayers.add(content.overlayer);
+        }
+        for (const surface of this.getComicSurfaces()) {
+            if (surface?.overlayer) overlayers.add(surface.overlayer);
+        }
+        for (const overlayer of overlayers) {
             if (!overlayer) continue;
             const keys = this.overlayerKeys.get(overlayer);
             if (keys && keys.has(id) && typeof overlayer.removeInk === "function") {

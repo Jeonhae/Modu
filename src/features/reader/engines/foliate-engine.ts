@@ -23,7 +23,19 @@ import {
     isTextAnnotation,
 } from '../../../core/lib/ink-annotation';
 import { getInkLocationTarget } from '../../../core/lib/ink-navigation';
-import { DEFAULT_INK_FONT_SIZE, inkRenderScale } from './foliate-ink-core';
+import {
+    computeInkOverlayOffset,
+    DEFAULT_INK_FONT_SIZE,
+    inkOverlayContextFor,
+    inkRenderScale,
+    type ComicPageSurface,
+} from './foliate-ink-core';
+import {
+    comicPointToPage,
+    pagePointToComic,
+    type Point as ComicPoint,
+    type Rect as ComicRect,
+} from '../lib/comic-ink-coordinates';
 import {
     FoliateInkInteractionController,
     type FoliateInkDrawingOptions,
@@ -85,6 +97,33 @@ function isBookInModelCache(book: unknown): boolean {
     return false;
 }
 
+function readComicRect(element: Element | null | undefined): ComicRect | null {
+    if (!element || typeof (element as unknown as { getBoundingClientRect?: unknown }).getBoundingClientRect !== 'function') {
+        return null;
+    }
+    try {
+        const rect = (element as Element).getBoundingClientRect();
+        if (!rect || typeof rect !== 'object') return null;
+        const left = rect.left;
+        const top = rect.top;
+        const width = rect.width;
+        const height = rect.height;
+        if (![left, top, width, height].every((value) => typeof value === 'number' && Number.isFinite(value))) {
+            return null;
+        }
+        if (width <= 0 || height <= 0) return null;
+        return { left, top, width, height };
+    } catch {
+        return null;
+    }
+}
+
+interface ComicPageElementInfo {
+    index: number;
+    page: HTMLElement;
+    image: HTMLImageElement | null;
+}
+
 interface ReaderSearchExcerpt {
     pre?: string;
     match?: string;
@@ -127,12 +166,15 @@ export class FoliateEngine {
     private inkGlobalLayoutListenersAttached = false;
     private inkContainerResizeObserver: ResizeObserver | null = null;
     private _inkKeyboardAttached = new WeakSet<Document>();
+    private readonly docComicOverlays = new WeakMap<Document, Map<number, { overlayer: any; element: Element }>>();
+    private readonly pageComicOverlays = new WeakMap<HTMLElement, { overlayer: any; element: Element }>();
+    private readonly attachedComicRenderers = new WeakSet<object>();
 
     private readonly handleGlobalInkResize = (): void => {
         if (!this.view || !this.book) return;
         this.invalidateInkLayout();
     };
-    /** location → spine index, resolved once through foliate (null = unresolvable). */
+    /** location →spine index, resolved once through foliate (null = unresolvable). */
     private annotationSectionCache: Map<string, number | null> = new Map();
     /** Overlayers that already hold every annotation of their section. */
     private populatedOverlayers: WeakSet<object> = new WeakSet();
@@ -179,11 +221,15 @@ export class FoliateEngine {
             getView: () => this.view,
             getBook: () => this.book,
             getRenderScale: () => this.getInkRenderScale(),
+            isComic: () => this.isComicInkContext(),
+            getComicSurfaces: () => this.getComicInkSurfaces(),
         });
         this.inkInteraction = new FoliateInkInteractionController({
             getView: () => this.view,
             getRenderScale: () => this.getInkRenderScale(),
             isFixedLayout: () => this.isFixedLayoutFormat,
+            isComic: () => this.isComicInkContext(),
+            getComicSurfaces: () => this.getComicInkSurfaces(),
         }, this.inkRenderer);
         this.selectionController = new FoliateSelectionController({
             getView: () => this.view,
@@ -500,6 +546,7 @@ export class FoliateEngine {
                 READER_OPEN_TIMEOUT_MS,
                 'opening the book',
             );
+            this.attachComicRendererEvents();
 
             if (this.view.mediaOverlay) {
                 // Changing the rate of playing audio silences WebKitGTK; the overlay
@@ -658,6 +705,11 @@ export class FoliateEngine {
                 // outer resize/setter call; relocate reports the new page
                 // count/layout metrics for the same section.
                 this.invalidateInkLayout();
+            }
+            if (this.isComicInkContext()) {
+                this.attachComicRendererEvents();
+                this.inkInteraction.syncLoadedDocuments();
+                this.refreshLoadedInkSections(false);
             }
             
             let cfi = detail.cfi || '';
@@ -992,7 +1044,12 @@ export class FoliateEngine {
                 () => this.flow, this._lastSectionIndex,
                 () => this.applySettingsSync(), () => this.view === view);
             if (this.view !== view) return;
-            if (switched) this._lastCssSettingsKey = '';
+            if (switched) {
+                this._lastCssSettingsKey = '';
+                this.attachComicRendererEvents();
+                this.inkInteraction.syncLoadedDocuments();
+                this.invalidateInkLayout();
+            }
         }
 
         const currentSettings = getCurrentReaderSettings();
@@ -1070,7 +1127,7 @@ export class FoliateEngine {
             this.applyZoomSync();
             // scheduleSettingsUpdate() keeps font-size/theme in sync on
             // page turns (matches the same call in goTo / goToFraction).
-            // The old 350ms *setTimeout* workaround has been removed — styles
+            // The old 350ms *setTimeout* workaround has been removed —styles
             // are now eagerly injected in afterLoad on chapter boundary. This
             // immediate RAF call is non-thrashing and covers within-chapter
             // turns as well.
@@ -1424,10 +1481,335 @@ export class FoliateEngine {
         await this.removeHighlight(id);
     }
 
+    private findComicPageImage(doc: Document): Element | null {
+        try {
+            return doc.querySelector?.('img') ?? null;
+        } catch {
+            return null;
+        }
+    }
+
+    private readComicPageImageRect(doc: Document, image: Element | null): ComicRect | null {
+        return readComicRect(image)
+            ?? readComicRect(doc.documentElement)
+            ?? readComicRect(doc.body);
+    }
+
+    private ensureDocComicOverlayer(doc: Document, index: number): any {
+        let map = this.docComicOverlays.get(doc);
+        if (!map) {
+            map = new Map();
+            this.docComicOverlays.set(doc, map);
+        }
+        let entry = map.get(index);
+        if (!entry) {
+            const overlayer = new Overlayer() as any;
+            const element = overlayer.element as Element;
+            try {
+                const style = (element as HTMLElement).style;
+                style.position = 'absolute';
+                style.left = '0';
+                style.top = '0';
+                style.width = '100%';
+                style.height = '100%';
+                style.pointerEvents = 'none';
+            } catch {
+                // Minimal test DOMs may not expose CSSStyleDeclaration.
+            }
+            entry = { overlayer, element };
+            map.set(index, entry);
+        }
+        const parent = doc.body ?? doc.documentElement;
+        if (parent && entry.element.parentNode !== parent) {
+            try {
+                parent.appendChild(entry.element);
+            } catch {
+                // Detached documents may reject insertion; rendering is skipped.
+            }
+        }
+        try {
+            const style = (entry.element as HTMLElement).style;
+            const imageRect = this.readComicPageImageRect(doc, this.findComicPageImage(doc));
+            const viewport = readComicRect(doc.documentElement);
+            if (style && imageRect && viewport) {
+                const left = Math.max(0, imageRect.left);
+                const top = Math.max(0, imageRect.top);
+                const right = Math.max(0, viewport.width - (imageRect.left + imageRect.width));
+                const bottom = Math.max(0, viewport.height - (imageRect.top + imageRect.height));
+                style.clipPath = `inset(${top}px ${right}px ${bottom}px ${left}px)`;
+            }
+        } catch {
+            // Clipping style is best-effort; stroke coordinates are still clipped.
+        }
+        return entry.overlayer;
+    }
+
+    private ensurePageComicOverlayer(page: HTMLElement, image: HTMLImageElement | null): any {
+        let entry = this.pageComicOverlays.get(page);
+        if (!entry) {
+            const overlayer = new Overlayer() as any;
+            const element = overlayer.element as Element;
+            try {
+                const style = (element as HTMLElement).style;
+                style.position = 'absolute';
+                style.left = '0';
+                style.top = '0';
+                style.width = '100%';
+                style.height = '100%';
+                style.pointerEvents = 'none';
+            } catch {
+                // Minimal test DOMs may not expose CSSStyleDeclaration.
+            }
+            entry = { overlayer, element };
+            this.pageComicOverlays.set(page, entry);
+        }
+        if (entry.element.parentNode !== page) {
+            try {
+                page.appendChild(entry.element);
+            } catch {
+                // A detached page cannot host an overlay.
+            }
+        }
+        try {
+            const style = (entry.element as HTMLElement).style;
+            const pageRect = readComicRect(page);
+            const imageRect = readComicRect(image) ?? pageRect;
+            if (style && pageRect && imageRect) {
+                const left = Math.max(0, imageRect.left - pageRect.left);
+                const top = Math.max(0, imageRect.top - pageRect.top);
+                const right = Math.max(0, pageRect.width - (imageRect.left - pageRect.left) - imageRect.width);
+                const bottom = Math.max(0, pageRect.height - (imageRect.top - pageRect.top) - imageRect.height);
+                style.clipPath = `inset(${top}px ${right}px ${bottom}px ${left}px)`;
+            }
+        } catch {
+            // Clipping style is best-effort; stroke coordinates are still clipped.
+        }
+        return entry.overlayer;
+    }
+
+    private getComicStripPages(renderer: any): ComicPageElementInfo[] {
+        if (!renderer) return [];
+        const results: ComicPageElementInfo[] = [];
+        try {
+            if (typeof renderer.getInkPages === 'function') {
+                const list = renderer.getInkPages();
+                if (Array.isArray(list)) {
+                    for (const item of list) {
+                        const index = item?.index;
+                        const page = item?.page as HTMLElement | null;
+                        if (!page || typeof page.querySelector !== 'function'
+                            || typeof index !== 'number' || !Number.isInteger(index) || index < 0) {
+                            continue;
+                        }
+                        const image = (item?.image as HTMLImageElement | null | undefined)
+                            ?? (page.querySelector('img') as HTMLImageElement | null);
+                        results.push({ index, page, image: image ?? null });
+                    }
+                    return results;
+                }
+            }
+            const root = renderer.shadowRoot;
+            if (root && typeof root.querySelectorAll === 'function') {
+                const pages = Array.from(root.querySelectorAll('.page')) as HTMLElement[];
+                for (const page of pages) {
+                    const rawIndex = page?.dataset?.page;
+                    if (rawIndex === undefined) continue;
+                    const index = Number(rawIndex);
+                    if (!Number.isInteger(index) || index < 0) continue;
+                    const image = (page.querySelector?.('img') as HTMLImageElement | null) ?? null;
+                    results.push({ index, page, image });
+                }
+            }
+        } catch {
+            return results;
+        }
+        return results;
+    }
+
+    private getComicPageEventRoot(page: HTMLElement): EventTarget {
+        try {
+            const root = typeof page.getRootNode === 'function' ? page.getRootNode() : null;
+            if (root && root !== page && typeof (root as EventTarget).addEventListener === 'function') {
+                return root as unknown as EventTarget;
+            }
+        } catch {
+            // Fall through to the owner document/page.
+        }
+        if (page.ownerDocument && typeof page.ownerDocument.addEventListener === 'function') {
+            return page.ownerDocument;
+        }
+        return page;
+    }
+
     /**
-     * Configure reflowable ink drawing/erasing. Pointer listeners and drawing
-     * styles are only attached while Pen or Eraser is active on a reflowable
-     * document; fixed-layout page ink is handled by its own surface adapter.
+     * Current comic page surfaces for both paged fixed-layout iframes and the
+     * continuous scroll strip. Each surface exposes its live image rect and
+     * normalized <-> overlay/display conversions; managed overlayers use the
+     * dedicated Overlayer ink group and never touch text highlight maps.
+     */
+    private isComicInkContext(): boolean {
+        if (isComicFormat(this.format) || this.isFixedLayoutFormat) return true;
+        const renderer = this.view?.renderer;
+        return Boolean(renderer && typeof renderer.getInkPages === 'function');
+    }
+
+    public getComicInkSurfaces(): ComicPageSurface[] {
+        if (!this.isComicInkContext() || !this.view) return [];
+        const renderer = this.view.renderer;
+        const surfaces: ComicPageSurface[] = [];
+        const seen = new Set<number>();
+        let contents: any[] = [];
+        try {
+            const raw = renderer?.getContents?.();
+            if (Array.isArray(raw)) contents = raw;
+        } catch {
+            contents = [];
+        }
+        for (const content of contents) {
+            const doc = content?.doc as Document | null;
+            const index = content?.index;
+            if (!doc || typeof doc.querySelector !== 'function'
+                || typeof index !== 'number' || !Number.isInteger(index) || index < 0) {
+                continue;
+            }
+            if (seen.has(index)) continue;
+            seen.add(index);
+            const image = this.findComicPageImage(doc);
+            const overlayer = content?.overlayer && typeof content.overlayer.addInk === 'function'
+                ? content.overlayer
+                : this.ensureDocComicOverlayer(doc, index);
+            const managed = !(content?.overlayer && typeof content.overlayer.addInk === 'function');
+            const getImageRect = () => this.readComicPageImageRect(doc, image);
+            const overlayOrigin = (): ComicPoint => {
+                if (managed) return { x: 0, y: 0 };
+                try {
+                    const offset = computeInkOverlayOffset(inkOverlayContextFor(doc, overlayer));
+                    return { x: -offset.dx, y: -offset.dy };
+                } catch {
+                    return { x: 0, y: 0 };
+                }
+            };
+            const styleElements: Element[] = [];
+            if (doc.documentElement) styleElements.push(doc.documentElement);
+            if (doc.body) styleElements.push(doc.body);
+            surfaces.push({
+                sectionIndex: index,
+                pageNumber: index + 1,
+                doc,
+                image,
+                overlayer,
+                eventRoot: doc,
+                styleElements,
+                getImageRect,
+                normalizedToOverlay: (normalized: ComicPoint) => {
+                    const rect = getImageRect();
+                    if (!rect) return null;
+                    const display = pagePointToComic(normalized, rect);
+                    const origin = overlayOrigin();
+                    return { x: display.x - origin.x, y: display.y - origin.y };
+                },
+                normalizedToDisplay: (normalized: ComicPoint) => {
+                    const rect = getImageRect();
+                    if (!rect) return null;
+                    return pagePointToComic(normalized, rect);
+                },
+                pointerToNormalized: (point: ComicPoint) => {
+                    const rect = getImageRect();
+                    if (!rect) return null;
+                    return comicPointToPage(point, rect);
+                },
+            });
+        }
+
+        for (const pageInfo of this.getComicStripPages(renderer)) {
+            const { index, page, image } = pageInfo;
+            if (seen.has(index) || !image) continue;
+            const rect = readComicRect(image) ?? readComicRect(page);
+            if (!rect) continue;
+            seen.add(index);
+            const overlayer = this.ensurePageComicOverlayer(page, image);
+            const getImageRect = () => readComicRect(image) ?? readComicRect(page);
+            const pageOrigin = (): ComicPoint => {
+                const pageRect = readComicRect(page);
+                return pageRect ? { x: pageRect.left, y: pageRect.top } : { x: 0, y: 0 };
+            };
+            const styleElements: Element[] = [];
+            if (page && typeof (page as unknown as { style?: unknown }).style === 'object') {
+                styleElements.push(page);
+            }
+            if (image && typeof (image as unknown as { style?: unknown }).style === 'object') {
+                styleElements.push(image);
+            }
+            const scroller = page.parentElement;
+            if (scroller && scroller !== page && typeof (scroller as unknown as { style?: unknown }).style === 'object') {
+                styleElements.push(scroller);
+            }
+            surfaces.push({
+                sectionIndex: index,
+                pageNumber: index + 1,
+                doc: null,
+                image,
+                overlayer,
+                eventRoot: this.getComicPageEventRoot(page),
+                styleElements,
+                getImageRect,
+                normalizedToOverlay: (normalized: ComicPoint) => {
+                    const imageRect = getImageRect();
+                    if (!imageRect) return null;
+                    const display = pagePointToComic(normalized, imageRect);
+                    const origin = pageOrigin();
+                    return { x: display.x - origin.x, y: display.y - origin.y };
+                },
+                normalizedToDisplay: (normalized: ComicPoint) => {
+                    const imageRect = getImageRect();
+                    if (!imageRect) return null;
+                    return pagePointToComic(normalized, imageRect);
+                },
+                pointerToNormalized: (point: ComicPoint) => {
+                    const imageRect = getImageRect();
+                    if (!imageRect) return null;
+                    return comicPointToPage(point, imageRect);
+                },
+            });
+        }
+        return surfaces;
+    }
+
+    private attachComicRendererEvents(): void {
+        if (!this.isComicInkContext()) return;
+        const renderer = this.view?.renderer;
+        if (!renderer || typeof renderer !== 'object' || this.attachedComicRenderers.has(renderer)) {
+            return;
+        }
+        this.attachedComicRenderers.add(renderer);
+        if (typeof (renderer as EventTarget).addEventListener !== 'function') return;
+        (renderer as EventTarget).addEventListener('load', (event: Event) => {
+            if (!this.isComicInkContext()) return;
+            const detail = (event as CustomEvent).detail;
+            const index = typeof detail?.index === 'number' && Number.isInteger(detail.index)
+                ? detail.index
+                : undefined;
+            this.handleComicSurfaceChange(index);
+        });
+    }
+
+    private handleComicSurfaceChange(index?: number): void {
+        try {
+            this.inkInteraction.syncLoadedDocuments();
+            if (typeof index === 'number' && index >= 0) {
+                this.renderInkForSection(index, true);
+            } else {
+                this.refreshLoadedInkSections(false);
+            }
+        } catch {
+            // Comic page loading must never be blocked by ink refresh failures.
+        }
+    }
+
+    /**
+     * Configure ink drawing/erasing. Reflowable books anchor strokes to
+     * content; CBZ/CBR comics draw normalized page ink on their paged or scroll
+     * page surfaces; PDFs use their separate PDFAnnotationLayer.
      */
     public setInkDrawing(options: FoliateInkDrawingOptions = {}): void {
         this.ensureGlobalInkListeners();
@@ -1550,6 +1932,10 @@ export class FoliateEngine {
             }
             this.applyZoomSync();
             this.scheduleSettingsUpdate();
+            if (this.isComicInkContext()) {
+                this.attachComicRendererEvents();
+                this.inkInteraction.syncLoadedDocuments();
+            }
             this.refreshLoadedInkSections(false);
         } catch {
             // Dedicated ink navigation never falls back to text search.
@@ -1636,9 +2022,15 @@ export class FoliateEngine {
         }
         const contents = this.view.renderer?.getContents?.() || [];
         const content = contents.find((c: any) => c.index === sectionIndex);
-        const overlayer = content?.overlayer;
-        if (!overlayer) return;
+        if (!content) {
+            if (this.isComicInkContext()) {
+                this.renderInkForSection(sectionIndex, force);
+            }
+            return;
+        }
         this.renderInkForSection(sectionIndex, force);
+        const overlayer = content.overlayer;
+        if (!overlayer) return;
         if (!force && this.populatedOverlayers.has(overlayer)) return;
         this.populatedOverlayers.add(overlayer);
 
@@ -1721,6 +2113,11 @@ export class FoliateEngine {
                 await this.renderAnnotationsForSection(content.index, true);
                 content.overlayer?.redraw();
             }
+        }
+        if (this.isComicInkContext()) {
+            this.attachComicRendererEvents();
+            this.inkInteraction.syncLoadedDocuments();
+            this.refreshLoadedInkSections(false);
         }
     }
 
