@@ -101,6 +101,7 @@ export const AnnotationSchema = z.object({
     strokeWidth: z.number().optional(),
     chapterTitle: z.string().optional(),
     chapterIndex: z.number().int().nonnegative().optional(),
+    ink: z.unknown().optional(),
 }).passthrough();
 
 export const AnnotationsArraySchema = z.array(AnnotationSchema);
@@ -235,6 +236,8 @@ const ReaderSettingsSchema = z.object({
     prefetchDistance: z.number().int().min(1).max(3),
     enableAnimations: z.boolean(),
     virtualScrolling: z.boolean(),
+    inkColor: highlightColor.optional(),
+    inkWidth: z.number().int().min(1).max(3).optional(),
 });
 
 const VocabularySettingsSchema = z.object({

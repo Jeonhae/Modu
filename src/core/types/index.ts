@@ -150,6 +150,50 @@ export interface ReadingProgress {
     pagesRead: number;
 }
 
+export type InkWidthLevel = 1 | 2 | 3;
+
+export interface InkTextAnchor {
+    kind: "text";
+    cfi: string;
+    dx: number;
+    dy: number;
+}
+
+export interface InkBlockAnchor {
+    kind: "block";
+    locator: string;
+    dx: number;
+    dy: number;
+}
+
+export interface InkSectionAnchor {
+    kind: "section";
+    fx: number;
+    fy: number;
+}
+
+export type InkPointAnchor = InkTextAnchor | InkBlockAnchor | InkSectionAnchor;
+
+export interface InkReflowPayload {
+    version: 1;
+    kind: "reflow";
+    color: HighlightColor;
+    widthLevel: InkWidthLevel;
+    sectionIndex: number;
+    points: InkPointAnchor[];
+}
+
+export interface InkPagePayload {
+    version: 1;
+    kind: "page";
+    color: HighlightColor;
+    widthLevel: InkWidthLevel;
+    pageNumber: number;
+    points: Array<{ x: number; y: number }>;
+}
+
+export type InkPayload = InkReflowPayload | InkPagePayload;
+
 export interface Annotation {
     id: string;
     bookId: string;
@@ -173,6 +217,8 @@ export interface Annotation {
     strokeWidth?: number;
     chapterTitle?: string;
     chapterIndex?: number;
+    /** Versioned freehand ink payload; legacy PDF drawings use pdfAnnotationType/drawingData. */
+    ink?: InkPayload;
 }
 
 export interface SmartShelfRule {
@@ -241,6 +287,8 @@ export interface ReaderSettings {
     enableAnimations: boolean;
     virtualScrolling: boolean; 
     mediaOverlaySpeed?: number;
+    inkColor?: HighlightColor;
+    inkWidth?: InkWidthLevel;
 }
 
 export type LibraryViewMode = "grid" | "list" | "compact";
