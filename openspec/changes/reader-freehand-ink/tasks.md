@@ -44,7 +44,7 @@
 ## 5. Integration and quality gates
 
 - [x] 5.1 Add end-to-end/regression coverage for the complete pen flow across one reflowable book, one RSS article, one PDF, and one comic (both paged and scroll modes), covering open panel, panel pinned visibility across tools, drawing-mode page navigation controls, live annotation sync/panel deletion without reopen, default/preference persistence and settings schema migration, color routing, draw, reflow/zoom/resize/rotation, mid-stroke navigation cancellation, erase rules, undo/redo/tombstone strict-timestamp restore and rapid erase→undo sync, mode switching, exit, reopen, backup round-trip, unknown/malformed ink forward compatibility, surface filtering, narrow-viewport accessibility, and browser-mode reload; verify all new tests pass
-- [ ] 5.2 Run the project web gates (`pnpm typecheck`, `pnpm check:design`, `pnpm test`, `pnpm build`, `pnpm foliate:check`) and verify all pass using `pnpm gates:fast` plus the build check
+- [x] 5.2 Run the project web gates (`pnpm typecheck`, `pnpm check:design`, `pnpm test`, `pnpm build`, `pnpm foliate:check`) and verify all pass using `pnpm gates:fast` plus the build check
 - [ ] 5.3 Run Rust gates (`cargo fmt --check`, `cargo clippy --all-features --all-targets -- -D warnings`, `cargo test --workspace --lib --tests`) from `src-tauri/` and verify all pass
 - [x] 5.4 Update `CHANGELOG.md` for the unreleased version and re-check `docs/` links and behavior changes; verify no hard-coded drifting counts were introduced
 
