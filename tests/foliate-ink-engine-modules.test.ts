@@ -446,7 +446,7 @@ describe("FoliateInkInteractionController extracted state", () => {
         expect(renderer.addLocalStroke).toHaveBeenCalledTimes(1);
     });
 
-    it("replaces stale eraser gestures on new primary pointerdown and cancels uncaptured erasers on leave", () => {
+    it("ignores extra pointerdowns during an eraser gesture and cancels uncaptured erasers on leave", () => {
         const { doc } = makeSectionDoc();
         const mock = makeOverlayerMock();
         const contents = [{ index: 0, doc, overlayer: mock.overlayer }];
@@ -489,14 +489,22 @@ describe("FoliateInkInteractionController extracted state", () => {
         doc.documentElement.dispatchEvent(leave);
         expect(interaction.hasActiveGesture()).toBe(false);
 
-        // A stale eraser gesture is replaced by the next primary pointerdown.
+        // An extra primary pointerdown during an active eraser gesture is ignored.
         dispatchPointer(doc, "pointerdown", { clientX: 50, clientY: 700, pointerId: 2 });
         expect(interaction.hasActiveGesture()).toBe(true);
         dispatchPointer(doc, "pointerdown", { clientX: 50, clientY: 400, pointerId: 3 });
         expect(interaction.hasActiveGesture()).toBe(true);
+        expect(onRemove).not.toHaveBeenCalled();
+        dispatchPointer(doc, "pointermove", { clientX: 50, clientY: 400, pointerId: 3 });
+        expect(onRemove).not.toHaveBeenCalled();
+
+        // The active pointer still erases through the whole-stroke hit test.
+        dispatchPointer(doc, "pointermove", { clientX: 50, clientY: 400, pointerId: 2 });
         expect(onRemove).toHaveBeenCalledTimes(1);
         expect(onRemove.mock.calls[0][0].id).toBe("stroke-1");
         dispatchPointer(doc, "pointerup", { clientX: 50, clientY: 400, pointerId: 3, button: 0 });
+        expect(interaction.hasActiveGesture()).toBe(true);
+        dispatchPointer(doc, "pointerup", { clientX: 50, clientY: 400, pointerId: 2, button: 0 });
         expect(interaction.hasActiveGesture()).toBe(false);
         interaction.destroy();
     });

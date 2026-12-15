@@ -891,29 +891,23 @@ export class FoliateInkInteractionController {
     private handlePointerDown(session: InkDocSession, event: Event): void {
         if (!this.isDrawingSupported()) return;
         const button = this.readPointerButton(event);
-        if (button !== undefined && button !== 0) return;
+        if (button !== undefined && button !== 0) {
+            this.stopEvent(event);
+            return;
+        }
         const pointerId = this.readPointerId(event);
         const isPrimary = (event as { isPrimary?: unknown }).isPrimary;
         if (isPrimary === false) {
             this.stopEvent(event);
-            if (this.gesture && this.isPenGesture(this.gesture) && this.gesture.pointerId !== pointerId) {
-                this.cancelActiveGesture();
-            }
             return;
         }
 
         this.stopEvent(event);
+        // One pointer is active at a time: any further pointerdown (palm,
+        // secondary touch, or a second mouse button source) is ignored while
+        // the active pen or eraser gesture keeps running.
         if (this.gesture) {
-            if (this.isPenGesture(this.gesture)) {
-                if (this.gesture.pointerId !== pointerId) {
-                    this.cancelActiveGesture();
-                }
-                return;
-            }
-            // A new primary pointerdown always ends a stale eraser gesture
-            // (for example after a pointerup was missed outside the iframe)
-            // and starts a fresh eraser gesture with the new pointer.
-            this.cancelActiveGesture();
+            return;
         }
 
         const point = this.readPointerPoint(event);

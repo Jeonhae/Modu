@@ -158,9 +158,10 @@ function makeEngineHarness() {
 interface ReaderInkFlowHarnessProps {
     engine: FoliateEngine;
     docId: string;
+    chapterContext?: { chapterTitle?: string; chapterIndex?: number; articleTitle?: string };
 }
 
-function ReaderInkFlowHarness({ engine, docId }: ReaderInkFlowHarnessProps) {
+function ReaderInkFlowHarness({ engine, docId, chapterContext }: ReaderInkFlowHarnessProps) {
     const annotations = useActiveDocumentAnnotations(docId);
     const engineRef = useRef<InkEngineHandle | null>(engine);
     engineRef.current = engine;
@@ -204,11 +205,11 @@ function ReaderInkFlowHarness({ engine, docId }: ReaderInkFlowHarnessProps) {
             color: "blue",
             widthLevel: 2,
             bookId: docId,
-            onAdd: (annotation) => applyReaderReflowInkAdd(annotation, mutationHandlers),
+            onAdd: (annotation) => applyReaderReflowInkAdd(annotation, mutationHandlers, chapterContext),
             onRemove: (annotation) => applyReaderReflowInkRemove(annotation, mutationHandlers),
         });
         return () => engine.setInkDrawing({ tool: "none" });
-    }, [docId, engine, mutationHandlers]);
+    }, [chapterContext, docId, engine, mutationHandlers]);
 
     const handlePanelDelete = useCallback((annotationId: string) => {
         removeAnnotationFromPanel({
@@ -441,5 +442,34 @@ describe("reader ink end-to-end flow", () => {
         });
         expect(inkRows().map((row) => row.getAttribute("data-ink-row"))).toEqual(["external-ink"]);
         expect(inkRows()[0]!.getAttribute("data-ink-color")).toBe("orange");
+    });
+
+    it("attaches current chapter metadata to an engine-drawn reflow stroke for the Ink tab", async () => {
+        const { engine, section } = makeEngineHarness();
+        const chapterContext = { chapterTitle: "Chapter 3: Marked Up", chapterIndex: 2 };
+        act(() => {
+            root?.render(
+                <ReaderInkFlowHarness engine={engine} docId="book-1" chapterContext={chapterContext} />,
+            );
+        });
+
+        act(() => {
+            drawStroke(section.doc, [
+                { x: 10, y: 20 },
+                { x: 50, y: 20 },
+            ]);
+        });
+
+        const drawn = useLibraryStore.getState().getBookAnnotations("book-1");
+        expect(drawn).toHaveLength(1);
+        expect(drawn[0]).toMatchObject({
+            chapterTitle: "Chapter 3: Marked Up",
+            chapterIndex: 2,
+        });
+        expect(drawn[0]!.ink).toMatchObject({ kind: "reflow", sectionIndex: 0 });
+
+        act(() => tabButton("Ink").click());
+        expect(inkRows()).toHaveLength(1);
+        expect(inkRows()[0]!.textContent).toContain("Chapter 3: Marked Up");
     });
 });

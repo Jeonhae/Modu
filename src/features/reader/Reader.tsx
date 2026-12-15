@@ -348,8 +348,17 @@ const BookReaderPage = memo(function BookReaderPage() {
             applyAdd: applyInkAnnotationAdd,
             applyRemove: applyInkAnnotationRemove,
             recordHistory: recordInkHistory,
+        }, {
+            ...getCurrentChapterInfo(),
+            articleTitle: currentArticle?.title,
         });
-    }, [applyInkAnnotationAdd, applyInkAnnotationRemove, recordInkHistory]);
+    }, [
+        applyInkAnnotationAdd,
+        applyInkAnnotationRemove,
+        currentArticle?.title,
+        getCurrentChapterInfo,
+        recordInkHistory,
+    ]);
 
     const handleReflowInkRemove = useCallback((annotation: Annotation) => {
         applyReaderReflowInkRemove(annotation, {

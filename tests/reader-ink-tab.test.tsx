@@ -147,6 +147,30 @@ describe("ReaderAnnotationsPanel ink tab helpers", () => {
     expect(getInkRowLocation(pageInk)).toBe("Page 2");
     expect(getInkRowLocation(legacyDrawing)).toBe("Page 4");
     expect(getInkRowLocation({ ...pageInk, id: "no-page", ink: undefined } as Annotation)).toBe("Ink");
+
+    const reflowInk = {
+      id: "reflow-1",
+      bookId: "book-1",
+      referenceId: "book-1",
+      type: "note",
+      location: "section:2",
+      selectedText: "Freehand annotation",
+      color: "blue",
+      createdAt: created,
+      ink: {
+        version: 1,
+        kind: "reflow",
+        color: "blue",
+        widthLevel: 2,
+        sectionIndex: 2,
+        points: [
+          { kind: "section", fx: 0.1, fy: 0.2 },
+          { kind: "section", fx: 0.3, fy: 0.4 },
+        ],
+      },
+    } as unknown as Annotation;
+    expect(getInkRowLocation(reflowInk)).toBe("Section 3");
+    expect(getInkRowLocation({ ...reflowInk, chapterTitle: "Chapter 3" } as Annotation)).toBe("Chapter 3");
   });
 });
 

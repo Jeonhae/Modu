@@ -44,6 +44,17 @@ export function getInkRowLocation(annotation: Annotation): string {
     if (typeof pageNumber === "number" && Number.isFinite(pageNumber) && pageNumber > 0) {
         return `Page ${pageNumber}`;
     }
+    const ink = annotation.ink;
+    if (
+        ink
+        && ink.version === 1
+        && ink.kind === "reflow"
+        && typeof ink.sectionIndex === "number"
+        && Number.isInteger(ink.sectionIndex)
+        && ink.sectionIndex >= 0
+    ) {
+        return `Section ${ink.sectionIndex + 1}`;
+    }
     return "Ink";
 }
 

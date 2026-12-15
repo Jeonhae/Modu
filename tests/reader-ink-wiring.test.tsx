@@ -9,6 +9,7 @@ import {
     applyReaderReflowInkRemove,
     closeReaderInkPanelOnEscape,
     dispatchReaderInkShortcut,
+    enrichReflowInkAnnotation,
 } from "../src/features/reader/lib/ink-reader";
 
 const hookMocks = vi.hoisted(() => ({
@@ -66,6 +67,66 @@ describe("reader reflow ink mutation and shortcut helpers", () => {
         expect(calls).toEqual(["history:remove", "remove"]);
         expect(handlers.applyRemove).toHaveBeenCalledWith("ink-1");
         expect(handlers.recordHistory).toHaveBeenLastCalledWith({ kind: "remove", annotation });
+    });
+
+    it("enriches new reflow ink with chapter metadata while leaving comic and PDF ink untouched", () => {
+        const applyAdd = vi.fn();
+        const recordHistory = vi.fn();
+        const handlers = { applyAdd, applyRemove: vi.fn(), recordHistory };
+
+        applyReaderReflowInkAdd(annotation, handlers, {
+            chapterTitle: "Chapter 4",
+            chapterIndex: 3,
+        });
+        const enriched = applyAdd.mock.calls[0][0] as Annotation;
+        expect(enriched).toMatchObject({
+            id: "ink-1",
+            chapterTitle: "Chapter 4",
+            chapterIndex: 3,
+        });
+        expect(recordHistory).toHaveBeenCalledWith({ kind: "add", annotation: enriched });
+
+        const comic: Annotation = {
+            ...annotation,
+            id: "comic-1",
+            ink: {
+                version: 1,
+                kind: "page",
+                color: "blue",
+                widthLevel: 2,
+                pageNumber: 2,
+                points: [{ x: 0.1, y: 0.2 }, { x: 0.3, y: 0.4 }],
+            },
+        };
+        expect(enrichReflowInkAnnotation(comic, { chapterTitle: "Chapter 4", chapterIndex: 3 })).toBe(comic);
+
+        // RSS articles use the article title when no toc/page location exists.
+        const rssTitle = enrichReflowInkAnnotation(annotation, { articleTitle: "My RSS Article" });
+        expect(rssTitle).toMatchObject({ chapterTitle: "My RSS Article" });
+        expect(typeof rssTitle.chapterIndex).toBe("number");
+
+        // A reflow stroke with no location falls back to its section instead of "Ink".
+        const sectionFallback = enrichReflowInkAnnotation(
+            {
+                ...annotation,
+                ink: {
+                    version: 1,
+                    kind: "reflow",
+                    color: "blue",
+                    widthLevel: 2,
+                    sectionIndex: 5,
+                    points: [
+                        { kind: "section", fx: 0.1, fy: 0.2 },
+                        { kind: "section", fx: 0.3, fy: 0.4 },
+                    ],
+                },
+            },
+            {},
+        );
+        expect(sectionFallback).toMatchObject({
+            chapterTitle: "Section 6",
+            chapterIndex: 5,
+        });
     });
 
     it("runs undo/redo shortcuts only when history is available and closes the panel on Escape", () => {

@@ -914,7 +914,7 @@ describe("comic continuous scroll page ink", () => {
         expect(pages[0].querySelector('[data-ink-id="mode-ink"]')).toBeNull();
     });
 
-    it("ignores pointer-down outside the loaded image and cancels on palm/lost capture; eraser stays on its page", async () => {
+    it("ignores pointer-down outside the loaded image and palm input while keeping the active stroke; cancels on lost capture; eraser stays on its page", async () => {
         const { pages, images } = await openStripWithTwoPages();
         const { engine } = makeScrollEngine({ pages, images });
         await engine.loadAnnotations([
@@ -949,7 +949,8 @@ describe("comic continuous scroll page ink", () => {
         expect(onAdd).not.toHaveBeenCalled();
         expect(pages[0].querySelector('[data-ink-id="__theorem_ink_preview__"]')).toBeNull();
 
-        // A non-primary (palm) pointer cancels the active primary pen stroke.
+        // A non-primary (palm) pointer is ignored and the active primary pen
+        // stroke continues to commit.
         dispatchPointer(images[0], "pointerdown", { clientX: 75, clientY: 210, pointerId: 3, button: 0 });
         dispatchPointer(images[0], "pointermove", { clientX: 180, clientY: 210, pointerId: 3, button: 0 });
         dispatchPointer(images[0], "pointerdown", {
@@ -959,8 +960,16 @@ describe("comic continuous scroll page ink", () => {
             button: 0,
             isPrimary: false,
         });
+        expect(pages[0].querySelector('[data-ink-id="__theorem_ink_preview__"]')).not.toBeNull();
         expect(onAdd).not.toHaveBeenCalled();
+        dispatchPointer(images[0], "pointermove", { clientX: 220, clientY: 210, pointerId: 3, button: 0 });
+        dispatchPointer(images[0], "pointerup", { clientX: 220, clientY: 210, pointerId: 3, button: 0 });
+        expect(onAdd).toHaveBeenCalledTimes(1);
+        const palmProtectedStroke = onAdd.mock.calls[0][0] as Annotation;
+        expect((palmProtectedStroke.ink as InkPagePayload).points[0].x).toBeCloseTo(0.25, 5);
+        expect((palmProtectedStroke.ink as InkPagePayload).points.at(-1)!.x).toBeCloseTo(220 / 300, 5);
         expect(pages[0].querySelector('[data-ink-id="__theorem_ink_preview__"]')).toBeNull();
+        expect(pages[0].querySelector(`[data-ink-id="${palmProtectedStroke.id}"]`)).not.toBeNull();
 
         // Eraser drag beginning on page 1 cannot remove page 2's stroke even if
         // the pointer coordinates travel across page 2's geometry.
@@ -970,7 +979,7 @@ describe("comic continuous scroll page ink", () => {
         dispatchPointer(images[0], "pointerup", { clientX: 225, clientY: 610, pointerId: 5, button: 0 });
         expect(onRemove).not.toHaveBeenCalled();
         expect(engine.getInkAnnotations().map((annotation) => annotation.id).sort())
-            .toEqual(["page-1-stroke", "page-2-stroke"]);
+            .toEqual(["page-1-stroke", "page-2-stroke", palmProtectedStroke.id].sort());
         expect(pages[1].querySelector('[data-ink-id="page-2-stroke"]')).not.toBeNull();
     });
 });

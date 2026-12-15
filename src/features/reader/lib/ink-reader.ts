@@ -10,6 +10,51 @@ export interface ReaderInkMutationHandlers {
     recordHistory: (operation: InkHistoryOperation) => void;
 }
 
+export interface ReflowInkChapterContext {
+    chapterTitle?: string;
+    chapterIndex?: number;
+    articleTitle?: string;
+}
+
+function getReflowInkSectionIndex(annotation: Annotation): number | null {
+    const ink = annotation.ink as unknown as Record<string, unknown> | undefined;
+    if (!ink || ink.version !== 1 || ink.kind !== "reflow") return null;
+    const sectionIndex = ink.sectionIndex;
+    return typeof sectionIndex === "number" && Number.isInteger(sectionIndex) && sectionIndex >= 0
+        ? sectionIndex
+        : null;
+}
+
+/**
+ * Attach chapter/page location metadata to a newly created reflowable ink
+ * annotation so the Ink tab never shows a generic fallback for real strokes.
+ * Comic/PDF page ink and malformed payloads are returned unchanged.
+ */
+export function enrichReflowInkAnnotation(
+    annotation: Annotation,
+    context: ReflowInkChapterContext = {},
+): Annotation {
+    const sectionIndex = getReflowInkSectionIndex(annotation);
+    if (sectionIndex === null) return annotation;
+    const title = annotation.chapterTitle?.trim()
+        || context.chapterTitle?.trim()
+        || context.articleTitle?.trim()
+        || `Section ${sectionIndex + 1}`;
+    const contextChapterIndex = typeof context.chapterIndex === "number"
+        && Number.isFinite(context.chapterIndex)
+        ? context.chapterIndex
+        : undefined;
+    const chapterIndex = annotation.chapterIndex ?? contextChapterIndex ?? sectionIndex;
+    if (annotation.chapterTitle === title && annotation.chapterIndex === chapterIndex) {
+        return annotation;
+    }
+    return {
+        ...annotation,
+        chapterTitle: title,
+        chapterIndex,
+    };
+}
+
 /**
  * Reader-level reflow ink mutation handlers. Extracted so the exact history
  * ordering used by Reader.tsx is directly testable.
@@ -17,9 +62,13 @@ export interface ReaderInkMutationHandlers {
 export function applyReaderReflowInkAdd(
     annotation: Annotation,
     handlers: ReaderInkMutationHandlers,
+    chapterContext?: ReflowInkChapterContext,
 ): void {
-    handlers.applyAdd(annotation);
-    handlers.recordHistory({ kind: "add", annotation });
+    const next = chapterContext
+        ? enrichReflowInkAnnotation(annotation, chapterContext)
+        : annotation;
+    handlers.applyAdd(next);
+    handlers.recordHistory({ kind: "add", annotation: next });
 }
 
 export function applyReaderReflowInkRemove(
