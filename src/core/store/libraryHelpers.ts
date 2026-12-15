@@ -164,8 +164,9 @@ export function annotationTimestamp(annotation: Annotation): number {
  * Combine annotations loaded from storage with those already in memory
  * (added or synced while storage was still loading), dropping anything a
  * tombstone says was deleted. `purgedIds` are persisted rows that must be
- * removed from storage. Annotations are never dropped just because their
- * book is not loaded (yet).
+ * removed from storage; an id kept from a newer in-memory copy is never also
+ * listed there. Annotations are never dropped just because their book is not
+ * loaded (yet).
  */
 export function reconcileHydratedAnnotations(
     persisted: Annotation[],
@@ -204,7 +205,12 @@ export function reconcileHydratedAnnotations(
             byId.set(annotation.id, annotation);
         }
     }
-    return { kept: [...byId.values()], purgedIds };
+    return {
+        kept: [...byId.values()],
+        // A tombstoned persisted row may be superseded by a newer in-memory
+        // restore of the same id; keep that SQLite row rather than deleting it.
+        purgedIds: purgedIds.filter((id) => !byId.has(id)),
+    };
 }
 
 export function mergeBookIntoCachedEntry(entry: CachedBookMetadata, book: Book): CachedBookMetadata {

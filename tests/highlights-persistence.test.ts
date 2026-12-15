@@ -113,6 +113,32 @@ describe("reconcileHydratedAnnotations", () => {
         expect(reconcileHydratedAnnotations([tied], [], [trashed]).kept).toEqual([]);
     });
 
+    it("does not purge a restored in-memory copy when persisted has an older tombstoned copy", () => {
+        const trashed: DeletionTombstone = {
+            entityId: "a1",
+            entityType: "annotation",
+            deletedAt: "2026-12-15T00:00:00.000Z",
+        };
+        const persistedOld = ann("a1", "b1", {
+            selectedText: "old persisted",
+            updatedAt: new Date("2026-12-14T23:59:59.999Z"),
+        });
+        const restored = ann("a1", "b1", {
+            selectedText: "restored in memory",
+            updatedAt: new Date("2026-12-15T00:00:00.001Z"),
+        });
+        const { kept, purgedIds } = reconcileHydratedAnnotations(
+            [persistedOld],
+            [restored],
+            [trashed],
+        );
+        expect(kept.map((a) => a.id)).toEqual(["a1"]);
+        expect(kept[0].selectedText).toBe("restored in memory");
+        expect(purgedIds).toEqual([]);
+        // A persisted-only tombstoned row is still purged.
+        expect(reconcileHydratedAnnotations([persistedOld], [], [trashed]).purgedIds).toEqual(["a1"]);
+    });
+
     it("handles empty inputs", () => {
         expect(reconcileHydratedAnnotations([], [], [])).toEqual({ kept: [], purgedIds: [] });
     });

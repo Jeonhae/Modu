@@ -11,6 +11,7 @@ const { sqlite } = vi.hoisted(() => {
         failAnnotationWrites: false,
         bookWrites: [] as string[],
         annotationWrites: [] as string[],
+        annotationDeletes: [] as string[],
     };
     return { sqlite };
 });
@@ -45,7 +46,9 @@ vi.mock("../src/core/lib/sqlite-storage", async (importOriginal) => {
         sqliteDeleteBookMetadata: ok,
         sqliteUpdateBookProgress: ok,
         sqliteSaveBookAnnotations: ok,
-        sqliteDeleteAnnotation: ok,
+        sqliteDeleteAnnotation: async (id: string) => {
+            sqlite.annotationDeletes.push(id);
+        },
         sqliteListCoverVersions: async () => [],
         sqliteIndexBooksFtsBatch: ok,
         sqliteIndexBookFts: ok,
@@ -114,6 +117,7 @@ describe("moving legacy books and annotations from the KV copy into SQLite", () 
         sqlite.failAnnotationWrites = false;
         sqlite.bookWrites.length = 0;
         sqlite.annotationWrites.length = 0;
+        sqlite.annotationDeletes.length = 0;
         errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
         useLibraryStore.setState({
             books: [],
@@ -165,6 +169,40 @@ describe("moving legacy books and annotations from the KV copy into SQLite", () 
         expect([...sqlite.books.keys()]).toEqual(["b1"]);
         expect(persistedCopy().books).toEqual([]);
         expect(useLibraryStore.getState().books.map((b) => b.id)).toEqual(["b1"]);
+    });
+
+    it("a restored in-memory annotation is not deleted when hydration reads an older SQLite row", async () => {
+        const old = annotation("a1");
+        const updatedAt = new Date("2026-12-15T00:00:00.000Z");
+        const oldRow: Annotation = {
+            ...old,
+            selectedText: "old persisted",
+            updatedAt: new Date(updatedAt.getTime() - 1),
+        };
+        const restored: Annotation = {
+            ...old,
+            selectedText: "restored in memory",
+            updatedAt: new Date(updatedAt.getTime() + 1),
+        };
+        sqlite.annotations.set("a1", JSON.stringify(oldRow));
+        hydrate({
+            books: [],
+            collections: [],
+            annotations: [],
+            deletionTombstones: [{
+                entityId: "a1",
+                entityType: "annotation",
+                deletedAt: updatedAt.toISOString(),
+            }],
+        }, null);
+        // Another store write (the undo restore) arrived while SQLite loaded.
+        useLibraryStore.setState({ annotations: [restored] });
+        await settle();
+
+        const state = useLibraryStore.getState();
+        expect(state.annotations.find((a) => a.id === "a1")?.selectedText).toBe("restored in memory");
+        expect(sqlite.annotationDeletes).not.toContain("a1");
+        expect(state.deletionTombstones).toEqual([]);
     });
 
     it("a retry never overwrites a newer row already in SQLite", async () => {
