@@ -148,10 +148,7 @@ export function ReaderAnnotationPanel({
                                 icon={icon}
                                 aria-pressed={active}
                                 onClick={() => onToolChange(tool)}
-                                className={cn(
-                                    CONTROL_CLASS,
-                                    active && "border border-[var(--color-text-primary)] bg-[var(--color-surface-muted)] text-[color:var(--color-text-primary)]",
-                                )}
+                                className={CONTROL_CLASS}
                             />
                         );
                     })}
@@ -222,10 +219,7 @@ export function ReaderAnnotationPanel({
                                             style={{ height: `${INK_WIDTH_VALUES[level]}px` }}
                                         />
                                     )}
-                                    className={cn(
-                                        CONTROL_CLASS,
-                                        active && "border border-[var(--color-text-primary)] bg-[var(--color-surface-muted)] text-[color:var(--color-text-primary)]",
-                                    )}
+                                    className={CONTROL_CLASS}
                                 />
                             );
                         })}
