@@ -18,7 +18,6 @@ import { isTauri, isTauriDesktop, isTauriMobile, useAndroidBackButton } from "..
 import { sqliteShrinkMemory } from "../../core/lib/sqlite-storage";
 import { registerPrePersistFlush } from "../../core/lib/persist-storage";
 import { isNativeRangeFile, type BookSource } from "../../core/lib/native-range-file";
-import { isTextAnnotation } from "../../core/lib/ink-annotation";
 import {
     useVocabularyStore,
     useLibraryStore,
@@ -66,6 +65,7 @@ import { MediaOverlayBar } from "./audio/MediaOverlayBar";
 import { SpeedReader } from "./components/SpeedReader";
 import { resumeDecision } from "./lib/resume-progress";
 import { immersionSource, immersionUsesTts } from "./lib/immersion-source";
+import { buildAnnotationsByLocation, resolveTextAnnotationAtLocation } from "./lib/annotation-index";
 import {
     clampReaderZoomByFlow,
     DEFAULT_PDF_ZOOM,
@@ -1210,13 +1210,7 @@ const BookReaderPage = memo(function BookReaderPage() {
     const [annotations, setAnnotations] = useState<Annotation[]>([]);
 
     const annotationsById = useMemo(() => new Map(annotations.map(a => [a.id, a])), [annotations]);
-    const annotationsByLocation = useMemo(() => {
-        const m = new Map<string, Annotation>();
-        for (const a of annotations) {
-            if (isTextAnnotation(a)) m.set(a.location, a);
-        }
-        return m;
-    }, [annotations]);
+    const annotationsByLocation = useMemo(() => buildAnnotationsByLocation(annotations), [annotations]);
     const bookmarkByPage = useMemo(() => {
         const m = new Map<number, Annotation>();
         for (const a of annotations) {
@@ -1631,7 +1625,11 @@ const BookReaderPage = memo(function BookReaderPage() {
         if (initialLocation) {
             debug('[Reader] CFI was provided, engine should have navigated');
             hasAppliedInitialLocationRef.current = true;
-            const ann = annotationsByLocation.get(initialLocation) || (activeDocId ? getBookAnnotations(activeDocId).find(a => isTextAnnotation(a) && a.location === initialLocation) : undefined);
+            const ann = resolveTextAnnotationAtLocation(
+                annotationsByLocation,
+                activeDocId ? getBookAnnotations(activeDocId) : undefined,
+                initialLocation,
+            );
             if (ann) {
                 readerRef.current?.goToAnnotation(ann);
             }

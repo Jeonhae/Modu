@@ -5,6 +5,7 @@ import type { Annotation, DocLocation, HighlightColor, VocabularyTerm } from "..
 import { isTextAnnotation } from "../../../core/lib/ink-annotation";
 import type { ReaderViewportHandle } from "../components/ReaderViewport";
 import { findAnnotationForSelection, findMergeTargets, pickVisibleAnchorRect, unionCfis } from "../foliate/selection-anchor";
+import { resolveEditableTextAnnotation } from "../lib/annotation-index";
 import { usePdfTextSelection } from "./index";
 import { extractSectionIndex } from "../lib/reader-page-helpers";
 
@@ -353,8 +354,11 @@ export function useReaderAnnotationsAndDictionary({
         const freshAnnotations = getBookAnnotations(activeDocId);
 
         if (editingHighlightId) {
-            const candidate = annotationsById.get(editingHighlightId) || freshAnnotations.find(a => a.id === editingHighlightId);
-            const existingAnnotation = candidate && isTextAnnotation(candidate) ? candidate : undefined;
+            const existingAnnotation = resolveEditableTextAnnotation(
+                editingHighlightId,
+                annotationsById,
+                freshAnnotations,
+            );
             if (existingAnnotation) {
                 updateAnnotation(editingHighlightId, { color });
                 setAnnotations(prev => prev.map(a =>
@@ -449,12 +453,7 @@ export function useReaderAnnotationsAndDictionary({
     const handleSaveNote = useCallback(async (noteContent: string) => {
         if (!selectedCfi || !activeDocId) return;
 
-        let existingHighlight = editingHighlightId
-            ? (annotationsById.get(editingHighlightId) ?? null)
-            : null;
-        if (existingHighlight && !isTextAnnotation(existingHighlight)) {
-            existingHighlight = null;
-        }
+        let existingHighlight = resolveEditableTextAnnotation(editingHighlightId, annotationsById) ?? null;
 
         if (!existingHighlight) {
             existingHighlight = findAnnotationForSelection(annotations, selectedCfi, selectedText) ?? null;

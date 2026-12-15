@@ -8,6 +8,12 @@ import { workbenchSummary, AnnotationsPage } from "../src/features/library/Annot
 import * as StatisticsModule from "../src/features/statistics/Statistics";
 import { findAnnotationForSelection, findMergeTargets } from "../src/features/reader/foliate/selection-anchor";
 import { FoliateEngine } from "../src/features/reader/engines/foliate-engine";
+import {
+    buildAnnotationsByLocation,
+    findTextAnnotationAtLocation,
+    resolveEditableTextAnnotation,
+    resolveTextAnnotationAtLocation,
+} from "../src/features/reader/lib/annotation-index";
 import { useLibraryStore, useUIStore } from "../src/core/store";
 import type { Annotation, Book } from "../src/core/types";
 import { WORKBENCH_VIEW_STATE_KEY } from "../src/core/lib/workbench-state";
@@ -204,6 +210,79 @@ describe("Workbench ink exclusion", () => {
         const host = render(createElement(AnnotationsPage));
         expect(host.textContent).toContain("No Highlights or Notes Yet");
         expect(host.textContent).not.toContain("Freehand annotation");
+    });
+});
+
+describe("reader location annotation index", () => {
+    const at = (annotation: Annotation, location: string): Annotation => ({ ...annotation, location });
+    const highlightAt = at({ ...textHighlight, id: "loc-highlight" }, "loc-highlight");
+    const noteAt = at({ ...textNote, id: "loc-note" }, "loc-note");
+    const inkAt = at({ ...inkHighlight, id: "loc-ink" } as unknown as Annotation, "loc-ink");
+    const inkNoteAt = at({ ...inkNote, id: "loc-ink-note" } as unknown as Annotation, "loc-ink-note");
+    const legacyAt = at({ ...legacyDrawing, id: "loc-legacy" } as unknown as Annotation, "loc-legacy");
+    const bookmarkAt = at({ ...bookmark, id: "loc-bookmark" }, "loc-bookmark");
+
+    it("indexes only text highlights and notes by location", () => {
+        const index = buildAnnotationsByLocation([
+            highlightAt, noteAt, inkAt, inkNoteAt, legacyAt, bookmarkAt,
+        ]);
+        expect([...index.keys()].sort()).toEqual(["loc-highlight", "loc-note"]);
+        expect(index.get("loc-highlight")?.id).toBe("loc-highlight");
+        expect(index.get("loc-note")?.id).toBe("loc-note");
+        expect(index.has("loc-ink")).toBe(false);
+        expect(index.has("loc-ink-note")).toBe(false);
+        expect(index.has("loc-legacy")).toBe(false);
+        expect(index.has("loc-bookmark")).toBe(false);
+    });
+
+    it("keeps the existing last-text-annotation-wins mapping", () => {
+        const newerNote = at({ ...textNote, id: "loc-note-2" }, "loc-highlight");
+        const index = buildAnnotationsByLocation([highlightAt, newerNote]);
+        expect(index.get("loc-highlight")?.id).toBe("loc-note-2");
+    });
+
+    it("filters ink and legacy drawings from direct and fallback location lookups", () => {
+        expect(findTextAnnotationAtLocation([inkAt, inkNoteAt, legacyAt, bookmarkAt], "loc-ink")).toBeUndefined();
+        expect(findTextAnnotationAtLocation([inkAt, inkNoteAt, legacyAt, bookmarkAt], "loc-legacy")).toBeUndefined();
+        expect(findTextAnnotationAtLocation([highlightAt, inkAt], "loc-highlight")).toBe(highlightAt);
+        expect(findTextAnnotationAtLocation([highlightAt], undefined)).toBeUndefined();
+
+        const index = buildAnnotationsByLocation([highlightAt]);
+        expect(resolveTextAnnotationAtLocation(index, [], "loc-highlight")).toBe(highlightAt);
+        expect(resolveTextAnnotationAtLocation(index, [inkAt, legacyAt], "loc-ink")).toBeUndefined();
+        expect(resolveTextAnnotationAtLocation(index, [inkAt, legacyAt], "loc-legacy")).toBeUndefined();
+        expect(resolveTextAnnotationAtLocation(index, [noteAt], "loc-note")).toBe(noteAt);
+        expect(resolveTextAnnotationAtLocation(index, undefined, "loc-note")).toBeUndefined();
+    });
+});
+
+describe("editable text annotation guard", () => {
+    const ink = { ...inkHighlight, id: "editable-ink" } as unknown as Annotation;
+    const legacy = { ...legacyDrawing, id: "editable-legacy" } as unknown as Annotation;
+    const text = { ...textHighlight, id: "editable-text" };
+    const note = { ...textNote, id: "editable-note" };
+
+    it("ignores stale editing ids that point at ink, legacy drawings or bookmarks", () => {
+        const byId = new Map([
+            ["editable-ink", ink],
+            ["editable-legacy", legacy],
+            ["loc-bookmark", bookmark],
+            ["editable-text", text],
+        ]);
+        expect(resolveEditableTextAnnotation("editable-ink", byId)).toBeUndefined();
+        expect(resolveEditableTextAnnotation("editable-legacy", byId)).toBeUndefined();
+        expect(resolveEditableTextAnnotation("loc-bookmark", byId)).toBeUndefined();
+        expect(resolveEditableTextAnnotation("missing", byId)).toBeUndefined();
+        expect(resolveEditableTextAnnotation(undefined, byId)).toBeUndefined();
+        expect(resolveEditableTextAnnotation("editable-text", byId)).toBe(text);
+    });
+
+    it("resolves fresh text annotations but rejects fresh ink and legacy drawings", () => {
+        const empty = new Map<string, Annotation>();
+        expect(resolveEditableTextAnnotation("editable-ink", empty, [ink])).toBeUndefined();
+        expect(resolveEditableTextAnnotation("editable-legacy", empty, [legacy])).toBeUndefined();
+        expect(resolveEditableTextAnnotation("loc-bookmark", empty, [bookmark])).toBeUndefined();
+        expect(resolveEditableTextAnnotation("editable-note", empty, [note])).toBe(note);
     });
 });
 
