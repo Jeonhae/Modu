@@ -172,14 +172,21 @@ export function reconcileHydratedAnnotations(
     inMemory: Annotation[],
     tombstones: DeletionTombstone[],
 ): { kept: Annotation[]; purgedIds: string[] } {
-    const deletedAnnotationIds = new Set<string>();
+    const deletedAnnotationAt = new Map<string, number>();
     const deletedBookIds = new Set<string>();
     for (const t of tombstones) {
-        if (t.entityType === "annotation") deletedAnnotationIds.add(t.entityId);
-        else if (t.entityType === "book") deletedBookIds.add(t.entityId);
+        if (t.entityType === "annotation") {
+            const at = new Date(t.deletedAt).getTime();
+            const ms = Number.isNaN(at) ? 0 : at;
+            const prev = deletedAnnotationAt.get(t.entityId);
+            if (prev === undefined || ms > prev) deletedAnnotationAt.set(t.entityId, ms);
+        } else if (t.entityType === "book") deletedBookIds.add(t.entityId);
     }
-    const isDeleted = (a: Annotation) =>
-        deletedAnnotationIds.has(a.id) || (!!a.bookId && deletedBookIds.has(a.bookId));
+    const isDeleted = (a: Annotation) => {
+        if (a.bookId && deletedBookIds.has(a.bookId)) return true;
+        const deletedAt = deletedAnnotationAt.get(a.id);
+        return deletedAt !== undefined && deletedAt >= annotationTimestamp(a);
+    };
 
     const byId = new Map<string, Annotation>();
     const purgedIds: string[] = [];

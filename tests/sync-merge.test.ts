@@ -9,6 +9,7 @@ import {
     mergeRssArticles,
     mergeSettings,
     mergeReadingStats,
+    pruneSupersededAnnotationTombstones,
 } from "../src/core/lib/sync-import";
 import type {
     Book,
@@ -1192,6 +1193,83 @@ describe("mergeAnnotations with tombstones", () => {
         const result = mergeAnnotations(incoming, existing, tombstones);
         expect(result).toHaveLength(1);
         expect(result[0].id).toBe("ann-1");
+    });
+
+    it("keeps a restored annotation that is strictly newer than its tombstone", () => {
+        const tombstones = [
+            makeTombstone({
+                entityId: "ann-1",
+                entityType: "annotation",
+                deletedAt: "2026-12-15T00:00:00.000Z",
+            }),
+        ];
+        const restored = makeAnnotation({
+            id: "ann-1",
+            bookId: "book-1",
+            updatedAt: new Date("2026-12-15T00:00:00.001Z"),
+        });
+        expect(mergeAnnotations([restored], [], tombstones).map((a) => a.id)).toEqual(["ann-1"]);
+        expect(mergeAnnotations([], [restored], tombstones).map((a) => a.id)).toEqual(["ann-1"]);
+    });
+
+    it("deletion wins when the annotation timestamp ties or predates the tombstone", () => {
+        const tombstones = [
+            makeTombstone({
+                entityId: "ann-1",
+                entityType: "annotation",
+                deletedAt: "2026-12-15T00:00:00.000Z",
+            }),
+        ];
+        const tied = makeAnnotation({
+            id: "ann-1",
+            bookId: "book-1",
+            updatedAt: new Date("2026-12-15T00:00:00.000Z"),
+        });
+        const older = makeAnnotation({
+            id: "ann-1",
+            bookId: "book-1",
+            updatedAt: new Date("2026-12-14T23:59:59.999Z"),
+        });
+        expect(mergeAnnotations([tied], [], tombstones)).toEqual([]);
+        expect(mergeAnnotations([], [older], tombstones)).toEqual([]);
+    });
+
+    it("prunes only annotation tombstones superseded by a newer record", () => {
+        const tombstones = [
+            makeTombstone({
+                entityId: "ann-1",
+                entityType: "annotation",
+                deletedAt: "2026-12-15T00:00:00.000Z",
+            }),
+            makeTombstone({
+                entityId: "ann-2",
+                entityType: "annotation",
+                deletedAt: "2026-12-15T00:00:00.000Z",
+            }),
+            makeTombstone({
+                entityId: "ann-1",
+                entityType: "book",
+                deletedAt: "2026-12-15T00:00:00.000Z",
+            }),
+        ];
+        const annotations = [
+            makeAnnotation({
+                id: "ann-1",
+                bookId: "book-1",
+                updatedAt: new Date("2026-12-15T00:00:00.001Z"),
+            }),
+            makeAnnotation({
+                id: "ann-2",
+                bookId: "book-1",
+                updatedAt: new Date("2026-12-15T00:00:00.000Z"),
+            }),
+        ];
+        const result = pruneSupersededAnnotationTombstones(tombstones, annotations);
+        expect(result.map((t) => `${t.entityType}:${t.entityId}`)).toEqual([
+            "annotation:ann-2",
+            "book:ann-1",
+        ]);
+        expect(pruneSupersededAnnotationTombstones(tombstones, [])).toBe(tombstones);
     });
 });
 

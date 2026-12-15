@@ -10,6 +10,7 @@ import {
     mergeRssFeeds,
     mergeTombstones,
     mergeVocabulary,
+    pruneSupersededAnnotationTombstones,
 } from "./sync-import";
 import {
     sqliteDeleteAnnotation,
@@ -75,7 +76,10 @@ export async function flushProgressiveBooksOnRoundEnd(): Promise<void> {
  * Persists live-merged entries through the native merge, which also records
  * conflicts. Returns false when it failed (the caller then saves directly).
  */
-async function persistLiveEntries(keys: string[]): Promise<boolean> {
+async function persistLiveEntries(
+    keys: string[],
+    tombstones: DeletionTombstone[] = useLibraryStore.getState().deletionTombstones,
+): Promise<boolean> {
     const entries: Record<string, string> = {};
     for (const key of keys) {
         const value = _progressiveRawEntries.get(key);
@@ -85,7 +89,7 @@ async function persistLiveEntries(keys: string[]): Promise<boolean> {
     if (!isTauri() || Object.keys(entries).length === 0) return true;
     try {
         const report = await sqliteMergeSyncEntries(
-            withLocalTombstones(entries, useLibraryStore.getState().deletionTombstones),
+            withLocalTombstones(entries, tombstones),
         );
         reportConflicts(report?.conflicts ?? 0);
         return true;
@@ -175,12 +179,24 @@ async function flushProgressiveAnnos(): Promise<void> {
     const state = useLibraryStore.getState();
     const beforeAnns = state.annotations;
     const merged = mergeAnnotations(batch, beforeAnns, state.deletionTombstones);
-    const persisted = await persistLiveEntries(batch.map((a: Annotation) => annotationEntryKey(a)));
-    if (isSameOrderedList(merged, beforeAnns)) return;
-    applyRemote(() => useLibraryStore.setState((current) => ({
-        annotations: rebaseMergedList(beforeAnns, merged, current.annotations,
-            (m, cur) => mergeAnnotations([m], [cur], current.deletionTombstones)[0] ?? cur),
-    })));
+    const mergedTombstones = pruneSupersededAnnotationTombstones(state.deletionTombstones, merged);
+    const persisted = await persistLiveEntries(
+        batch.map((a: Annotation) => annotationEntryKey(a)),
+        mergedTombstones,
+    );
+    if (isSameOrderedList(merged, beforeAnns) && mergedTombstones === state.deletionTombstones) return;
+    applyRemote(() => useLibraryStore.setState((current) => {
+        const annotations = rebaseMergedList(beforeAnns, merged, current.annotations,
+            (m, cur) => mergeAnnotations([m], [cur], current.deletionTombstones)[0] ?? cur);
+        let tombstones = current.deletionTombstones === state.deletionTombstones
+            ? mergedTombstones
+            : mergeTombstones(mergedTombstones, current.deletionTombstones);
+        tombstones = pruneSupersededAnnotationTombstones(tombstones, annotations);
+        return {
+            ...(annotations !== current.annotations ? { annotations } : {}),
+            ...(tombstones !== current.deletionTombstones ? { deletionTombstones: tombstones } : {}),
+        };
+    }));
     // Without the native merge, save what the live batch changed directly,
     // or it is gone after a reload.
     if (isTauri() && !persisted) {
@@ -212,9 +228,10 @@ async function flushPendingTombstonesNow(): Promise<void> {
     if (incoming.length === 0 && fromDocs.length === 0) return;
     try {
         const state = useLibraryStore.getState();
-        const mergedTombstones = mergeTombstones([...incoming, ...fromDocs], state.deletionTombstones);
-        const prunedBooks = mergeBooks([], state.books, mergedTombstones);
-        const prunedAnns = mergeAnnotations([], state.annotations, mergedTombstones);
+        const mergedTombstonesRaw = mergeTombstones([...incoming, ...fromDocs], state.deletionTombstones);
+        const prunedBooks = mergeBooks([], state.books, mergedTombstonesRaw);
+        const prunedAnns = mergeAnnotations([], state.annotations, mergedTombstonesRaw);
+        const mergedTombstones = pruneSupersededAnnotationTombstones(mergedTombstonesRaw, prunedAnns);
         const prunedCols = mergeCollections([], state.collections, mergedTombstones);
         applyRemote(() => useLibraryStore.setState({
             deletionTombstones: mergedTombstones,

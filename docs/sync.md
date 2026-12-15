@@ -126,7 +126,7 @@ With several paired devices, each key's copies are combined in Rust (annotations
 |---|---|
 | Book details (title, author, description, publisher, language, ISBN, date, category, favourite, tags, rating, completion, series) | Edits are stamped (`metadataUpdatedAt`, set by the library actions when one of these changes). The newer stamp wins them as a unit, removals included. Without stamps on either side (older versions): union of tags, favourite if either, highest rating. |
 | Reading position (progress, location) | The newer `lastReadAt` wins both together; on a tie, the higher progress with its own location. |
-| Annotations | Newer `updatedAt` wins (also in SQLite). |
+| Annotations | Newer `updatedAt` wins (also in SQLite). A restored annotation strictly newer than its annotation tombstone supersedes that tombstone; on a tie the deletion wins. |
 | Collections | Union of book IDs; newer name/description wins. |
 | Vocabulary | By normalized term + language; newer `updatedAt` wins in SQLite, earliest creation date kept. |
 | Settings | Newer `_settingsUpdatedAt` wins, on every path (rounds and live). Local `deviceSync` config is kept. |
@@ -178,7 +178,7 @@ Every edit records the version it was made on: books carry `metadataUpdatedAt` a
 
 ### 5. Deletions
 
-A deletion creates a tombstone (deletion record, `tomb:` entry) that syncs and stops the item being re-inserted, including by the native merge, which skips tombstoned books and annotations even when the same batch still carries their entries. Tombstones expire after 90 days; their `tomb:` entries leave the doc with them.
+A deletion creates a tombstone (deletion record, `tomb:` entry) that syncs and stops the item being re-inserted, including by the native merge, which skips tombstoned books and annotations even when the same batch still carries their entries. For annotations the timestamp decides: a record strictly newer than its tombstone (an undo restore, or an edit made after the deletion) wins and removes the superseded annotation tombstone locally, while a tie keeps the deletion. Tombstones expire after 90 days; their `tomb:` entries leave the doc with them, and an empty tombstone set still runs retention once after start/peer-reset so a removed annotation deletion record leaves the doc too.
 
 Deletions also live in the docs themselves, and those never expire. `docs_purge_entities` removes this device's entries for every tombstoned item (a book takes its cover and annotations with it); iroh-docs records each removal as an empty entry, kept and synced like any other. Annotations are not removed but marked: in this device's book entry, the record of a deleted annotation (every annotation, for a deleted book) becomes a deletion marker, read back as `deleted` like an empty entry. Markers never expire either, so the 90-day case below holds for highlights too. They are also sturdier than empty entries: when an entry arrives, iroh-docs 0.101 stores it unless its author already holds a *non-empty* entry as new or newer at that key or at a key above it (`ranger::Store::put` checks `prefixes_of`, which leaves empty entries out); a book entry is never emptied, and an older copy of it never replaces a newer one.
 

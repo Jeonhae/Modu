@@ -2,8 +2,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DeletionTombstone } from "../src/core/types";
 
+const mockEnv = vi.hoisted(() => ({ isTauri: false }));
 const ipcCalls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
 const docsWrites: Array<{ key: string; value: string }> = [];
+vi.mock("../src/core/lib/env", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../src/core/lib/env")>()),
+    isTauri: () => mockEnv.isTauri,
+}));
 vi.mock("@tauri-apps/api/core", () => ({
     invoke: vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => {
         ipcCalls.push({ cmd, args });
@@ -25,6 +30,7 @@ vi.mock("../src/core/lib/device-sync", () => ({
 
 import { useLibraryStore } from "../src/core/store";
 import { provisionToIrohDocs, subscribeZustandToIrohDocs } from "../src/core/lib/sync-orchestrator";
+import { mergeIncomingData } from "../src/core/lib/sync-merge-engine";
 import { syncRuntime } from "../src/core/lib/sync-runtime-state";
 
 const base = {
@@ -62,14 +68,17 @@ beforeEach(() => {
     for (const timer of syncRuntime.docsDebounceTimers.values()) clearTimeout(timer);
     syncRuntime.docsDebounceTimers.clear();
     syncRuntime.provisionedValues.clear();
-    syncRuntime.purgedTombstonesKey = "";
-    syncRuntime.purgedTombstonesDirty = false;
+    syncRuntime.purgedTombstonesKey = null;
+    syncRuntime.lastProvisionFingerprint = "";
+    syncRuntime.forceReProvision = false;
     syncRuntime.bridgePaused = true;
     syncRuntime.legacyPeers = true;
+    mockEnv.isTauri = false;
 });
 
 afterEach(() => {
     stopBridge?.();
+    mockEnv.isTauri = false;
     vi.clearAllTimers();
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -151,7 +160,26 @@ describe("restore ink annotation", () => {
         useLibraryStore.setState({ deletionTombstones: [tombstone(base.id)] });
         syncRuntime.purgedTombstonesKey = `annotation:${base.id}`;
         useLibraryStore.getState().restoreAnnotation(base);
-        expect(syncRuntime.purgedTombstonesKey).toBe("");
+        expect(syncRuntime.purgedTombstonesKey).toBeNull();
+    });
+
+    it("leaves purge state alone when restoring without a matching tombstone", () => {
+        syncRuntime.purgedTombstonesKey = "book:other";
+        useLibraryStore.getState().restoreAnnotation(base);
+        expect(syncRuntime.purgedTombstonesKey).toBe("book:other");
+    });
+
+    it("persists the restored annotation through SQLite upsert", async () => {
+        mockEnv.isTauri = true;
+        useLibraryStore.setState({ deletionTombstones: [tombstone(base.id)] });
+        useLibraryStore.getState().restoreAnnotation(base);
+        await vi.waitFor(() => {
+            expect(ipcCalls.some((c) => c.cmd === "sqlite_upsert_annotation")).toBe(true);
+        });
+        const upsert = ipcCalls.find((c) => c.cmd === "sqlite_upsert_annotation");
+        expect(upsert?.args.id).toBe(base.id);
+        expect(upsert?.args.bookId).toBe(base.bookId);
+        expect(JSON.parse(upsert!.args.annotationJson as string).ink).toEqual(base.ink);
     });
 });
 
@@ -212,5 +240,36 @@ describe("restore ink annotation sync bridge", () => {
         const retain = ipcCalls.filter((c) => c.cmd === "docs_retain_own_entries").at(-1);
         expect(retain?.args).toEqual({ prefix: "tomb:", keep: ["tomb:annotation:stroke-2"] });
         expect(docsWrites.some((w) => w.key === `anno:book-1:${base.id}`)).toBe(true);
+    });
+
+    it("an empty tombstone set still retains an empty tombstone list, including after restart", async () => {
+        // Restart-equivalent: the in-memory purge marker starts at the sentinel.
+        syncRuntime.purgedTombstonesKey = null;
+        useLibraryStore.setState({ annotations: [], deletionTombstones: [] });
+
+        await provisionToIrohDocs();
+
+        const purge = ipcCalls.filter((c) => c.cmd === "docs_purge_entities").at(-1);
+        expect(purge?.args.entities).toEqual([]);
+        const retain = ipcCalls.filter((c) => c.cmd === "docs_retain_own_entries").at(-1);
+        expect(retain?.args).toEqual({ prefix: "tomb:", keep: [] });
+
+        ipcCalls.length = 0;
+        await provisionToIrohDocs();
+        expect(ipcCalls.filter((c) => c.cmd === "docs_retain_own_entries")).toHaveLength(0);
+    });
+
+    it("an incoming older deletion tombstone cannot re-delete a restored annotation", async () => {
+        const deletedAt = new Date(Date.now() - 1000).toISOString();
+        useLibraryStore.setState({ deletionTombstones: [tombstone(base.id, "annotation", deletedAt)] });
+        useLibraryStore.getState().restoreAnnotation({ ...base, updatedAt: new Date(deletedAt) });
+
+        await mergeIncomingData({
+            deletion_tombstones: JSON.stringify([tombstone(base.id, "annotation", deletedAt)]),
+        });
+
+        const state = useLibraryStore.getState();
+        expect(state.annotations.some((a) => a.id === base.id)).toBe(true);
+        expect(state.deletionTombstones.some((t) => t.entityId === base.id)).toBe(false);
     });
 });

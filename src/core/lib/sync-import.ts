@@ -36,6 +36,53 @@ function toEpoch(d: Date | string | undefined | null): number {
     return Number.isNaN(ms) ? 0 : ms;
 }
 
+/** A record's change time: updatedAt, or createdAt for older records with none. */
+function annotationChangeTime(ann: Pick<Annotation, "updatedAt" | "createdAt">): number {
+    return toEpoch(ann.updatedAt) || toEpoch(ann.createdAt);
+}
+
+/**
+ * Deletion wins ties (Rust's per-annotation merge uses the same rule); a
+ * record made strictly after its deletion is a restore and wins.
+ */
+export function annotationTombstoneApplies(
+    ann: Pick<Annotation, "updatedAt" | "createdAt" | "id">,
+    deletedAt: number,
+): boolean {
+    return deletedAt >= annotationChangeTime(ann);
+}
+
+/**
+ * Drops annotation tombstones that a strictly newer local annotation has
+ * superseded, so undo-restored records are not purged or re-sent as deleted.
+ * Other entity types and active annotation deletions are left untouched.
+ */
+export function pruneSupersededAnnotationTombstones(
+    tombstones: DeletionTombstone[],
+    annotations: readonly Annotation[],
+): DeletionTombstone[] {
+    if (tombstones.length === 0) return tombstones;
+    if (!tombstones.some((t) => t.entityType === "annotation")) return tombstones;
+    const latestById = new Map<string, number>();
+    for (const ann of annotations) {
+        const ts = annotationChangeTime(ann);
+        const prev = latestById.get(ann.id);
+        if (prev === undefined || ts > prev) latestById.set(ann.id, ts);
+    }
+    let removed = false;
+    const kept = tombstones.filter((t) => {
+        if (t.entityType !== "annotation") return true;
+        const latest = latestById!.get(t.entityId);
+        if (latest === undefined) return true;
+        if (latest > toEpoch(t.deletedAt)) {
+            removed = true;
+            return false;
+        }
+        return true;
+    });
+    return removed ? kept : tombstones;
+}
+
 export function mergeTombstones(
     incoming: DeletionTombstone[],
     existing: DeletionTombstone[],
@@ -237,20 +284,29 @@ export function mergeAnnotations(
     existing: Annotation[],
     tombstones: DeletionTombstone[] = [],
 ): Annotation[] {
-    const deletedAnnotationIds = tombstoneIdSet(tombstones, "annotation");
+    const deletedAnnotationAt = new Map<string, number>();
+    for (const t of tombstones) {
+        if (t.entityType !== "annotation") continue;
+        const at = toEpoch(t.deletedAt);
+        const prev = deletedAnnotationAt.get(t.entityId);
+        if (prev === undefined || at > prev) deletedAnnotationAt.set(t.entityId, at);
+    }
     const deletedBookIds = tombstoneIdSet(tombstones, "book");
+    const isDeleted = (ann: Annotation): boolean => {
+        if (deletedBookIds.has(ann.bookId)) return true;
+        const deletedAt = deletedAnnotationAt.get(ann.id);
+        return deletedAt !== undefined && annotationTombstoneApplies(ann, deletedAt);
+    };
 
     const byId = new Map<string, Annotation>();
 
     for (const ann of existing) {
-        if (deletedAnnotationIds.has(ann.id)) continue;
-        if (deletedBookIds.has(ann.bookId)) continue;
+        if (isDeleted(ann)) continue;
         byId.set(ann.id, ann);
     }
 
     for (const inc of incoming) {
-        if (deletedAnnotationIds.has(inc.id)) continue;
-        if (deletedBookIds.has(inc.bookId)) continue;
+        if (isDeleted(inc)) continue;
 
         const match = byId.get(inc.id);
         if (!match) {
@@ -259,8 +315,8 @@ export function mergeAnnotations(
             continue;
         }
 
-        const localTs = toEpoch(match.updatedAt) || toEpoch(match.createdAt);
-        const remoteTs = toEpoch(inc.updatedAt) || toEpoch(inc.createdAt);
+        const localTs = annotationChangeTime(match);
+        const remoteTs = annotationChangeTime(inc);
 
         if (remoteTs > localTs) {
             byId.set(inc.id, inc);

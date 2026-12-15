@@ -42,6 +42,27 @@ pub(super) fn parse_sync_date(val: Option<&serde_json::Value>) -> Option<i64> {
     }
 }
 
+/// A synced annotation's change time: `updatedAt`, or `createdAt` when older
+/// records have no `updatedAt` (mirrors the app's tombstone comparison).
+fn annotation_stamp(value: &serde_json::Value) -> Option<i64> {
+    parse_sync_date(value.get("updatedAt")).or_else(|| parse_sync_date(value.get("createdAt")))
+}
+
+/// The stored annotation's change time, for deciding whether a tombstone is
+/// older than a record this device already has.
+fn stored_annotation_stamp(connection: &Connection, id: &str) -> rusqlite::Result<Option<i64>> {
+    let json: Option<String> = connection
+        .query_row(
+            "SELECT annotation_json FROM book_annotations WHERE id = ?1",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(json
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|value| annotation_stamp(&value)))
+}
+
 /// Stores a synced annotation unless this device holds a newer edit of it
 /// (by `updatedAt`). Returns whether it was stored.
 fn upsert_synced_annotation(
@@ -758,8 +779,9 @@ fn merge_sync_entries_rows(
     // Per-entity doc keys (`anno:*`, `book:*`, `cover:*`) outlive the deletion,
     // so the same batch routinely carries both the tombstone and the stale entry.
     let mut tombstoned_books: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut tombstoned_annotations: std::collections::HashSet<String> =
-        std::collections::HashSet::new();
+    // Annotation tombstone time (ms) by id: a record strictly newer wins.
+    let mut annotation_tombstones: std::collections::HashMap<String, i64> =
+        std::collections::HashMap::new();
     let mut tombstoned_vocabulary: std::collections::HashSet<String> =
         std::collections::HashSet::new();
     let mut tombstoned_rss_articles: std::collections::HashSet<String> =
@@ -801,7 +823,18 @@ fn merge_sync_entries_rows(
                 deleted_books.push(id.to_string());
             }
             "annotation" => {
-                tombstoned_annotations.insert(id.to_string());
+                let deleted_at = parse_sync_date(ts.get("deletedAt")).unwrap_or(0);
+                let entry = annotation_tombstones
+                    .entry(id.to_string())
+                    .or_insert(deleted_at);
+                if deleted_at > *entry {
+                    *entry = deleted_at;
+                }
+                if stored_annotation_stamp(connection, id)?.is_some_and(|stamp| stamp > deleted_at)
+                {
+                    // Already restored here after this deletion: keep it.
+                    continue;
+                }
                 connection.execute("DELETE FROM book_annotations WHERE id = ?1", params![id])?;
                 deleted_annotations.push(id.to_string());
             }
@@ -908,8 +941,11 @@ fn merge_sync_entries_rows(
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
 
+                let alive = annotation_tombstones
+                    .get(&id)
+                    .is_none_or(|deleted_at| annotation_stamp(&ann_val).unwrap_or(0) > *deleted_at);
                 if !book_id.is_empty()
-                    && !tombstoned_annotations.contains(&id)
+                    && alive
                     && !tombstoned_books.contains(book_id)
                     && upsert_synced_annotation(
                         connection,
@@ -921,7 +957,10 @@ fn merge_sync_entries_rows(
                     )?
                 {
                     annotations_count += 1;
-                    updated_annotations.push(id);
+                    updated_annotations.push(id.clone());
+                    if annotation_tombstones.remove(&id).is_some() {
+                        deleted_annotations.retain(|d| d != &id);
+                    }
                     record_domain("annotations");
                 }
             }
@@ -934,10 +973,10 @@ fn merge_sync_entries_rows(
                             .or_else(|| a.get("book_id"))
                             .and_then(|v| v.as_str())
                             .unwrap_or("");
-                        if !book_id.is_empty()
-                            && !tombstoned_annotations.contains(id)
-                            && !tombstoned_books.contains(book_id)
-                        {
+                        let alive = annotation_tombstones.get(id).is_none_or(|deleted_at| {
+                            annotation_stamp(a).unwrap_or(0) > *deleted_at
+                        });
+                        if !book_id.is_empty() && alive && !tombstoned_books.contains(book_id) {
                             let ann_json = serde_json::to_string(a).unwrap_or_default();
                             if upsert_synced_annotation(
                                 connection,
@@ -949,6 +988,9 @@ fn merge_sync_entries_rows(
                             )? {
                                 annotations_count += 1;
                                 updated_annotations.push(id.to_string());
+                                if annotation_tombstones.remove(id).is_some() {
+                                    deleted_annotations.retain(|d| d.as_str() != id);
+                                }
                             }
                         }
                     }
@@ -1695,6 +1737,90 @@ mod tests {
             .is_empty());
         assert_eq!(sqlite_get_book_metadata_inner(&conn, "b2").unwrap(), None);
         assert!(sqlite_search_books_inner(&conn, "Gone", 10)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn a_restored_annotation_newer_than_its_tombstone_survives_the_merge() {
+        let conn = setup_db();
+        sqlite_upsert_annotation_inner(
+            &conn,
+            "a1",
+            "b1",
+            r#"{"id":"a1","bookId":"b1","updatedAt":100,"note":"old"}"#,
+        )
+        .unwrap();
+        let mut entries = std::collections::HashMap::new();
+        entries.insert(
+            "tomb:annotation:a1".to_string(),
+            r#"{"entityId":"a1","entityType":"annotation","deletedAt":1000}"#.to_string(),
+        );
+        entries.insert(
+            "anno:b1:a1".to_string(),
+            r#"{"id":"a1","bookId":"b1","updatedAt":1001,"note":"restored"}"#.to_string(),
+        );
+
+        let res = sqlite_merge_sync_entries_inner(&conn, entries).unwrap();
+
+        assert!(
+            res.deleted_annotations.is_empty(),
+            "{:?}",
+            res.deleted_annotations
+        );
+        assert_eq!(res.updated_annotations, vec!["a1".to_string()]);
+        let anns = sqlite_get_book_annotations_inner(&conn, "b1").unwrap();
+        assert_eq!(anns.len(), 1);
+        assert!(anns[0].contains("restored"), "{anns:?}");
+    }
+
+    #[test]
+    fn an_older_annotation_tombstone_does_not_delete_a_restored_row() {
+        let conn = setup_db();
+        sqlite_upsert_annotation_inner(
+            &conn,
+            "a1",
+            "b1",
+            r#"{"id":"a1","bookId":"b1","updatedAt":2000,"note":"restored"}"#,
+        )
+        .unwrap();
+        let mut entries = std::collections::HashMap::new();
+        entries.insert(
+            "deletion_tombstones".to_string(),
+            r#"[{"entityId":"a1","entityType":"annotation","deletedAt":1000}]"#.to_string(),
+        );
+
+        let res = sqlite_merge_sync_entries_inner(&conn, entries).unwrap();
+
+        assert!(
+            res.deleted_annotations.is_empty(),
+            "{:?}",
+            res.deleted_annotations
+        );
+        assert!(res.updated_annotations.is_empty());
+        let anns = sqlite_get_book_annotations_inner(&conn, "b1").unwrap();
+        assert_eq!(anns.len(), 1);
+        assert!(anns[0].contains("restored"), "{anns:?}");
+    }
+
+    #[test]
+    fn an_annotation_tombstone_wins_a_same_millisecond_tie() {
+        let conn = setup_db();
+        let mut entries = std::collections::HashMap::new();
+        entries.insert(
+            "anno:b1:a1".to_string(),
+            r#"{"id":"a1","bookId":"b1","updatedAt":1000,"note":"tied"}"#.to_string(),
+        );
+        entries.insert(
+            "tomb:annotation:a1".to_string(),
+            r#"{"entityId":"a1","entityType":"annotation","deletedAt":1000}"#.to_string(),
+        );
+
+        let res = sqlite_merge_sync_entries_inner(&conn, entries).unwrap();
+
+        assert_eq!(res.deleted_annotations, vec!["a1".to_string()]);
+        assert!(res.updated_annotations.is_empty());
+        assert!(sqlite_get_book_annotations_inner(&conn, "b1")
             .unwrap()
             .is_empty());
     }

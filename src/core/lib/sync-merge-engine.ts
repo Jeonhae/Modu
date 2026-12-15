@@ -17,6 +17,7 @@ import {
     mergeRssArticles,
     mergeSettings,
     mergeReadingStats,
+    pruneSupersededAnnotationTombstones,
 } from "./sync-import";
 import { isTauri } from "./env";
 import { loadStoredAnnotations } from "./annotation-load";
@@ -314,9 +315,14 @@ async function mergeIncomingDataLocked(
 
     const baseLib = useLibraryStore.getState();
     const rssTombstones = useRssStore.getState().deletionTombstones ?? [];
+    const baseLibraryTombstones = pruneSupersededAnnotationTombstones(
+        baseLib.deletionTombstones,
+        baseLib.annotations,
+    );
+    const localTombstonesPruned = baseLibraryTombstones !== baseLib.deletionTombstones;
     const localTombstones = rssTombstones.length > 0
-        ? mergeTombstones(baseLib.deletionTombstones, rssTombstones)
-        : baseLib.deletionTombstones;
+        ? mergeTombstones(baseLibraryTombstones, rssTombstones)
+        : baseLibraryTombstones;
 
     let nativeReport: SyncMergeResult | null = null;
     let persisted = true;
@@ -536,6 +542,25 @@ async function mergeIncomingDataLocked(
         }
     }
 
+    // A restored record newer than its old deletion supersedes that tombstone.
+    const finalTombstones = pruneSupersededAnnotationTombstones(
+        allTombstones,
+        currentLibState.annotations,
+    );
+    const tombstonesChanged = finalTombstones !== allTombstones
+        || (localTombstonesPruned && !safeMap["deletion_tombstones"]);
+    if (finalTombstones !== allTombstones) {
+        allTombstones = finalTombstones;
+        markUpdated("deletion_tombstones");
+    }
+    if (tombstonesChanged) {
+        const patchedTombstones = safeMap["deletion_tombstones"]
+            ? allTombstones
+            : pruneSupersededAnnotationTombstones(baseLibraryTombstones, currentLibState.annotations);
+        applyLibraryPatch({ deletionTombstones: patchedTombstones });
+        currentLibState = { ...currentLibState, deletionTombstones: patchedTombstones };
+    }
+
     if (safeMap["collections"] || perEntityCollections.length > 0) {
         try {
             const domainCols = safeMap["collections"]
@@ -561,22 +586,29 @@ async function mergeIncomingDataLocked(
         const tombstonesForRemerge = allTombstones;
         applyRemote(() => useLibraryStore.setState((state) => {
             const next: Partial<ReturnType<typeof useLibraryStore.getState>> = {};
-            if (libraryPatch.deletionTombstones) {
-                next.deletionTombstones = state.deletionTombstones === baseLib.deletionTombstones
-                    ? libraryPatch.deletionTombstones
-                    : mergeTombstones(libraryPatch.deletionTombstones, state.deletionTombstones);
-            }
             if (libraryPatch.books) {
                 next.books = rebaseMergedList(baseLib.books, libraryPatch.books, state.books,
                     (merged, current) => mergeBooks([merged], [current], tombstonesForRemerge)[0] ?? current);
             }
+            let nextAnnotations = state.annotations;
             if (libraryPatch.annotations) {
-                next.annotations = rebaseMergedList(baseLib.annotations, libraryPatch.annotations, state.annotations,
+                nextAnnotations = rebaseMergedList(baseLib.annotations, libraryPatch.annotations, state.annotations,
                     (merged, current) => mergeAnnotations([merged], [current], tombstonesForRemerge)[0] ?? current);
+                next.annotations = nextAnnotations;
             }
             if (libraryPatch.collections) {
                 next.collections = rebaseMergedList(baseLib.collections, libraryPatch.collections, state.collections,
                     (merged, current) => mergeCollections([merged], [current], tombstonesForRemerge)[0] ?? current);
+            }
+            let nextTombstones = state.deletionTombstones;
+            if (libraryPatch.deletionTombstones) {
+                nextTombstones = state.deletionTombstones === baseLib.deletionTombstones
+                    ? libraryPatch.deletionTombstones
+                    : mergeTombstones(libraryPatch.deletionTombstones, state.deletionTombstones);
+            }
+            nextTombstones = pruneSupersededAnnotationTombstones(nextTombstones, nextAnnotations);
+            if (libraryPatch.deletionTombstones || nextTombstones !== state.deletionTombstones) {
+                next.deletionTombstones = nextTombstones;
             }
             return next;
         }));

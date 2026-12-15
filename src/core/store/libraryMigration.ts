@@ -1,4 +1,5 @@
 import { normalizeShelfHierarchy } from "../lib/shelf-hierarchy";
+import { pruneSupersededAnnotationTombstones } from "../lib/sync-import";
 import { writeAllReportingFailures } from "../lib/legacy-sqlite-move";
 import { loadStoredAnnotations } from "../lib/annotation-load";
 import { isTauri } from "../lib/env";
@@ -192,7 +193,7 @@ export interface LibraryStoreHydrationApi {
     };
     setState: (
         partial:
-            | Partial<{ books: Book[]; annotations: Annotation[]; recentBooksCache: CachedBookMetadata[]; coversHydrated: boolean }>
+            | Partial<{ books: Book[]; annotations: Annotation[]; deletionTombstones: DeletionTombstone[]; recentBooksCache: CachedBookMetadata[]; coversHydrated: boolean }>
             | ((state: { books: Book[]; recentBooksCache: CachedBookMetadata[] }) => Partial<{ books: Book[]; recentBooksCache: CachedBookMetadata[] }> | { books: Book[]; recentBooksCache: CachedBookMetadata[] }),
     ) => void;
 }
@@ -337,7 +338,16 @@ export function handleLibraryRehydrate(
                 current.annotations,
                 current.deletionTombstones,
             );
-            store.setState({ annotations: kept });
+            const keptTombstones = pruneSupersededAnnotationTombstones(
+                current.deletionTombstones,
+                kept,
+            );
+            store.setState({
+                annotations: kept,
+                ...(keptTombstones !== current.deletionTombstones
+                    ? { deletionTombstones: keptTombstones }
+                    : {}),
+            });
             for (const id of purgedIds) {
                 void sqliteDeleteAnnotation(id).catch((e) => console.error("[catch]", e));
             }
@@ -351,6 +361,10 @@ export function handleLibraryRehydrate(
                     ? annotation.referenceId
                     : undefined,
             }));
+        state.deletionTombstones = pruneSupersededAnnotationTombstones(
+            state.deletionTombstones ?? [],
+            state.annotations,
+        );
     }
 
     if (state.deletionTombstones?.length > 0) {

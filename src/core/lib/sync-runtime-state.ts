@@ -57,8 +57,8 @@ export const syncRuntime = {
     roundCancelToken: -1,
     bridgePaused: true,
     dataDirty: false,
-    purgedTombstonesKey: "",
-    purgedTombstonesDirty: false,
+    // null means "never purged": the empty tombstone set must still run once.
+    purgedTombstonesKey: null as string | null,
     lastFullHydrateAt: 0,
     pendingDocsEntries: new Map<string, string>(),
     docsDebounceTimers: new Map<string, ReturnType<typeof setTimeout>>(),

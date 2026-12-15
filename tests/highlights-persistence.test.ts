@@ -96,6 +96,23 @@ describe("reconcileHydratedAnnotations", () => {
         expect(purgedIds).toEqual([]);
     });
 
+    it("keeps a restored annotation that is newer than its tombstone", () => {
+        const restored = ann("a1", "b1", {
+            updatedAt: new Date("2026-12-15T00:00:00.001Z"),
+        });
+        const trashed: DeletionTombstone = {
+            entityId: "a1",
+            entityType: "annotation",
+            deletedAt: "2026-12-15T00:00:00.000Z",
+        };
+        const { kept, purgedIds } = reconcileHydratedAnnotations([restored], [], [trashed]);
+        expect(kept.map((a) => a.id)).toEqual(["a1"]);
+        expect(purgedIds).toEqual([]);
+        // A same-millisecond tie still belongs to the deletion.
+        const tied = ann("a1", "b1", { updatedAt: new Date(trashed.deletedAt) });
+        expect(reconcileHydratedAnnotations([tied], [], [trashed]).kept).toEqual([]);
+    });
+
     it("handles empty inputs", () => {
         expect(reconcileHydratedAnnotations([], [], [])).toEqual({ kept: [], purgedIds: [] });
     });

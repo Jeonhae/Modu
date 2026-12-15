@@ -1044,14 +1044,11 @@ export const useLibraryStore = create<LibraryStore>()(
                     updatedAt,
                     ...(annotation.updatedAt ? { baseUpdatedAt: new Date(annotation.updatedAt) } : {}),
                 };
-                cancelDocsWrite(tombstoneEntryKey({
-                    entityId: annotation.id,
-                    entityType: "annotation",
-                    deletedAt: updatedAt.toISOString(),
-                }));
-                syncRuntime.purgedTombstonesKey = "";
                 if (matchingTombstones.length > 0) {
-                    syncRuntime.purgedTombstonesDirty = true;
+                    // The bridge watcher does this for peer-driven removals;
+                    // the store path also handles callers with no bridge.
+                    cancelDocsWrite(tombstoneEntryKey(matchingTombstones[0]));
+                    syncRuntime.purgedTombstonesKey = null;
                 }
                 set((current) => ({
                     annotations: [...current.annotations.filter((a) => a.id !== restored.id), restored],

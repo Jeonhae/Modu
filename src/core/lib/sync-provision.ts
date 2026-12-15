@@ -43,7 +43,7 @@ export function markProvisioningNeeded(): void {
  */
 async function purgeDeletedDocEntries(tombstones: DeletionTombstone[]): Promise<void> {
     const key = tombstones.map((t) => `${t.entityType}:${t.entityId}`).sort().join("|");
-    if (!syncRuntime.purgedTombstonesDirty && key === syncRuntime.purgedTombstonesKey) return;
+    if (key === syncRuntime.purgedTombstonesKey) return;
     try {
         const { invoke } = await import("@tauri-apps/api/core");
         await invoke<number>("docs_purge_entities", {
@@ -54,7 +54,6 @@ async function purgeDeletedDocEntries(tombstones: DeletionTombstone[]): Promise<
             keep: tombstones.map(tombstoneEntryKey),
         });
         syncRuntime.purgedTombstonesKey = key;
-        syncRuntime.purgedTombstonesDirty = false;
     } catch (e) {
         if (import.meta.env.DEV) console.warn("[sync] could not remove deleted items from the sync doc", e);
     }
@@ -180,7 +179,7 @@ export async function provisionToIrohDocs(): Promise<boolean> {
         // while allowing mutations (e.g. reading progress updates) to push to iroh-docs.
         if (peerSet !== syncRuntime.lastProvisionFingerprint || syncRuntime.forceReProvision) {
             syncRuntime.provisionedValues.clear();
-            syncRuntime.purgedTombstonesKey = "";
+            syncRuntime.purgedTombstonesKey = null;
         }
         syncRuntime.lastProvisionFingerprint = peerSet;
         syncRuntime.forceReProvision = false;
@@ -213,10 +212,13 @@ export async function provisionToIrohDocs(): Promise<boolean> {
                 // A missing cover must not fail provisioning.
             }
         }
-        const allTombstones = combinedTombstones(lib.deletionTombstones, rss.deletionTombstones);
+        // Re-read after cover awaits: an undo during provisioning must not
+        // queue the tombstone it just removed.
+        const latestLib = useLibraryStore.getState();
+        const allTombstones = combinedTombstones(latestLib.deletionTombstones, rss.deletionTombstones);
         // Book by book: Rust writes a book's annotations as one entry.
-        for (const a of annotationsByBook(lib.annotations)) queue(annotationEntryKey(a), JSON.stringify(a));
-        for (const c of lib.collections) queue(`collection:${c.id}`, JSON.stringify(c));
+        for (const a of annotationsByBook(latestLib.annotations)) queue(annotationEntryKey(a), JSON.stringify(a));
+        for (const c of latestLib.collections) queue(`collection:${c.id}`, JSON.stringify(c));
         for (const t of allTombstones) queue(tombstoneEntryKey(t), JSON.stringify(t));
         for (const v of vocab.vocabularyTerms) queue(VOCAB_KEY_PREFIX + v.id, JSON.stringify(v));
         for (const f of rss.feeds) queue(RSS_FEED_KEY_PREFIX + f.id, JSON.stringify(f));
@@ -228,8 +230,8 @@ export async function provisionToIrohDocs(): Promise<boolean> {
         queue("reading_stats", JSON.stringify(settings.stats));
         // Devices on older versions read only the whole lists.
         if (syncRuntime.legacyPeers) {
-            queue("annotations", JSON.stringify(lib.annotations));
-            queue("collections", JSON.stringify(lib.collections));
+            queue("annotations", JSON.stringify(latestLib.annotations));
+            queue("collections", JSON.stringify(latestLib.collections));
             queue("deletion_tombstones", JSON.stringify(allTombstones));
             queue("vocabulary", JSON.stringify(vocab.vocabularyTerms));
             queue("rss_feeds", JSON.stringify(rss.feeds));
@@ -256,7 +258,12 @@ export async function provisionToIrohDocs(): Promise<boolean> {
             console.error(`[sync] Provisioning: ${failed} of ${pending.length} entries could not be written; they are sent again next time`);
         }
 
-        await purgeDeletedDocEntries([...lib.deletionTombstones, ...(rss.deletionTombstones ?? [])]);
+        const finalLib = useLibraryStore.getState();
+        const finalRss = useRssStore.getState();
+        await purgeDeletedDocEntries([
+            ...finalLib.deletionTombstones,
+            ...(finalRss.deletionTombstones ?? []),
+        ]);
 
         return true;
     } catch (e) {
@@ -460,8 +467,9 @@ export function subscribeZustandToIrohDocs(): () => void {
                 removedTombstone = true;
             }
             if (removedTombstone) {
-                syncRuntime.purgedTombstonesKey = "";
-                syncRuntime.purgedTombstonesDirty = true;
+                // Any removal (undo, prune, peer merge) must re-run retention
+                // next provisioning, even when the tombstone set is now empty.
+                syncRuntime.purgedTombstonesKey = null;
             }
             if (!fromPeer) {
                 for (const t of state.deletionTombstones) {
