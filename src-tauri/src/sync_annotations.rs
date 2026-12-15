@@ -991,20 +991,36 @@ mod tests {
     #[test]
     fn restored_ink_record_wins_after_tombstone_with_strictly_newer_timestamp() {
         let ink = r#"{"id":"s1","type":"note","location":"pdf:page:1","updatedAt":200,"ink":{"version":1,"kind":"page","color":"blue","widthLevel":2,"pageNumber":1,"points":[]}}"#;
-        let mut g = Group::default();
-        g.annotations
-            .insert("s1".into(), RawValue::from_string(ink.to_string()).unwrap());
-        g.deleted.insert("s1".into(), 199);
-        let resolved = resolve(&[gcopy(200, g)]);
-        assert_eq!(resolved.get("s1"), Some(&Resolved::Record(ink.to_string())));
+        // Each copy is a valid group from one device: one holds the restored
+        // record, the other only its earlier tombstone.
+        for copies in [
+            vec![
+                gcopy(199, group(&[], &[("s1", 199)])),
+                gcopy(200, group(&[("s1", ink)], &[])),
+            ],
+            vec![
+                gcopy(200, group(&[("s1", ink)], &[])),
+                gcopy(199, group(&[], &[("s1", 199)])),
+            ],
+        ] {
+            let resolved = resolve(&copies);
+            assert_eq!(resolved.get("s1"), Some(&Resolved::Record(ink.to_string())));
+        }
 
         // A tie still goes to the deletion, so a restore must bump updatedAt.
-        let mut g = Group::default();
-        g.annotations
-            .insert("s1".into(), RawValue::from_string(ink.to_string()).unwrap());
-        g.deleted.insert("s1".into(), 200);
-        let resolved = resolve(&[gcopy(200, g)]);
-        assert_eq!(resolved.get("s1"), Some(&Resolved::Deleted(200)));
+        for copies in [
+            vec![
+                gcopy(200, group(&[], &[("s1", 200)])),
+                gcopy(200, group(&[("s1", ink)], &[])),
+            ],
+            vec![
+                gcopy(200, group(&[("s1", ink)], &[])),
+                gcopy(200, group(&[], &[("s1", 200)])),
+            ],
+        ] {
+            let resolved = resolve(&copies);
+            assert_eq!(resolved.get("s1"), Some(&Resolved::Deleted(200)));
+        }
     }
 
     #[test]
