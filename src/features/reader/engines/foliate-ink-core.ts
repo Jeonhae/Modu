@@ -291,9 +291,62 @@ export interface ComicPageSurface {
     /** Elements whose touch-action/user-select are suppressed while drawing. */
     styleElements: Element[];
     getImageRect(): Rect | null;
+    /**
+     * Ratio of displayed CSS pixels to overlay/event CSS pixels (for example
+     * the fixed-layout iframe transform scale). Stroke widths are divided by
+     * this so their on-screen thickness matches scroll/reflow ink.
+     */
+    getDisplayScale?(): number;
     normalizedToOverlay(normalized: Point): InkAnchorPoint | null;
     normalizedToDisplay(normalized: Point): InkAnchorPoint | null;
     pointerToNormalized(point: InkAnchorPoint): InkAnchorPoint | null;
+}
+
+/**
+ * Displayed-to-inner CSS pixel ratio for a paged section document. The
+ * fixed-layout renderer sizes iframes in page CSS pixels and scales them with
+ * a CSS transform (`fit-page`, fit-width or numeric zoom), so overlay stroke
+ * widths inside the iframe need this ratio to stay screen-equivalent.
+ */
+export function getComicDisplayScale(doc: Document | null | undefined): number {
+    if (!doc || typeof doc !== "object") return 1;
+    try {
+        const view = doc.defaultView as (Window & { frameElement?: Element | null }) | null;
+        const frame = view?.frameElement ?? null;
+        if (!frame || typeof (frame as Element).getBoundingClientRect !== "function") return 1;
+        const frameRect = (frame as Element).getBoundingClientRect();
+        const frameWidth = Number.isFinite(frameRect?.width) ? frameRect.width : 0;
+        const frameHeight = Number.isFinite(frameRect?.height) ? frameRect.height : 0;
+        if (frameWidth <= 0 && frameHeight <= 0) return 1;
+        const root = doc.documentElement ?? null;
+        const rootRect = root && typeof root.getBoundingClientRect === "function"
+            ? root.getBoundingClientRect()
+            : null;
+        const innerWidth = (root && typeof root.clientWidth === "number" && root.clientWidth > 0
+            ? root.clientWidth
+            : Number.isFinite(rootRect?.width) && (rootRect?.width ?? 0) > 0
+                ? rootRect!.width
+                : Number.isFinite(view?.innerWidth) && (view?.innerWidth ?? 0) > 0
+                    ? view!.innerWidth
+                    : 0);
+        const innerHeight = (root && typeof root.clientHeight === "number" && root.clientHeight > 0
+            ? root.clientHeight
+            : Number.isFinite(rootRect?.height) && (rootRect?.height ?? 0) > 0
+                ? rootRect!.height
+                : Number.isFinite(view?.innerHeight) && (view?.innerHeight ?? 0) > 0
+                    ? view!.innerHeight
+                    : 0);
+        const scaleX = innerWidth > 0 && frameWidth > 0 ? frameWidth / innerWidth : NaN;
+        const scaleY = innerHeight > 0 && frameHeight > 0 ? frameHeight / innerHeight : NaN;
+        const scale = Number.isFinite(scaleX) && scaleX > 0
+            ? scaleX
+            : Number.isFinite(scaleY) && scaleY > 0
+                ? scaleY
+                : 1;
+        return Number.isFinite(scale) && scale > 0 ? scale : 1;
+    } catch {
+        return 1;
+    }
 }
 
 export interface BuildComicPageInkPayloadInput {

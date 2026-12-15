@@ -15,6 +15,7 @@ import {
 import {
     computeInkOverlayOffset,
     convertInkPointsToOverlay,
+    getComicDisplayScale,
     getInkAnnotationRenderSectionIndex,
     getInkStrokeStyle,
     getRenderablePageInk,
@@ -482,7 +483,7 @@ export class FoliateInkRenderer {
         doc: Document | null | undefined,
         content: any,
     ): ComicPageSurface | null {
-        if (!doc || this.host.isComic?.() === false) return null;
+        if (!doc || this.host.isComic?.() !== true) return null;
         const overlayer = content?.overlayer;
         if (!overlayer || typeof overlayer.addInk !== "function") return null;
         let image: Element | null = null;
@@ -520,6 +521,7 @@ export class FoliateInkRenderer {
             eventRoot: doc,
             styleElements,
             getImageRect,
+            getDisplayScale: () => getComicDisplayScale(doc),
             normalizedToOverlay: (normalized: ComicPoint) => {
                 const rect = getImageRect();
                 if (!rect) return null;
@@ -555,12 +557,12 @@ export class FoliateInkRenderer {
             const sameAsComic = Boolean(comicOverlayer && comicOverlayer === contentOverlayer);
             overlayers.push({
                 overlayer: contentOverlayer,
-                includeReflow: !sameAsComic || !comicSurface,
+                // Keep reflow annotations enabled even when a comic surface
+                // shares the same overlayer; page ink is rendered in the same
+                // loop below.
+                includeReflow: true,
                 surface: sameAsComic ? comicSurface : null,
             });
-            if (sameAsComic) {
-                // The shared overlayer renders page ink below in one pass.
-            }
         }
         if (comicOverlayer && typeof comicOverlayer.addInk === "function"
             && comicOverlayer !== contentOverlayer) {
@@ -649,11 +651,23 @@ export class FoliateInkRenderer {
                 overlayPoints.push({ x: mapped.x, y: mapped.y });
             }
             if (overlayPoints.length < 2) continue;
+            const style = getInkStrokeStyle(annotation, renderScale);
+            const displayScale = comicSurface.getDisplayScale
+                ? comicSurface.getDisplayScale()
+                : getComicDisplayScale(comicSurface.doc);
+            const safeDisplayScale = Number.isFinite(displayScale) && displayScale > 0 ? displayScale : 1;
             this.drawInkStroke(
                 overlayer,
                 annotation,
                 overlayPoints,
-                getInkStrokeStyle(annotation, renderScale),
+                {
+                    color: style.color,
+                    // Overlay paths live in inner CSS pixels for paged
+                    // iframes; divide by the frame display ratio so the
+                    // on-screen stroke thickness stays consistent with scroll
+                    // mode and numeric/fit-page zoom changes.
+                    width: style.width / safeDisplayScale,
+                },
                 previousKeys,
                 previousSignatures,
                 keys,

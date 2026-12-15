@@ -403,13 +403,54 @@ describe("comic fixed-layout page ink rendering", () => {
     it("uses a provided content overlayer with the existing overlay offset conversion", async () => {
         const { engine, contents } = makePagedComic({ withOverlayer: true });
         const mock = mockOverlayer(contents[0].content);
+        const overlayerElement = (contents[0].content.overlayer as { element: Element }).element;
+        mockRect(overlayerElement, { left: 100, top: 50, width: 400, height: 800 });
+        const frame = document.createElement("iframe");
+        mockRect(frame, { left: 20, top: 30, width: 400, height: 800 });
+        Object.defineProperty(contents[0].doc, "defaultView", {
+            configurable: true,
+            value: { frameElement: frame, innerWidth: 400, innerHeight: 800 },
+        });
         await engine.loadAnnotations([makePageInk("offset-ink", 1)]);
+        // page point (60, 170) in the iframe plus (frameLeft - overlayLeft,
+        // frameTop - overlayTop) = (-80, -20).
         expect(mock.addInk).toHaveBeenLastCalledWith(
             "offset-ink",
-            [{ x: 60, y: 170 }, { x: 160, y: 170 }],
+            [{ x: -20, y: 150 }, { x: 80, y: 150 }],
             expect.any(String),
             3,
         );
+    });
+
+    it("normalizes paged stroke width by the fixed-layout iframe display scale", async () => {
+        const { engine, contents } = makePagedComic();
+        const doc = contents[0].doc;
+        // Inner page is 1000x1500 CSS px, displayed at 500x750 (fit-page scale 0.5).
+        mockRect(doc.documentElement, { left: 0, top: 0, width: 1000, height: 1500 });
+        mockRect(contents[0].image, { left: 0, top: 0, width: 1000, height: 1500 });
+        const frame = document.createElement("iframe");
+        mockRect(frame, { left: 0, top: 0, width: 500, height: 750 });
+        Object.defineProperty(doc, "defaultView", {
+            configurable: true,
+            value: { frameElement: frame, innerWidth: 1000, innerHeight: 1500 },
+        });
+        await engine.loadAnnotations([makePageInk("scale-ink", 1)]);
+        const path = doc.querySelector<SVGPathElement>('[data-ink-id="scale-ink"]')!;
+        const attrWidth = Number(path.getAttribute("stroke-width"));
+        // Overlay lives in inner iframe pixels, so its attribute is divided by
+        // the 0.5 frame scale; the on-screen thickness stays the 3 px base width.
+        expect(attrWidth).toBe(6);
+        expect(attrWidth * 0.5).toBe(3);
+
+        // Numeric zoom scales the iframe; its thicker on-screen stroke is still
+        // driven by the engine render scale rather than double-scaled.
+        engine.setZoomLevel(2);
+        mockRect(frame, { left: 0, top: 0, width: 2000, height: 3000 });
+        engine.refreshInkLayout();
+        const zoomed = doc.querySelector<SVGPathElement>('[data-ink-id="scale-ink"]')!;
+        const zoomedWidth = Number(zoomed.getAttribute("stroke-width"));
+        expect(zoomedWidth).toBe(3);
+        expect(zoomedWidth * 2).toBe(6);
     });
 
     it("draws, previews, cancels, and whole-stroke erases paged comic ink without touching other pages", async () => {
@@ -615,6 +656,8 @@ describe("comic continuous scroll page ink", () => {
         // Scroll overlays are local to each page box, which coincides with its image box.
         expect(path0?.getAttribute("d")).toBe("M 75 200 L 225 200");
         expect(path1?.getAttribute("d")).toBe("M 150 100 L 150 300");
+        // Scroll ink stays at the un-transformed base 3 px width.
+        expect(path0?.getAttribute("stroke-width")).toBe("3");
         expect(pages[0].querySelector('[data-ink-id="scroll-2"]')).toBeNull();
         expect(pages[1].querySelector('[data-ink-id="scroll-1"]')).toBeNull();
 
@@ -723,5 +766,211 @@ describe("comic continuous scroll page ink", () => {
         strip.dispatchEvent(new CustomEvent("load", { detail: { index: 0, image: images[0] } }));
         expect(pages[0].querySelector('[data-ink-id="swap-1"]')).not.toBeNull();
         await nextFrame();
+    });
+
+    it("prunes detached page images, styles, and overlays on eviction and recreates them on reload", async () => {
+        const { pages, images } = await openStripWithTwoPages();
+        const { engine } = makeScrollEngine({ pages, images });
+        const oldImage = images[0];
+        oldImage.style.setProperty("touch-action", "pan-y");
+        await engine.loadAnnotations([
+            makePageInk("evict-1", 1),
+            makePageInk("evict-keep", 1, [{ x: 0.4, y: 0.5 }, { x: 0.6, y: 0.5 }]),
+            makePageInk("evict-2", 2),
+        ]);
+        engine.setInkDrawing({
+            tool: "pen",
+            color: "blue",
+            widthLevel: 2,
+            bookId: "book-1",
+            onAdd: vi.fn(),
+            onRemove: vi.fn(),
+        });
+        expect(oldImage.style.getPropertyValue("touch-action")).toBe("none");
+        const oldOverlay = pages[0].querySelector("[data-ink-layer]")?.closest("svg") as SVGSVGElement;
+        expect(oldOverlay).not.toBeNull();
+        const overlays = (engine as unknown as { pageComicOverlays: Map<HTMLElement, unknown> }).pageComicOverlays;
+        expect(overlays.size).toBe(2);
+
+        // Evict page 1: ComicStrip removes the image and clears page children.
+        oldImage.remove();
+        pages[0].replaceChildren();
+        strip.dispatchEvent(new CustomEvent("unload", { detail: { index: 0 } }));
+        expect(oldImage.style.getPropertyValue("touch-action")).toBe("pan-y");
+        expect(oldOverlay.parentNode).toBeNull();
+        expect(pages[0].querySelector("[data-ink-layer]")).toBeNull();
+        expect(overlays.size).toBe(1);
+        expect(overlays.has(pages[0])).toBe(false);
+
+        // Removing an annotation while the page is unloaded leaves no stale path.
+        await engine.removeInkAnnotation("evict-1");
+
+        // Reload a fresh image and announce it; a fresh overlay renders only
+        // the remaining page annotation and re-applies drawing styles.
+        const newImage = document.createElement("img");
+        newImage.alt = "Comic page 1";
+        mockRect(newImage, { left: 0, top: 10, width: 300, height: 400 });
+        pages[0].appendChild(newImage);
+        strip.dispatchEvent(new CustomEvent("load", { detail: { index: 0, image: newImage } }));
+        expect(newImage.style.getPropertyValue("touch-action")).toBe("none");
+        expect(pages[0].querySelector('[data-ink-id="evict-1"]')).toBeNull();
+        expect(pages[0].querySelector('[data-ink-id="evict-keep"]')).not.toBeNull();
+        expect(pages[1].querySelector('[data-ink-id="evict-2"]')).not.toBeNull();
+        expect(overlays.size).toBe(2);
+        expect(pages[0].querySelectorAll("[data-ink-layer]").length).toBe(1);
+        // The previous detached image is not retained in the style snapshot map.
+        const interaction = (engine as unknown as {
+            inkInteraction: { comicScopeSessions: Map<EventTarget, { styles: Map<Element, unknown> }> };
+        }).inkInteraction;
+        const shadowRoot = strip.shadowRoot;
+        const styleKeys = Array.from(interaction.comicScopeSessions.get(shadowRoot)!.styles.keys());
+        expect(styleKeys.includes(oldImage)).toBe(false);
+        expect(styleKeys.includes(newImage)).toBe(true);
+    });
+
+    it("redraws page ink across an actual ComicFlowController paged to scroll and back switch", async () => {
+        const { pages } = await openStripWithTwoPages();
+        const pagedDoc = document.implementation.createHTMLDocument("paged-mode");
+        pagedDoc.body.innerHTML = '<img src="blob:paged">';
+        const pagedImage = pagedDoc.querySelector("img")!;
+        mockRect(pagedImage, { left: 10, top: 20, width: 200, height: 300 });
+        mockRect(pagedDoc.documentElement, { left: 0, top: 0, width: 400, height: 800 });
+        const pagedRenderer = Object.assign(new EventTarget(), {
+            getContents: () => [{ index: 0, doc: pagedDoc }],
+            setStyles: vi.fn(),
+            setAttribute: vi.fn(),
+            removeAttribute: vi.fn(),
+            render: vi.fn(),
+        });
+        const stripView = strip as unknown as {
+            isFixedLayout?: boolean;
+            goTo: (target: { index: number }) => Promise<void>;
+        };
+        let currentRenderer: any = pagedRenderer;
+        const view = Object.assign(new EventTarget(), {
+            isFixedLayout: true,
+            style: { setProperty: vi.fn(), removeProperty: vi.fn() },
+            resolveNavigation: vi.fn((target: unknown) => typeof target === "number" ? { index: target } : undefined),
+            search: vi.fn(() => {
+                throw new Error("mode switch ink must not run text search");
+            }),
+            addAnnotation: vi.fn(async () => undefined),
+            deleteAnnotation: vi.fn(async () => undefined),
+            goTo: vi.fn(async (target: any) => {
+                const index = typeof target === "number"
+                    ? target
+                    : typeof target?.index === "number" ? target.index : 0;
+                if (currentRenderer === strip) {
+                    await (currentRenderer as typeof stripView).goTo({ index });
+                }
+                return { index };
+            }),
+            close: vi.fn(() => undefined),
+            open: vi.fn(async (nextBook: any) => {
+                const reflowable = nextBook?.rendition?.layout === "reflowable";
+                currentRenderer = reflowable ? strip : pagedRenderer;
+                view.isFixedLayout = !reflowable;
+            }),
+        });
+        Object.defineProperty(view, "renderer", { get: () => currentRenderer });
+        const engine = new FoliateEngine({});
+        const book = {
+            rendition: { layout: "pre-paginated", spread: "none" },
+            sections: [{ id: "p0" }, { id: "p1" }],
+        };
+        Object.assign(engine as object, {
+            view,
+            book,
+            format: "cbz",
+            isFixedLayoutFormat: true,
+            flow: "paged",
+            zoom_level: 1,
+        });
+        await engine.loadAnnotations([makePageInk("mode-ink", 1)]);
+        expect(pagedDoc.querySelector('[data-ink-id="mode-ink"]')?.getAttribute("d"))
+            .toBe("M 60 170 L 160 170");
+
+        const settle = async () => {
+            for (let index = 0; index < 4; index += 1) {
+                await nextFrame();
+                await tick();
+            }
+        };
+        engine.setFlow("scroll");
+        await settle();
+        expect(view.isFixedLayout).toBe(false);
+        expect(pages[0].querySelector('[data-ink-id="mode-ink"]')?.getAttribute("d"))
+            .toBe("M 75 200 L 225 200");
+        expect(pagedDoc.querySelector('[data-ink-id="mode-ink"]')?.getAttribute("d"))
+            .toBe("M 60 170 L 160 170");
+
+        engine.setFlow("paged");
+        await settle();
+        expect(view.isFixedLayout).toBe(true);
+        expect(pagedDoc.querySelector('[data-ink-id="mode-ink"]')?.getAttribute("d"))
+            .toBe("M 60 170 L 160 170");
+        // The previous scroll overlays are disposed when paged mode replaces
+        // the scroll renderer.
+        expect(pages[0].querySelector('[data-ink-id="mode-ink"]')).toBeNull();
+    });
+
+    it("ignores pointer-down outside the loaded image and cancels on palm/lost capture; eraser stays on its page", async () => {
+        const { pages, images } = await openStripWithTwoPages();
+        const { engine } = makeScrollEngine({ pages, images });
+        await engine.loadAnnotations([
+            makePageInk("page-1-stroke", 1),
+            makePageInk("page-2-stroke", 2),
+        ]);
+        const onAdd = vi.fn();
+        const onRemove = vi.fn();
+        engine.setInkDrawing({
+            tool: "pen",
+            color: "blue",
+            widthLevel: 2,
+            bookId: "book-1",
+            onAdd,
+            onRemove,
+        });
+
+        // Outside the sole image rect (page 1 spans y 10..410) must not start.
+        dispatchPointer(images[0], "pointerdown", { clientX: 75, clientY: 500, pointerId: 1, button: 0 });
+        dispatchPointer(images[0], "pointermove", { clientX: 225, clientY: 500, pointerId: 1, button: 0 });
+        dispatchPointer(images[0], "pointerup", { clientX: 225, clientY: 500, pointerId: 1, button: 0 });
+        expect(onAdd).not.toHaveBeenCalled();
+        expect(pages[0].querySelector('[data-ink-id="__theorem_ink_preview__"]')).toBeNull();
+
+        // Losing pointer capture discards the unfinished stroke.
+        dispatchPointer(images[0], "pointerdown", { clientX: 75, clientY: 210, pointerId: 2, button: 0 });
+        dispatchPointer(images[0], "pointermove", { clientX: 200, clientY: 210, pointerId: 2, button: 0 });
+        expect(pages[0].querySelector('[data-ink-id="__theorem_ink_preview__"]')).not.toBeNull();
+        const lost = new Event("lostpointercapture", { bubbles: true, composed: true });
+        Object.defineProperty(lost, "pointerId", { value: 2 });
+        images[0].dispatchEvent(lost);
+        expect(onAdd).not.toHaveBeenCalled();
+        expect(pages[0].querySelector('[data-ink-id="__theorem_ink_preview__"]')).toBeNull();
+
+        // A non-primary (palm) pointer cancels the active primary pen stroke.
+        dispatchPointer(images[0], "pointerdown", { clientX: 75, clientY: 210, pointerId: 3, button: 0 });
+        dispatchPointer(images[0], "pointermove", { clientX: 180, clientY: 210, pointerId: 3, button: 0 });
+        dispatchPointer(images[0], "pointerdown", {
+            clientX: 280,
+            clientY: 300,
+            pointerId: 4,
+            button: 0,
+            isPrimary: false,
+        });
+        expect(onAdd).not.toHaveBeenCalled();
+        expect(pages[0].querySelector('[data-ink-id="__theorem_ink_preview__"]')).toBeNull();
+
+        // Eraser drag beginning on page 1 cannot remove page 2's stroke even if
+        // the pointer coordinates travel across page 2's geometry.
+        engine.setInkDrawing({ tool: "eraser", bookId: "book-1", onAdd, onRemove });
+        dispatchPointer(images[0], "pointerdown", { clientX: 290, clientY: 395, pointerId: 5, button: 0 });
+        dispatchPointer(images[0], "pointermove", { clientX: 225, clientY: 610, pointerId: 5, button: 0 });
+        dispatchPointer(images[0], "pointerup", { clientX: 225, clientY: 610, pointerId: 5, button: 0 });
+        expect(onRemove).not.toHaveBeenCalled();
+        expect(engine.getInkAnnotations().map((annotation) => annotation.id).sort())
+            .toEqual(["page-1-stroke", "page-2-stroke"]);
+        expect(pages[1].querySelector('[data-ink-id="page-2-stroke"]')).not.toBeNull();
     });
 });

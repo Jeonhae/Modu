@@ -15,6 +15,7 @@ import {
     eraserHitsStroke,
     formatInkColor,
     formatInkWidth,
+    getComicDisplayScale,
     getInkStrokeStyle,
     getRenderablePageInk,
     getRenderableReflowInk,
@@ -60,7 +61,6 @@ interface InkDocSession {
     sectionIndex: number | null;
     styles: Map<Element, Map<string, InkStyleSnapshot>>;
     cleanup: () => void;
-    isComicScope: boolean;
 }
 
 interface InkPenGesture {
@@ -266,7 +266,7 @@ export class FoliateInkInteractionController {
             this.applyDrawingStyles(existing);
             return;
         }
-        const session = this.createScopeSession(doc, doc, sectionIndex, false);
+        const session = this.createScopeSession(doc, doc, sectionIndex);
         this.docSessions.set(doc, session);
         this.applyDrawingStyles(session);
     }
@@ -287,7 +287,7 @@ export class FoliateInkInteractionController {
         } catch {
             win = typeof window !== "undefined" ? window : null;
         }
-        const session = this.createScopeSession(root, null, null, true, win);
+        const session = this.createScopeSession(root, null, null, win);
         this.comicScopeSessions.set(root, session);
         this.applyDrawingStyles(session);
     }
@@ -296,7 +296,6 @@ export class FoliateInkInteractionController {
         scopeTarget: EventTarget,
         doc: Document | null,
         sectionIndex: number | null,
-        isComicScope: boolean,
         winOverride?: Window | null,
     ): InkDocSession {
         this.attachGlobalListeners();
@@ -308,7 +307,6 @@ export class FoliateInkInteractionController {
             sectionIndex,
             styles: new Map(),
             cleanup: () => undefined,
-            isComicScope,
         };
 
         const onPointerDown = (event: Event) => this.handlePointerDown(session, event);
@@ -558,9 +556,36 @@ export class FoliateInkInteractionController {
                 }
             }
         }
+        // Prune elements that left the active surface set (for example a
+        // scroll comic's evicted <img>). Restoring and deleting the snapshot
+        // releases detached images and their decoded bitmaps immediately.
+        for (const [element, properties] of Array.from(session.styles.entries())) {
+            if (elements.has(element)) continue;
+            this.restoreElementDrawingStyles(element, properties);
+            session.styles.delete(element);
+        }
         for (const element of elements) {
             for (const property of ["touch-action", "user-select", "-webkit-user-select"]) {
                 this.suppressStyle(session, element, property, "none");
+            }
+        }
+    }
+
+    private restoreElementDrawingStyles(
+        element: Element,
+        properties: Map<string, InkStyleSnapshot>,
+    ): void {
+        const style = (element as HTMLElement).style;
+        if (!style) return;
+        for (const [property, saved] of properties) {
+            try {
+                if (saved.value) {
+                    style.setProperty(property, saved.value, saved.priority);
+                } else {
+                    style.removeProperty(property);
+                }
+            } catch {
+                // Ignore restore errors on detached elements.
             }
         }
     }
@@ -603,19 +628,7 @@ export class FoliateInkInteractionController {
 
     private restoreDrawingStyles(session: InkDocSession): void {
         for (const [element, properties] of session.styles) {
-            const style = (element as HTMLElement).style;
-            if (!style) continue;
-            for (const [property, saved] of properties) {
-                try {
-                    if (saved.value) {
-                        style.setProperty(property, saved.value, saved.priority);
-                    } else {
-                        style.removeProperty(property);
-                    }
-                } catch {
-                    // Ignore restore errors on detached elements.
-                }
-            }
+            this.restoreElementDrawingStyles(element, properties);
         }
         session.styles.clear();
     }
@@ -777,6 +790,17 @@ export class FoliateInkInteractionController {
         return { content, sectionIndex };
     }
 
+    private isPointInsideComicSurface(
+        surface: ComicPageSurface,
+        point: InkAnchorPoint | null,
+    ): boolean {
+        if (!point) return false;
+        const rect = surface.getImageRect();
+        if (!rect || !(rect.width > 0) || !(rect.height > 0)) return false;
+        return point.x >= rect.left && point.x <= rect.left + rect.width
+            && point.y >= rect.top && point.y <= rect.top + rect.height;
+    }
+
     private findComicSurfaceForEvent(
         session: InkDocSession,
         event: Event,
@@ -786,13 +810,12 @@ export class FoliateInkInteractionController {
         const surfaces = this.getComicSurfaces().filter((surface) => surface != null);
         if (surfaces.length === 0) return null;
         if (session.doc) {
-            const byDoc = surfaces.find((surface) => surface.doc === session.doc);
-            if (byDoc) return byDoc;
-            if (session.sectionIndex !== null) {
+            let candidate: ComicPageSurface | undefined = surfaces.find((surface) => surface.doc === session.doc);
+            if (!candidate && session.sectionIndex !== null) {
                 const byIndex = surfaces.find((surface) => surface.sectionIndex === session.sectionIndex);
-                if (byIndex && (!byIndex.doc || byIndex.doc === session.doc)) return byIndex;
+                if (byIndex && (!byIndex.doc || byIndex.doc === session.doc)) candidate = byIndex;
             }
-            return null;
+            return candidate && this.isPointInsideComicSurface(candidate, point) ? candidate : null;
         }
         const rooted = surfaces.filter((surface) => surface.eventRoot === session.scopeTarget);
         if (rooted.length === 0) return null;
@@ -807,19 +830,22 @@ export class FoliateInkInteractionController {
         for (const surface of rooted) {
             const image = surface.image;
             const page = image?.parentElement ?? null;
-            if (image && (target === image || path.includes(image))) return surface;
-            if (page && (target === page || path.includes(page))) return surface;
+            const targetMatches = Boolean(
+                (image && (target === image || path.includes(image)))
+                || (page && (target === page || path.includes(page))),
+            );
+            if (targetMatches) {
+                // A pointer-down on a specific page image starts only on that
+                // page and only inside its current image rect; never fall back
+                // to another page's geometry or clamp an edge stroke.
+                return this.isPointInsideComicSurface(surface, point) ? surface : null;
+            }
         }
         if (point) {
-            const hits = rooted.filter((surface) => {
-                const rect = surface.getImageRect();
-                if (!rect || !(rect.width > 0) || !(rect.height > 0)) return false;
-                return point.x >= rect.left && point.x <= rect.left + rect.width
-                    && point.y >= rect.top && point.y <= rect.top + rect.height;
-            });
+            const hits = rooted.filter((surface) => this.isPointInsideComicSurface(surface, point));
             if (hits.length > 0) return hits[hits.length - 1];
         }
-        return rooted.length === 1 ? rooted[0] : null;
+        return null;
     }
 
     private startComicGesture(
@@ -829,6 +855,7 @@ export class FoliateInkInteractionController {
         point: InkAnchorPoint,
         pointerId: number,
     ): void {
+        if (!this.isPointInsideComicSurface(surface, point)) return;
         const captureTarget = this.resolveSessionCaptureTarget(event, session, surface);
         const captured = this.capturePointer(captureTarget, pointerId);
         if (this.tool === "eraser") {
@@ -1207,6 +1234,13 @@ export class FoliateInkInteractionController {
         }
     }
 
+    private comicDisplayScale(surface: ComicPageSurface): number {
+        const raw = surface.getDisplayScale
+            ? surface.getDisplayScale()
+            : getComicDisplayScale(surface.doc);
+        return Number.isFinite(raw) && raw > 0 ? raw : 1;
+    }
+
     private updateComicPreview(gesture: ComicPenGesture): void {
         if (gesture.points.length < 2) return;
         const surface = gesture.surface;
@@ -1227,7 +1261,8 @@ export class FoliateInkInteractionController {
                 INK_PREVIEW_KEY,
                 overlayPoints,
                 formatInkColor(gesture.color),
-                formatInkWidth(gesture.widthLevel, this.host.getRenderScale()),
+                formatInkWidth(gesture.widthLevel, this.host.getRenderScale())
+                    / this.comicDisplayScale(surface),
             );
         } catch {
             // A live preview failure must not abort the stroke.
@@ -1280,6 +1315,7 @@ export class FoliateInkInteractionController {
         if (eraserPoints.length === 0) return;
         const surface = gesture.surface;
         if (!surface.getImageRect()) return;
+        const displayScale = this.comicDisplayScale(surface);
         const targets: Annotation[] = [];
         for (const annotation of this.renderer.getAnnotations()) {
             const payload = getRenderablePageInk(annotation);
@@ -1293,8 +1329,8 @@ export class FoliateInkInteractionController {
             if (displayPoints.length < 2) continue;
             const style = getInkStrokeStyle(annotation, this.host.getRenderScale());
             if (eraserHitsStroke(displayPoints, eraserPoints, {
-                strokeWidth: style.width,
-                tolerance: DEFAULT_ERASER_TOLERANCE,
+                strokeWidth: style.width / displayScale,
+                tolerance: DEFAULT_ERASER_TOLERANCE / displayScale,
             })) {
                 targets.push(annotation);
             }

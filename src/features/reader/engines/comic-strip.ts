@@ -96,6 +96,7 @@ export class ComicStrip extends HTMLElement {
         this.wanted = new Set(Array.from({ length: last - first + 1 }, (_, i) => first + i));
         for (const [index, resource] of this.resources) {
             if (!this.wanted.has(index)) {
+                const hadImage = Boolean(resource.image);
                 resource.controller.abort();
                 resource.image?.remove();
                 this.pages[index]?.replaceChildren();
@@ -103,6 +104,9 @@ export class ComicStrip extends HTMLElement {
                 if (resource.loaded) {
                     this.resources.delete(index);
                     this.book.sections[index]?.unload?.();
+                }
+                if (hadImage) {
+                    this.dispatchEvent(new CustomEvent('unload', { detail: { index } }));
                 }
             }
         }
@@ -191,6 +195,7 @@ export class ComicStrip extends HTMLElement {
                             void this.loadPage(index).catch(() => {}); this.pump();
                         };
                         page.replaceChildren(retry);
+                        this.dispatchEvent(new CustomEvent('unload', { detail: { index } }));
                     }
                 }
                 reject(error);

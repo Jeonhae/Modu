@@ -26,6 +26,7 @@ import { getInkLocationTarget } from '../../../core/lib/ink-navigation';
 import {
     computeInkOverlayOffset,
     DEFAULT_INK_FONT_SIZE,
+    getComicDisplayScale,
     inkOverlayContextFor,
     inkRenderScale,
     type ComicPageSurface,
@@ -167,14 +168,14 @@ export class FoliateEngine {
     private inkContainerResizeObserver: ResizeObserver | null = null;
     private _inkKeyboardAttached = new WeakSet<Document>();
     private readonly docComicOverlays = new WeakMap<Document, Map<number, { overlayer: any; element: Element }>>();
-    private readonly pageComicOverlays = new WeakMap<HTMLElement, { overlayer: any; element: Element }>();
+    private readonly pageComicOverlays = new Map<HTMLElement, { overlayer: any; element: Element }>();
     private readonly attachedComicRenderers = new WeakSet<object>();
 
     private readonly handleGlobalInkResize = (): void => {
         if (!this.view || !this.book) return;
         this.invalidateInkLayout();
     };
-    /** location →spine index, resolved once through foliate (null = unresolvable). */
+    /** location → spine index, resolved once through foliate (null = unresolvable). */
     private annotationSectionCache: Map<string, number | null> = new Map();
     /** Overlayers that already hold every annotation of their section. */
     private populatedOverlayers: WeakSet<object> = new WeakSet();
@@ -461,6 +462,7 @@ export class FoliateEngine {
 
         this.inkInteraction.detachAllSessions();
         this.inkRenderer.resetForNewBook();
+        this.clearPageComicOverlays();
         this.ensureGlobalInkListeners();
 
         try {
@@ -1127,7 +1129,7 @@ export class FoliateEngine {
             this.applyZoomSync();
             // scheduleSettingsUpdate() keeps font-size/theme in sync on
             // page turns (matches the same call in goTo / goToFraction).
-            // The old 350ms *setTimeout* workaround has been removed —styles
+            // The old 350ms *setTimeout* workaround has been removed — styles
             // are now eagerly injected in afterLoad on chapter boundary. This
             // immediate RAF call is non-thrashing and covers within-chapter
             // turns as well.
@@ -1544,8 +1546,41 @@ export class FoliateEngine {
         return entry.overlayer;
     }
 
+    private disposePageComicOverlay(page: HTMLElement, entry: { overlayer: any; element: Element }): void {
+        try {
+            entry.overlayer?.clearInk?.();
+        } catch {
+            // Clearing a detached overlay is best-effort.
+        }
+        try {
+            entry.element?.remove?.();
+        } catch {
+            // Fall back to parent removal below.
+        }
+        try {
+            if (entry.element?.parentNode) entry.element.parentNode.removeChild(entry.element);
+        } catch {
+            // Ignore teardown failures on detached pages.
+        }
+        if (this.pageComicOverlays.get(page) === entry) {
+            this.pageComicOverlays.delete(page);
+        }
+    }
+
+    private clearPageComicOverlays(): void {
+        for (const [page, entry] of Array.from(this.pageComicOverlays.entries())) {
+            this.disposePageComicOverlay(page, entry);
+        }
+    }
+
     private ensurePageComicOverlayer(page: HTMLElement, image: HTMLImageElement | null): any {
         let entry = this.pageComicOverlays.get(page);
+        if (entry && entry.element.parentNode !== page) {
+            // ComicStrip replaces page children when images load/evict; the old
+            // overlay (and its #inkElements paths) must not be retained forever.
+            this.disposePageComicOverlay(page, entry);
+            entry = undefined;
+        }
         if (!entry) {
             const overlayer = new Overlayer() as any;
             const element = overlayer.element as Element;
@@ -1561,14 +1596,12 @@ export class FoliateEngine {
                 // Minimal test DOMs may not expose CSSStyleDeclaration.
             }
             entry = { overlayer, element };
-            this.pageComicOverlays.set(page, entry);
-        }
-        if (entry.element.parentNode !== page) {
             try {
                 page.appendChild(entry.element);
             } catch {
                 // A detached page cannot host an overlay.
             }
+            this.pageComicOverlays.set(page, entry);
         }
         try {
             const style = (entry.element as HTMLElement).style;
@@ -1641,18 +1674,18 @@ export class FoliateEngine {
         return page;
     }
 
-    /**
-     * Current comic page surfaces for both paged fixed-layout iframes and the
-     * continuous scroll strip. Each surface exposes its live image rect and
-     * normalized <-> overlay/display conversions; managed overlayers use the
-     * dedicated Overlayer ink group and never touch text highlight maps.
-     */
     private isComicInkContext(): boolean {
         if (isComicFormat(this.format) || this.isFixedLayoutFormat) return true;
         const renderer = this.view?.renderer;
         return Boolean(renderer && typeof renderer.getInkPages === 'function');
     }
 
+    /**
+     * Current comic page surfaces for both paged fixed-layout iframes and the
+     * continuous scroll strip. Each surface exposes its live image rect and
+     * normalized <-> overlay/display conversions; managed overlayers use the
+     * dedicated Overlayer ink group and never touch text highlight maps.
+     */
     public getComicInkSurfaces(): ComicPageSurface[] {
         if (!this.isComicInkContext() || !this.view) return [];
         const renderer = this.view.renderer;
@@ -1701,6 +1734,7 @@ export class FoliateEngine {
                 eventRoot: doc,
                 styleElements,
                 getImageRect,
+                getDisplayScale: () => getComicDisplayScale(doc),
                 normalizedToOverlay: (normalized: ComicPoint) => {
                     const rect = getImageRect();
                     if (!rect) return null;
@@ -1721,12 +1755,14 @@ export class FoliateEngine {
             });
         }
 
+        const activeScrollPages = new Set<HTMLElement>();
         for (const pageInfo of this.getComicStripPages(renderer)) {
             const { index, page, image } = pageInfo;
             if (seen.has(index) || !image) continue;
             const rect = readComicRect(image) ?? readComicRect(page);
             if (!rect) continue;
             seen.add(index);
+            activeScrollPages.add(page);
             const overlayer = this.ensurePageComicOverlayer(page, image);
             const getImageRect = () => readComicRect(image) ?? readComicRect(page);
             const pageOrigin = (): ComicPoint => {
@@ -1753,6 +1789,7 @@ export class FoliateEngine {
                 eventRoot: this.getComicPageEventRoot(page),
                 styleElements,
                 getImageRect,
+                getDisplayScale: () => 1,
                 normalizedToOverlay: (normalized: ComicPoint) => {
                     const imageRect = getImageRect();
                     if (!imageRect) return null;
@@ -1772,6 +1809,11 @@ export class FoliateEngine {
                 },
             });
         }
+        for (const [page, entry] of Array.from(this.pageComicOverlays.entries())) {
+            if (!activeScrollPages.has(page)) {
+                this.disposePageComicOverlay(page, entry);
+            }
+        }
         return surfaces;
     }
 
@@ -1784,6 +1826,14 @@ export class FoliateEngine {
         this.attachedComicRenderers.add(renderer);
         if (typeof (renderer as EventTarget).addEventListener !== 'function') return;
         (renderer as EventTarget).addEventListener('load', (event: Event) => {
+            if (!this.isComicInkContext()) return;
+            const detail = (event as CustomEvent).detail;
+            const index = typeof detail?.index === 'number' && Number.isInteger(detail.index)
+                ? detail.index
+                : undefined;
+            this.handleComicSurfaceChange(index);
+        });
+        (renderer as EventTarget).addEventListener('unload', (event: Event) => {
             if (!this.isComicInkContext()) return;
             const detail = (event as CustomEvent).detail;
             const index = typeof detail?.index === 'number' && Number.isInteger(detail.index)
@@ -2447,6 +2497,7 @@ export class FoliateEngine {
         }
         this.inkInteraction.destroy();
         this.inkRenderer.destroy();
+        this.clearPageComicOverlays();
         this.removeGlobalInkListeners();
         if (this.inkContainerResizeObserver) {
             try {
