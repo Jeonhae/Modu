@@ -48,15 +48,15 @@ A single r2d2 connection pool (max 4 connections on desktop, 2 on Android) manag
 
 **PRAGMAs applied on every connection acquisition:**
 - `busy_timeout = 5000` — Wait up to 5 seconds for locked tables
+- `synchronous = NORMAL` — Durability with WAL, good balance
 - `cache_size = -8000` — 8MB page cache
 - `mmap_size = 268435456` — 256MB memory-mapped I/O
 - `temp_store = MEMORY` — Temp tables in memory
 - `journal_size_limit = 67108864` — WAL file capped at 64MB
 
 **Schema-level PRAGMAs (set once at migration):**
-- `journal_mode = WAL` — Write-Ahead Logging for concurrent read/write
-- `synchronous = NORMAL` — Durability with WAL, good balance
-- `foreign_keys = ON`
+- `journal_mode = WAL` — Write-Ahead Logging for concurrent read/write (persistent in the database file)
+- `foreign_keys = ON` — enabled by the bundled SQLite default and set at migration
 
 All connections go through `with_connection(app, |conn| operation(conn))` which acquires a connection from the pool and handles errors. No raw `Connection::open()` calls in hot paths. Frontend SQLite calls (`src/core/lib/sqlite-storage.ts`) run concurrently over Tauri IPC into `offload_commands.rs` blocking workers backed by WAL + `r2d2`: **only** `kv_store` key writes/reads preserve FIFO ordering per key slot in Rust (`KvSlotGuard`), so library window queries (`sqliteQueryBooksWindow`), searches, and annotation reads never queue behind KV writes (replacing the former JS `invokeSqliteInOrder` chain).
 

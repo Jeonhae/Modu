@@ -155,6 +155,7 @@ fn init_db_pool(db_path: &Path) -> Result<&DbPool, AppError> {
 #[cfg(target_os = "android")]
 const DB_PER_CONNECTION_PRAGMAS: &str = r#"
     PRAGMA busy_timeout = 5000;
+    PRAGMA synchronous = NORMAL;
     PRAGMA cache_size = -2000;
     PRAGMA mmap_size = 33554432;
     PRAGMA temp_store = MEMORY;
@@ -164,6 +165,7 @@ const DB_PER_CONNECTION_PRAGMAS: &str = r#"
 #[cfg(not(target_os = "android"))]
 const DB_PER_CONNECTION_PRAGMAS: &str = r#"
     PRAGMA busy_timeout = 5000;
+    PRAGMA synchronous = NORMAL;
     PRAGMA cache_size = -8000;
     PRAGMA mmap_size = 268435456;
     PRAGMA temp_store = MEMORY;

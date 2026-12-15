@@ -477,10 +477,11 @@ fn startup_migrations_on_a_new_install_create_a_working_database() {
 
 // ─── Alongside the app ───────────────────────────────────────────────────
 
-/// What the pool hands out: WAL, busy timeout.
+/// What the pool hands out: WAL, busy timeout, WAL durability mode.
 fn app_connection(db_path: &Path) -> Connection {
     let conn = Connection::open(db_path).unwrap();
-    conn.execute_batch("PRAGMA busy_timeout = 5000;").unwrap();
+    conn.execute_batch("PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;")
+        .unwrap();
     conn
 }
 
