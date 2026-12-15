@@ -13,9 +13,9 @@
 //! `tts-utterance-error` when the process failed). A process that was stopped
 //! or replaced reports nothing.
 
-// Linux only uses the `spd-say` builder; the macOS/Windows halves are compiled
-// everywhere so their argument building stays unit-tested on any host.
-#![cfg_attr(target_os = "linux", allow(dead_code))]
+// Each platform only uses its own builder; the macOS/Windows/Linux halves are
+// compiled everywhere so their argument building stays unit-tested on any host.
+#![cfg_attr(not(test), allow(dead_code))]
 
 use std::io::Write;
 use std::process::{Child, Command, Stdio};
