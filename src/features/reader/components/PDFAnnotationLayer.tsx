@@ -3,8 +3,25 @@ import {
     HIGHLIGHT_COLORS,
     getHighlightSolidColor,
 } from "../../../core/lib/design-tokens";
+import {
+    INK_WIDTH_VALUES,
+    getInkColor,
+    getInkWidthLevel,
+    isInkAnnotation,
+    isSupportedInkPayload,
+} from "../../../core/lib/ink-annotation";
 import { cn } from "../../../core/lib/utils";
 import type { Annotation, HighlightColor } from "../../../core/types";
+import { viewRotation } from "../engines/pdf-rotation";
+import {
+    canonicalPointToDisplay,
+    clampCanonicalPoint,
+    displayPointToCanonical,
+    parseLegacyPdfDrawingPoints,
+    rotatedViewportSize,
+    type PageSize,
+    type ViewportSize,
+} from "../lib/pdf-ink-coordinates";
 
 interface Point {
     x: number;
@@ -23,12 +40,55 @@ interface PDFAnnotationLayerProps {
     annotations: Annotation[];
     mode: "none" | "highlight" | "pen" | "text" | "erase";
     scale: number;
+    /** Viewer rotation in degrees; combined with the intrinsic PDF page rotation. */
+    rotation?: number;
+    /** Intrinsic PDF /Rotate for this page in degrees. */
+    pageRotate?: number;
+    /** Unrotated page width in layer-local units (CSS px at zoom 1, rotation 0). */
+    pageWidth?: number;
+    /** Unrotated page height in layer-local units (CSS px at zoom 1, rotation 0). */
+    pageHeight?: number;
     highlightColor: HighlightColor;
     penColor: HighlightColor;
     penWidth: number;
     onAnnotationAdd: (annotation: Partial<Annotation>) => void;
     onAnnotationChange?: (annotation: Annotation) => void;
     onAnnotationRemove: (id: string) => void;
+}
+
+function getAnnotationPageNumber(annotation: Annotation): number | undefined {
+    if (annotation.ink !== undefined && isSupportedInkPayload(annotation.ink) && annotation.ink.kind === "page") {
+        return annotation.ink.pageNumber;
+    }
+    return annotation.pageNumber;
+}
+
+function setPointerCaptureSafe(element: Element | null | undefined, pointerId: number): void {
+    if (!element || typeof element.setPointerCapture !== "function") {
+        return;
+    }
+    try {
+        element.setPointerCapture(pointerId);
+    } catch {
+        // Synthetic events / detached elements can reject capture.
+    }
+}
+
+function releasePointerCaptureSafe(element: Element | null | undefined, pointerId: number | null): void {
+    if (!element || pointerId === null || typeof element.releasePointerCapture !== "function") {
+        return;
+    }
+    try {
+        element.releasePointerCapture(pointerId);
+    } catch {
+        // Capture may already have been released by the browser.
+    }
+}
+
+function buildSvgPathData(points: Point[]): string {
+    return points
+        .map((point, index) => `${index === 0 ? "M" : "L"} ${point.x} ${point.y}`)
+        .join(" ");
 }
 
 const PDF_HIGHLIGHT_COLORS: Record<HighlightColor, string> = HIGHLIGHT_COLORS;
@@ -88,6 +148,10 @@ export function PDFAnnotationLayer({
     annotations,
     mode,
     scale,
+    rotation = 0,
+    pageRotate = 0,
+    pageWidth,
+    pageHeight,
     highlightColor,
     penColor,
     penWidth,
@@ -98,18 +162,42 @@ export function PDFAnnotationLayer({
     const layerRef = useRef<HTMLDivElement>(null);
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const activePointerIdRef = useRef<number | null>(null);
+    const eraserPointerIdRef = useRef<number | null>(null);
     const currentPathRef = useRef<Point[]>([]);
     const highlightDedupRef = useRef<string>("");
     const textEditorRef = useRef<HTMLTextAreaElement>(null);
-    const [isDrawing, setIsDrawing] = useState(false);
     const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
     const [textNoteEditor, setTextNoteEditor] = useState<TextNoteEditorState | null>(null);
     const textNoteEditorFocusKey = textNoteEditor
         ? `${textNoteEditor.annotationId || "new"}:${textNoteEditor.x.toFixed(2)}:${textNoteEditor.y.toFixed(2)}`
         : null;
 
+    const effectiveRotation = viewRotation({ rotate: pageRotate }, rotation);
+    const pageSize = useMemo<PageSize>(() => {
+        if (
+            pageWidth !== undefined
+            && pageHeight !== undefined
+            && Number.isFinite(pageWidth)
+            && Number.isFinite(pageHeight)
+            && pageWidth > 0
+            && pageHeight > 0
+        ) {
+            return { width: pageWidth, height: pageHeight };
+        }
+        const localWidth = Math.max(1, canvasSize.width / Math.max(scale, 0.01));
+        const localHeight = Math.max(1, canvasSize.height / Math.max(scale, 0.01));
+        const swap = effectiveRotation === 90 || effectiveRotation === 270;
+        return swap
+            ? { width: localHeight, height: localWidth }
+            : { width: localWidth, height: localHeight };
+    }, [canvasSize.height, canvasSize.width, effectiveRotation, pageHeight, pageWidth, scale]);
+    const pageViewport = useMemo<ViewportSize>(
+        () => rotatedViewportSize(pageSize, effectiveRotation),
+        [effectiveRotation, pageSize],
+    );
+
     const pageAnnotations = useMemo(
-        () => annotations.filter((annotation) => annotation.pageNumber === pageNumber),
+        () => annotations.filter((annotation) => getAnnotationPageNumber(annotation) === pageNumber),
         [annotations, pageNumber],
     );
 
@@ -191,15 +279,28 @@ export function PDFAnnotationLayer({
         };
     }, [scale]);
 
+    const cancelDrawing = useCallback(() => {
+        const pointerId = activePointerIdRef.current;
+        if (pointerId === null && currentPathRef.current.length === 0) {
+            return;
+        }
+        activePointerIdRef.current = null;
+        currentPathRef.current = [];
+        releasePointerCaptureSafe(layerRef.current, pointerId);
+        clearTempCanvas();
+    }, [clearTempCanvas]);
+
     const startDrawing = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+        if (activePointerIdRef.current !== null) {
+            return;
+        }
         const localPoint = getLocalPoint(event);
         if (!localPoint) {
             return;
         }
 
         activePointerIdRef.current = event.pointerId;
-        event.currentTarget.setPointerCapture(event.pointerId);
-        setIsDrawing(true);
+        setPointerCaptureSafe(event.currentTarget, event.pointerId);
         currentPathRef.current = [localPoint];
 
         const context = canvasRef.current?.getContext("2d");
@@ -212,7 +313,7 @@ export function PDFAnnotationLayer({
     }, [getLocalPoint, scale]);
 
     const continueDrawing = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-        if (!isDrawing || activePointerIdRef.current !== event.pointerId) {
+        if (activePointerIdRef.current === null || activePointerIdRef.current !== event.pointerId) {
             return;
         }
         const localPoint = getLocalPoint(event);
@@ -231,41 +332,99 @@ export function PDFAnnotationLayer({
         context.strokeStyle = getHighlightSolidColor(penColor);
         context.lineTo(localPoint.x * scale, localPoint.y * scale);
         context.stroke();
-    }, [getLocalPoint, isDrawing, penColor, penWidth, scale]);
+    }, [getLocalPoint, penColor, penWidth, scale]);
 
     const finishDrawing = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-        if (activePointerIdRef.current !== null && activePointerIdRef.current === event.pointerId) {
-            try {
-                event.currentTarget.releasePointerCapture(event.pointerId);
-            } catch {
-                
-            }
+        if (activePointerIdRef.current === null || activePointerIdRef.current !== event.pointerId) {
+            return;
         }
+        const path = currentPathRef.current;
+        activePointerIdRef.current = null;
+        currentPathRef.current = [];
+        releasePointerCaptureSafe(event.currentTarget, event.pointerId);
+        clearTempCanvas();
 
-        if (!isDrawing) {
-            activePointerIdRef.current = null;
+        if (path.length <= 1) {
             return;
         }
 
-        setIsDrawing(false);
-        activePointerIdRef.current = null;
-
-        if (currentPathRef.current.length > 1) {
-            onAnnotationAdd({
-                type: "note",
-                pdfAnnotationType: "drawing",
-                drawingData: JSON.stringify(currentPathRef.current),
-                pageNumber,
-                location: `pdf:page:${pageNumber}`,
-                selectedText: "Freehand annotation",
-                color: penColor,
-                strokeWidth: penWidth,
-            });
+        const canonicalPoints = path.map((point) => (
+            clampCanonicalPoint(displayPointToCanonical(point, pageSize, pageViewport, effectiveRotation))
+        ));
+        if (canonicalPoints.length <= 1) {
+            return;
         }
 
-        currentPathRef.current = [];
-        clearTempCanvas();
-    }, [clearTempCanvas, isDrawing, onAnnotationAdd, pageNumber, penColor, penWidth]);
+        const widthLevel = getInkWidthLevel({ strokeWidth: penWidth });
+        onAnnotationAdd({
+            type: "note",
+            pdfAnnotationType: "drawing",
+            drawingData: JSON.stringify(path),
+            ink: {
+                version: 1,
+                kind: "page",
+                color: penColor,
+                widthLevel,
+                pageNumber,
+                points: canonicalPoints,
+            },
+            pageNumber,
+            location: `pdf:page:${pageNumber}`,
+            selectedText: "Freehand annotation",
+            color: penColor,
+            strokeWidth: penWidth,
+        });
+    }, [
+        clearTempCanvas,
+        effectiveRotation,
+        onAnnotationAdd,
+        pageNumber,
+        pageSize,
+        pageViewport,
+        penColor,
+        penWidth,
+    ]);
+
+    const releaseEraserPointer = useCallback((target: Element | null | undefined) => {
+        const pointerId = eraserPointerIdRef.current;
+        if (pointerId === null) {
+            return;
+        }
+        eraserPointerIdRef.current = null;
+        releasePointerCaptureSafe(target ?? layerRef.current, pointerId);
+    }, []);
+
+    const canonicalPageToDisplayPoints = useCallback((points: Array<{ x: number; y: number }>): Point[] => (
+        points.map((point) => canonicalPointToDisplay(point, pageSize, pageViewport, effectiveRotation))
+    ), [effectiveRotation, pageSize, pageViewport]);
+
+    // Mode/rotation/layout changes discard any unfinished stroke or eraser drag.
+    useEffect(() => {
+        if (activePointerIdRef.current !== null) {
+            cancelDrawing();
+        }
+        if (eraserPointerIdRef.current !== null) {
+            releasePointerCaptureSafe(layerRef.current, eraserPointerIdRef.current);
+            eraserPointerIdRef.current = null;
+        }
+    }, [cancelDrawing, effectiveRotation, mode, pageHeight, pageNumber, pageWidth, scale]);
+
+    // Losing window focus mid-stroke must discard the unfinished preview too.
+    useEffect(() => {
+        const handleWindowBlur = () => {
+            if (activePointerIdRef.current !== null) {
+                cancelDrawing();
+            }
+            if (eraserPointerIdRef.current !== null) {
+                releasePointerCaptureSafe(layerRef.current, eraserPointerIdRef.current);
+                eraserPointerIdRef.current = null;
+            }
+        };
+        window.addEventListener("blur", handleWindowBlur);
+        return () => {
+            window.removeEventListener("blur", handleWindowBlur);
+        };
+    }, [cancelDrawing]);
 
     const openTextNoteEditor = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
         const localPoint = getLocalPoint(event);
@@ -372,21 +531,37 @@ export function PDFAnnotationLayer({
                 }
             }
 
-            if (annotation.pdfAnnotationType === "drawing" && annotation.drawingData) {
-                try {
-                    const points = JSON.parse(annotation.drawingData) as Point[];
+            if (annotation.ink !== undefined && isSupportedInkPayload(annotation.ink)) {
+                const ink = annotation.ink;
+                if (ink.kind === "page" && ink.points.length >= 2) {
+                    const displayPoints = canonicalPageToDisplayPoints(ink.points);
+                    const strokeWidth = INK_WIDTH_VALUES[ink.widthLevel];
+                    const tolerance = Math.max(strokeWidth + 4, 8 / Math.max(scale, 0.01));
+                    if (isPointNearPolyline(point, displayPoints, tolerance)) {
+                        onAnnotationRemove(annotation.id);
+                        return;
+                    }
+                }
+                continue;
+            }
+
+            if (annotation.pdfAnnotationType === "drawing") {
+                const points = parseLegacyPdfDrawingPoints(annotation.drawingData);
+                if (points.length >= 2) {
                     const strokeWidth = annotation.strokeWidth ?? 2;
                     const tolerance = Math.max(strokeWidth + 4, 8 / Math.max(scale, 0.01));
                     if (isPointNearPolyline(point, points, tolerance)) {
                         onAnnotationRemove(annotation.id);
                         return;
                     }
-                } catch {
-                    continue;
                 }
+                continue;
             }
 
-            if (annotation.pdfAnnotationType === "textNote" || annotation.type === "note") {
+            if (
+                !isInkAnnotation(annotation)
+                && (annotation.pdfAnnotationType === "textNote" || annotation.type === "note")
+            ) {
                 if (annotation.rect) {
                     const iconSize = Math.max(14, 18 * Math.min(1.3, Math.max(0.8, scale))) / Math.max(scale, 0.01);
                     const noteRect = {
@@ -402,7 +577,7 @@ export function PDFAnnotationLayer({
                 }
             }
         }
-    }, [onAnnotationRemove, pageAnnotations, scale]);
+    }, [canonicalPageToDisplayPoints, onAnnotationRemove, pageAnnotations, scale]);
 
     const captureHighlightFromSelection = useCallback(() => {
         if (mode !== "highlight") {
@@ -554,6 +729,8 @@ export function PDFAnnotationLayer({
             if (!localPoint) {
                 return;
             }
+            eraserPointerIdRef.current = event.pointerId;
+            setPointerCaptureSafe(event.currentTarget, event.pointerId);
             eraseAnnotationAtPoint(localPoint);
         }
     }, [eraseAnnotationAtPoint, getLocalPoint, mode, openTextNoteEditor, startDrawing]);
@@ -566,7 +743,13 @@ export function PDFAnnotationLayer({
             return;
         }
 
-        if (mode === "erase" && (event.buttons & 1) === 1) {
+        if (mode === "erase") {
+            if (eraserPointerIdRef.current !== null && eraserPointerIdRef.current !== event.pointerId) {
+                return;
+            }
+            if ((event.buttons & 1) !== 1) {
+                return;
+            }
             event.preventDefault();
             event.stopPropagation();
             const localPoint = getLocalPoint(event);
@@ -578,20 +761,57 @@ export function PDFAnnotationLayer({
     }, [continueDrawing, eraseAnnotationAtPoint, getLocalPoint, mode]);
 
     const handleLayerPointerUp = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-        if (mode !== "pen") {
+        if (mode === "pen") {
+            event.preventDefault();
+            event.stopPropagation();
+            finishDrawing(event);
+            return;
+        }
+        if (mode === "erase") {
+            event.preventDefault();
+            event.stopPropagation();
+            if (eraserPointerIdRef.current === event.pointerId) {
+                releaseEraserPointer(event.currentTarget);
+            }
+        }
+    }, [finishDrawing, mode, releaseEraserPointer]);
+
+    const handleLayerPointerCancel = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+        if (mode === "pen") {
+            event.preventDefault();
+            event.stopPropagation();
+            cancelDrawing();
+            return;
+        }
+        if (mode === "erase") {
+            event.preventDefault();
+            event.stopPropagation();
+            if (eraserPointerIdRef.current === event.pointerId) {
+                releaseEraserPointer(event.currentTarget);
+            }
+        }
+    }, [cancelDrawing, mode, releaseEraserPointer]);
+
+    const handleLayerPointerLeave = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+        if (mode !== "pen" || activePointerIdRef.current === null) {
             return;
         }
         event.preventDefault();
         event.stopPropagation();
-        finishDrawing(event);
-    }, [finishDrawing, mode]);
+        cancelDrawing();
+    }, [cancelDrawing, mode]);
 
-    const handleLayerPointerCancel = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-        if (mode !== "pen") {
+    const handleLayerLostPointerCapture = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+        if (mode === "pen") {
+            if (activePointerIdRef.current === event.pointerId) {
+                cancelDrawing();
+            }
             return;
         }
-        finishDrawing(event);
-    }, [finishDrawing, mode]);
+        if (mode === "erase" && eraserPointerIdRef.current === event.pointerId) {
+            eraserPointerIdRef.current = null;
+        }
+    }, [cancelDrawing, mode]);
 
     const noteEditorPosition = useMemo(() => {
         if (!textNoteEditor) {
@@ -627,7 +847,8 @@ export function PDFAnnotationLayer({
             onPointerMove={handleLayerPointerMove}
             onPointerUp={handleLayerPointerUp}
             onPointerCancel={handleLayerPointerCancel}
-            onPointerLeave={handleLayerPointerCancel}
+            onPointerLeave={handleLayerPointerLeave}
+            onLostPointerCapture={handleLayerLostPointerCapture}
         >
             <canvas
                 ref={canvasRef}
@@ -640,6 +861,42 @@ export function PDFAnnotationLayer({
             />
 
             {pageAnnotations.map((annotation) => {
+                if (annotation.ink !== undefined && isSupportedInkPayload(annotation.ink)) {
+                    const ink = annotation.ink;
+                    if (ink.kind !== "page" || ink.points.length < 2) {
+                        return null;
+                    }
+                    const displayPoints = ink.points.map((point) => {
+                        const localPoint = canonicalPointToDisplay(
+                            point,
+                            pageSize,
+                            pageViewport,
+                            effectiveRotation,
+                        );
+                        return {
+                            x: localPoint.x * scale,
+                            y: localPoint.y * scale,
+                        };
+                    });
+                    const pathData = buildSvgPathData(displayPoints);
+                    const strokeWidth = INK_WIDTH_VALUES[getInkWidthLevel(annotation)] * scale;
+                    const strokeColor = getHighlightSolidColor(getInkColor(annotation));
+
+                    return (
+                        <svg key={annotation.id} className="absolute inset-0 w-full h-full pointer-events-none">
+                            <path
+                                d={pathData}
+                                stroke={strokeColor}
+                                strokeWidth={strokeWidth}
+                                fill="none"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                pointerEvents="none"
+                            />
+                        </svg>
+                    );
+                }
+
                 if (annotation.pdfAnnotationType === "highlight") {
                     const rects = getAnnotationRects(annotation);
                     return rects.map((rect, index) => (
@@ -663,19 +920,17 @@ export function PDFAnnotationLayer({
                 }
 
                 if (annotation.pdfAnnotationType === "drawing" && annotation.drawingData) {
-                    let points: Point[] = [];
-                    try {
-                        points = JSON.parse(annotation.drawingData) as Point[];
-                    } catch {
-                        return null;
-                    }
-                    if (!Array.isArray(points) || points.length < 2) {
+                    const points = parseLegacyPdfDrawingPoints(annotation.drawingData);
+                    if (points.length < 2) {
                         return null;
                     }
 
-                    const pathData = points
-                        .map((point, index) => `${index === 0 ? "M" : "L"} ${point.x * scale} ${point.y * scale}`)
-                        .join(" ");
+                    // Legacy drawings were stored in layer-local coordinates and are
+                    // rendered best-effort as-is; they were never rotation-corrected.
+                    const pathData = buildSvgPathData(points.map((point) => ({
+                        x: point.x * scale,
+                        y: point.y * scale,
+                    })));
                     const strokeWidth = (annotation.strokeWidth ?? 2) * scale;
                     const strokeColor = getHighlightSolidColor(annotation.color || penColor);
 
@@ -694,7 +949,7 @@ export function PDFAnnotationLayer({
                     );
                 }
 
-                if (annotation.pdfAnnotationType === "textNote" && annotation.rect) {
+                if (!isInkAnnotation(annotation) && annotation.pdfAnnotationType === "textNote" && annotation.rect) {
                     const noteRect = annotation.rect;
                     const iconSize = Math.max(14, 18 * Math.min(1.3, Math.max(0.8, scale)));
                     const left = noteRect.x * scale;
