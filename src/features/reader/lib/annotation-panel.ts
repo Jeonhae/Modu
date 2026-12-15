@@ -1,4 +1,4 @@
-import type { BookFormat } from "../../../core/types";
+import type { BookFormat, HighlightColor } from "../../../core/types";
 import type { ReaderAnnotationTool } from "../hooks/useReaderAnnotationController";
 
 export type PdfAnnotationMode = "none" | "highlight" | "pen" | "text" | "erase";
@@ -21,6 +21,13 @@ export interface ReaderBackState {
     activePanel: string | null;
     speedReadMode: boolean;
     canNavigateHistory: boolean;
+}
+
+export interface AnnotationColorChangeHandlers {
+    onHighlightColorChange: (color: HighlightColor) => void;
+    onInkColorChange: (color: HighlightColor) => void;
+    /** Persist the ink preference; Highlight never touches the ink preference. */
+    onInkPreferencePersist?: (color: HighlightColor) => void;
 }
 
 /**
@@ -55,6 +62,22 @@ export function resolveAnnotationColorTarget(
     if (tool === "eraser") return "none";
     if (isPdfFormat && tool === "highlight") return "highlight";
     return "ink";
+}
+
+export function applyAnnotationColorChange(
+    tool: ReaderAnnotationTool,
+    isPdfFormat: boolean,
+    color: HighlightColor,
+    handlers: AnnotationColorChangeHandlers,
+): void {
+    const target = resolveAnnotationColorTarget(tool, isPdfFormat);
+    if (target === "none") return;
+    if (target === "highlight") {
+        handlers.onHighlightColorChange(color);
+        return;
+    }
+    handlers.onInkColorChange(color);
+    handlers.onInkPreferencePersist?.(color);
 }
 
 /** The top bar and annotation panel stay pinned whenever the panel is open. */

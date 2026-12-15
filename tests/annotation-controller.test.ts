@@ -333,7 +333,7 @@ describe("useReaderAnnotationController", () => {
     expect(calls).toEqual(["restore:a1", "remove:a1", "restore:a1"]);
   });
 
-  it("returns operations without registered actions and accepts caller-supplied actions", () => {
+  it("returns operations without registered actions and ignores extra callback-like arguments", () => {
     renderController();
     const add = addOperation("a1");
     act(() => {
@@ -345,16 +345,11 @@ describe("useReaderAnnotationController", () => {
     act(() => {
       expect(latest?.undo()).toBe(add);
     });
-    const calls: string[] = [];
-    const actions = {
-      addAnnotation: vi.fn(),
-      restoreAnnotation: (a: { id: string }) => calls.push(`restore:${a.id}`),
-      removeAnnotation: vi.fn(),
-    };
-    act(() => {
-      expect(latest?.redo(actions as never)).toBe(add);
-    });
-    expect(calls).toEqual(["restore:a1"]);
+    // A runtime event/object argument must never be treated as action callbacks.
+    const passedEvent = (latest?.redo as unknown as (arg: unknown) => unknown)(new Event("click"));
+    expect(passedEvent).toBe(add);
+    expect(latest?.undoStackRef.current).toEqual([add]);
+    expect(latest?.redoStackRef.current).toEqual([]);
   });
 
   it("handles keyboard undo/redo and ignores editable targets", () => {

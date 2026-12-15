@@ -10,8 +10,12 @@ import {
   resolveAndroidBackAction,
   resolveAnnotationColorTarget,
 } from "../src/features/reader/lib/annotation-panel";
+import { normalizePdfAnnotation } from "../src/features/reader/lib/annotation-normalize";
 import type { BookFormat, HighlightColor, InkWidthLevel } from "../src/core/types";
-import type { ReaderAnnotationTool } from "../src/features/reader/hooks/useReaderAnnotationController";
+import {
+  useReaderAnnotationController,
+  type ReaderAnnotationTool,
+} from "../src/features/reader/hooks/useReaderAnnotationController";
 
 function panelProps(overrides: Partial<React.ComponentProps<typeof ReaderAnnotationPanel>> = {}) {
   return {
@@ -180,13 +184,36 @@ describe("ReaderAnnotationPanel", () => {
     expect(props.onColorChange).toHaveBeenCalledWith("blue");
   });
 
-  it("disables colour swatches while the eraser is active", () => {
+  it("disables colour swatches while the eraser is active without marking one selected", () => {
     const props = renderPanel({ activeTool: "eraser", inkColor: "blue" });
     for (const swatch of swatches()) {
       expect(swatch.disabled).toBe(true);
     }
+    expect(swatches().some((swatch) => swatch.getAttribute("aria-pressed") === "true")).toBe(false);
     act(() => buttonByName("Red colour")?.click());
     expect(props.onColorChange).not.toHaveBeenCalled();
+  });
+
+  it("disables width controls for non-ink tools but keeps them for pen and eraser", () => {
+    renderPanel({ format: "pdf", activeTool: "highlight", annotationMode: "highlight" });
+    for (const label of ["Thin", "Medium", "Thick"]) {
+      expect(buttonByName(label)?.disabled).toBe(true);
+    }
+
+    renderPanel({ format: "pdf", activeTool: "text", annotationMode: "text" });
+    for (const label of ["Thin", "Medium", "Thick"]) {
+      expect(buttonByName(label)?.disabled).toBe(true);
+    }
+
+    renderPanel({ format: "pdf", activeTool: "pen", annotationMode: "pen" });
+    for (const label of ["Thin", "Medium", "Thick"]) {
+      expect(buttonByName(label)?.disabled).toBe(false);
+    }
+
+    renderPanel({ format: "pdf", activeTool: "eraser", annotationMode: "erase" });
+    for (const label of ["Thin", "Medium", "Thick"]) {
+      expect(buttonByName(label)?.disabled).toBe(false);
+    }
   });
 
   it("invokes width, history, close, and page navigation callbacks", () => {
@@ -211,10 +238,61 @@ describe("ReaderAnnotationPanel", () => {
     expect(buttonByName("Redo")?.disabled).toBe(true);
   });
 
+  it("wires Undo/Redo to a real controller without passing the click event as actions", () => {
+    const calls: string[] = [];
+    let activeController: ReturnType<typeof useReaderAnnotationController> | null = null;
+
+    function Harness() {
+      const controller = useReaderAnnotationController({
+        actions: {
+          addAnnotation: (annotation) => calls.push(`add:${annotation.id}`),
+          restoreAnnotation: (annotation) => calls.push(`restore:${annotation.id}`),
+          removeAnnotation: (id) => calls.push(`remove:${id}`),
+        },
+      });
+      activeController = controller;
+      return (
+        <ReaderAnnotationPanel
+          {...panelProps({
+            open: controller.panelOpen,
+            activeTool: controller.activeTool,
+            inkColor: controller.inkColor,
+            inkWidth: controller.inkWidth,
+            annotationMode: mapAnnotationToolToPdfMode(controller.activeTool, false),
+            onUndo: controller.undo,
+            onRedo: controller.redo,
+            onClose: controller.closePanel,
+            canUndo: controller.canUndo,
+            canRedo: controller.canRedo,
+          })}
+        />
+      );
+    }
+
+    act(() => root?.render(<Harness />));
+    act(() => activeController?.openPanel());
+    act(() => activeController?.pushOperation({ kind: "add", annotation: { id: "ink-1" } as never }));
+
+    expect(buttonByName("Undo")?.disabled).toBe(false);
+    act(() => buttonByName("Undo")?.click());
+    expect(calls).toEqual(["remove:ink-1"]);
+    expect(activeController?.undoStackRef.current).toEqual([]);
+    expect(activeController?.redoStackRef.current).toHaveLength(1);
+    expect(buttonByName("Undo")?.disabled).toBe(true);
+    expect(buttonByName("Redo")?.disabled).toBe(false);
+
+    act(() => buttonByName("Redo")?.click());
+    expect(calls).toEqual(["remove:ink-1", "restore:ink-1"]);
+    expect(activeController?.undoStackRef.current).toHaveLength(1);
+    expect(activeController?.redoStackRef.current).toEqual([]);
+  });
+
   it("exposes accessible labels and pressed states on every icon control", () => {
     renderPanel({ format: "pdf", activeTool: "highlight", annotationMode: "highlight" });
-    const region = document.body.querySelector('[role="region"][aria-label="Annotation tools"]');
+    const region = document.body.querySelector('[role="region"][aria-label="Annotation panel"]');
     expect(region).toBeTruthy();
+    expect(document.body.querySelectorAll('[aria-label="Annotation tools"]')).toHaveLength(1);
+    expect(document.body.querySelector('[role="toolbar"][aria-label="Annotation tools"]')).toBeTruthy();
     for (const label of ["Pen", "Eraser", "Highlight", "Text", "Undo", "Redo", "Done", "Previous page", "Next page"]) {
       const button = buttonByName(label);
       expect(button, `missing aria-label ${label}`).toBeTruthy();
@@ -226,7 +304,7 @@ describe("ReaderAnnotationPanel", () => {
 
   it("uses a wrapping, scrollable narrow-viewport layout that keeps Done in the fixed header", () => {
     renderPanel({ format: "pdf", activeTool: "highlight", annotationMode: "highlight" });
-    const region = document.body.querySelector<HTMLElement>('[role="region"][aria-label="Annotation tools"]')!;
+    const region = document.body.querySelector<HTMLElement>('[role="region"][aria-label="Annotation panel"]')!;
     expect(region.className).toContain("max-w-[calc(100vw");
     expect(region.className).toContain("overflow-hidden");
     const header = region.firstElementChild as HTMLElement;
@@ -239,7 +317,7 @@ describe("ReaderAnnotationPanel", () => {
 
   it("positions under the top bar using the supplied offset or safe area", () => {
     renderPanel({ topOffset: 72 });
-    const region = document.body.querySelector<HTMLElement>('[role="region"][aria-label="Annotation tools"]')!;
+    const region = document.body.querySelector<HTMLElement>('[role="region"][aria-label="Annotation panel"]')!;
     expect(region.style.top).toBe("72px");
 
     act(() => root?.unmount());
@@ -247,7 +325,7 @@ describe("ReaderAnnotationPanel", () => {
     document.body.append(host);
     root = createRoot(host);
     renderPanel();
-    const defaultRegion = document.body.querySelector<HTMLElement>('[role="region"][aria-label="Annotation tools"]')!;
+    const defaultRegion = document.body.querySelector<HTMLElement>('[role="region"][aria-label="Annotation panel"]')!;
     expect(defaultRegion.style.top).toContain("--safe-area-top");
   });
 });
@@ -287,6 +365,48 @@ describe("annotation panel reader helpers", () => {
     expect(isAnnotationPanelPageNavigationEnabled("epub")).toBe(false);
     expect(isAnnotationPanelPageNavigationEnabled("mobi")).toBe(false);
     expect(isAnnotationPanelPageNavigationEnabled(undefined)).toBe(false);
+  });
+
+  it("preserves the versioned ink payload and sync fields when normalizing PDF annotations", () => {
+    const ink = {
+      version: 1 as const,
+      kind: "page" as const,
+      color: "blue" as const,
+      widthLevel: 2 as const,
+      pageNumber: 4,
+      points: [{ x: 0.25, y: 0.5 }, { x: 0.75, y: 0.25 }],
+    };
+    const baseUpdatedAt = new Date("2026-01-01T00:00:00.000Z");
+    const normalized = normalizePdfAnnotation(
+      {
+        id: "ink-annotation-1",
+        pdfAnnotationType: "drawing",
+        drawingData: "[{\"x\":10,\"y\":20},{\"x\":30,\"y\":40}]",
+        ink,
+        baseUpdatedAt,
+        pageNumber: 4,
+      },
+      {
+        bookId: "book-1",
+        pageNumber: 1,
+        highlightColor: "yellow",
+        inkColor: "red",
+        inkWidth: 1,
+        chapterInfo: { chapterTitle: "Page 4", chapterIndex: 3 },
+      },
+    );
+
+    expect(normalized.id).toBe("ink-annotation-1");
+    expect(normalized.ink).toEqual(ink);
+    expect(normalized.color).toBe("blue");
+    expect(normalized.strokeWidth).toBe(3);
+    expect(normalized.drawingData).toBe("[{\"x\":10,\"y\":20},{\"x\":30,\"y\":40}]");
+    expect(normalized.pageNumber).toBe(4);
+    expect(normalized.location).toBe("pdf:page:4");
+    expect(normalized.chapterTitle).toBe("Page 4");
+    expect(normalized.chapterIndex).toBe(3);
+    expect(normalized.baseUpdatedAt).toBeInstanceOf(Date);
+    expect(normalized.baseUpdatedAt?.getTime()).toBe(baseUpdatedAt.getTime());
   });
 
   it("resolves Android back precedence with the annotation panel first", () => {

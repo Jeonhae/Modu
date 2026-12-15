@@ -3,8 +3,13 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import React, { act } from "react";
 import { createRoot, Root } from "react-dom/client";
 import { ReaderAnnotationPanel } from "../src/features/reader/components/ReaderAnnotationPanel";
-import { resolveAnnotationColorTarget } from "../src/features/reader/lib/annotation-panel";
+import {
+    applyAnnotationColorChange,
+    mapAnnotationToolToPdfMode,
+    resolveAnnotationColorTarget,
+} from "../src/features/reader/lib/annotation-panel";
 import type { HighlightColor } from "../src/core/types";
+import type { ReaderAnnotationTool } from "../src/features/reader/hooks/useReaderAnnotationController";
 
 // @ts-expect-error React 19 act environment flag
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -184,19 +189,111 @@ describe("ReaderAnnotationPanel colour swatches", () => {
     });
 });
 
-describe("pen colour reaches the annotation layer", () => {
-    it("Reader routes highlight swatches separately and persists ink preferences", () => {
-        const src = require("fs").readFileSync(
-            require("path").resolve("src/features/reader/Reader.tsx"), "utf-8",
-        ) as string;
-        expect(src).toContain("setPdfHighlightColor(color)");
-        expect(src).toContain("annotationController.setInkColor(color)");
-        expect(src).toContain("updateReaderSettings({ inkColor: color })");
-        expect(src).toContain("updateReaderSettings({ inkWidth: width })");
-        expect(src).toContain("resolveAnnotationColorTarget(annotationController.activeTool, isPdfFormat)");
-        expect(src).toContain("penColor={annotationController.inkColor}");
-        expect(src).toContain("highlightColor={pdfHighlightColor}");
-        expect(src).not.toContain("PDFFloatingToolbar");
+describe("PDF colour routing", () => {
+    afterEach(() => {
+        while (mounted.length) {
+            const root = mounted.pop()!;
+            act(() => { root.unmount(); });
+        }
+        document.body.innerHTML = "";
+    });
+
+    it("routes highlight colours separately from ink tools and ignores the eraser", () => {
+        const onHighlightColorChange = vi.fn();
+        const onInkColorChange = vi.fn();
+        const onInkPreferencePersist = vi.fn();
+        const handlers = {
+            onHighlightColorChange,
+            onInkColorChange,
+            onInkPreferencePersist,
+        };
+
+        applyAnnotationColorChange("highlight", true, "green", handlers);
+        expect(onHighlightColorChange).toHaveBeenCalledWith("green");
+        expect(onInkColorChange).not.toHaveBeenCalled();
+        expect(onInkPreferencePersist).not.toHaveBeenCalled();
+
+        applyAnnotationColorChange("pen", true, "red", handlers);
+        expect(onInkColorChange).toHaveBeenLastCalledWith("red");
+        expect(onInkPreferencePersist).toHaveBeenLastCalledWith("red");
+        expect(onHighlightColorChange).toHaveBeenCalledTimes(1);
+
+        applyAnnotationColorChange("text", true, "purple", handlers);
+        expect(onInkColorChange).toHaveBeenLastCalledWith("purple");
+        expect(onInkPreferencePersist).toHaveBeenLastCalledWith("purple");
+
+        applyAnnotationColorChange("eraser", true, "red", handlers);
+        expect(onInkColorChange).toHaveBeenCalledTimes(2);
+        expect(onInkPreferencePersist).toHaveBeenCalledTimes(2);
+        expect(onHighlightColorChange).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps highlight and ink colour selections separate in a wired panel", () => {
+        const onInkPreferencePersist = vi.fn();
+
+        function PdfPanelHarness() {
+            const [activeTool, setActiveTool] = React.useState<ReaderAnnotationTool>("pen");
+            const [inkColor, setInkColor] = React.useState<HighlightColor>("blue");
+            const [highlightColor, setHighlightColor] = React.useState<HighlightColor>("yellow");
+            return (
+                <ReaderAnnotationPanel
+                    open
+                    format="pdf"
+                    activeTool={activeTool}
+                    inkColor={inkColor}
+                    inkWidth={2}
+                    highlightColor={highlightColor}
+                    annotationMode={mapAnnotationToolToPdfMode(activeTool, true)}
+                    pageNumber={1}
+                    totalPages={10}
+                    onToolChange={setActiveTool}
+                    onColorChange={(color) => applyAnnotationColorChange(activeTool, true, color, {
+                        onHighlightColorChange: setHighlightColor,
+                        onInkColorChange: setInkColor,
+                        onInkPreferencePersist,
+                    })}
+                    onWidthChange={() => { }}
+                    onUndo={() => { }}
+                    onRedo={() => { }}
+                    onClose={() => { }}
+                    onPrevPage={() => { }}
+                    onNextPage={() => { }}
+                />
+            );
+        }
+
+        const container = render(<PdfPanelHarness />);
+        const pressed = () => swatches(container)
+            .filter((button) => button.getAttribute("aria-pressed") === "true")
+            .map((button) => button.getAttribute("aria-label"));
+        const clickSwatch = (label: string) => {
+            const button = swatches(container).find((swatch) => swatch.getAttribute("aria-label") === label);
+            expect(button, `missing ${label}`).toBeTruthy();
+            act(() => { button!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+        };
+        const clickButton = (label: string) => {
+            const button = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+            expect(button, `missing ${label}`).toBeTruthy();
+            act(() => { button!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+        };
+
+        expect(pressed()).toEqual(["Blue colour"]);
+        clickSwatch("Red colour");
+        expect(pressed()).toEqual(["Red colour"]);
+        expect(onInkPreferencePersist).toHaveBeenLastCalledWith("red");
+
+        clickButton("Highlight");
+        expect(pressed()).toEqual(["Yellow colour"]);
+        clickSwatch("Green colour");
+        expect(pressed()).toEqual(["Green colour"]);
+        expect(onInkPreferencePersist).toHaveBeenCalledTimes(1);
+
+        clickButton("Text");
+        expect(pressed()).toEqual(["Red colour"]);
+        clickSwatch("Purple colour");
+        expect(pressed()).toEqual(["Purple colour"]);
+        expect(onInkPreferencePersist).toHaveBeenLastCalledWith("purple");
+        expect(onInkPreferencePersist).toHaveBeenCalledTimes(2);
     });
 });
 

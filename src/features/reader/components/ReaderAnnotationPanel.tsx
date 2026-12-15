@@ -99,8 +99,9 @@ export function ReaderAnnotationPanel({
                         : "none";
 
     const isEraser = effectiveTool === "eraser";
+    const isInkTool = effectiveTool === "pen" || effectiveTool === "eraser";
     const usesHighlightColor = isPdf && effectiveTool === "highlight";
-    const activeColor = usesHighlightColor ? highlightColor : inkColor;
+    const activeColor = isEraser ? null : usesHighlightColor ? highlightColor : inkColor;
 
     const tools: Array<{
         tool: ReaderAnnotationTool;
@@ -119,7 +120,7 @@ export function ReaderAnnotationPanel({
     return (
         <div
             role="region"
-            aria-label="Annotation tools"
+            aria-label="Annotation panel"
             data-reader-annotation-panel
             className={cn(
                 "pointer-events-auto fixed left-1/2 z-[var(--z-reader-sheet)] flex w-[min(calc(100vw-var(--spacing-sm)),var(--container-width-md))] max-w-[calc(100vw-var(--spacing-sm))] -translate-x-1/2 flex-col overflow-hidden border border-[var(--color-border)] bg-[var(--color-surface)] text-[color:var(--color-text-primary)]",
@@ -157,7 +158,7 @@ export function ReaderAnnotationPanel({
                     variant="ghost"
                     aria-label="Done"
                     title="Close annotation tools"
-                    onClick={onClose}
+                    onClick={() => onClose()}
                     className="h-9 gap-1.5 px-3"
                 >
                     <X className="h-4 w-4" aria-hidden="true" />
@@ -210,6 +211,7 @@ export function ReaderAnnotationPanel({
                                     key={level}
                                     label={label}
                                     title={`${label} stroke`}
+                                    disabled={!isInkTool}
                                     aria-pressed={active}
                                     onClick={() => onWidthChange(level)}
                                     icon={(
@@ -234,7 +236,7 @@ export function ReaderAnnotationPanel({
                             label="Undo"
                             title="Undo"
                             disabled={canUndo === false}
-                            onClick={onUndo}
+                            onClick={() => onUndo()}
                             icon={<Undo2 className="h-4 w-4" />}
                             className={CONTROL_CLASS}
                         />
@@ -242,7 +244,7 @@ export function ReaderAnnotationPanel({
                             label="Redo"
                             title="Redo"
                             disabled={canRedo === false}
-                            onClick={onRedo}
+                            onClick={() => onRedo()}
                             icon={<Redo2 className="h-4 w-4" />}
                             className={CONTROL_CLASS}
                         />
@@ -255,7 +257,7 @@ export function ReaderAnnotationPanel({
                             variant="ghost"
                             aria-label="Previous page"
                             title="Previous page"
-                            onClick={onPrevPage}
+                            onClick={() => onPrevPage()}
                             className="h-9 gap-1 px-3"
                         >
                             <ChevronLeft className="h-4 w-4" aria-hidden="true" />
@@ -272,7 +274,7 @@ export function ReaderAnnotationPanel({
                             variant="ghost"
                             aria-label="Next page"
                             title="Next page"
-                            onClick={onNextPage}
+                            onClick={() => onNextPage()}
                             className="h-9 gap-1 px-3"
                         >
                             Next

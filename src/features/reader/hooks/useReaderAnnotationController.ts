@@ -182,7 +182,6 @@ export function useReaderAnnotationController(options: AnnotationControllerOptio
 
   const runHistory = useCallback((
     direction: "undo" | "redo",
-    overrideActions?: InkHistoryActions,
   ): InkHistoryOperation | undefined => {
     const result = direction === "undo"
       ? applyInkHistoryUndo(undoStackRef.current, redoStackRef.current)
@@ -191,20 +190,16 @@ export function useReaderAnnotationController(options: AnnotationControllerOptio
     undoStackRef.current = result.undoStack;
     redoStackRef.current = result.redoStack;
     syncHistoryCounts();
-    const actions = overrideActions ?? actionsRef.current;
+    // History actions are bound from the hook options only, never from caller
+    // arguments (a DOM click event must never be mistaken for action handlers).
+    const actions = actionsRef.current;
     if (actions) applyInkHistoryOperation(result.operation, actions, direction);
     return result.operation;
   }, [syncHistoryCounts]);
 
-  const undo = useCallback(
-    (actions?: InkHistoryActions) => runHistory("undo", actions),
-    [runHistory],
-  );
+  const undo = useCallback(() => runHistory("undo"), [runHistory]);
 
-  const redo = useCallback(
-    (actions?: InkHistoryActions) => runHistory("redo", actions),
-    [runHistory],
-  );
+  const redo = useCallback(() => runHistory("redo"), [runHistory]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;

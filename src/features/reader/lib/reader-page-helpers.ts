@@ -47,9 +47,6 @@ export function resolvePdfTargetPage(target: string): number | null {
 /** Formats read through zip.js, which only needs byte ranges. */
 export const RANGE_READ_FORMATS: ReadonlySet<BookFormat> = new Set<BookFormat>(["epub", "cbz", "cbr"]);
 
-/** Freehand pen stroke width in CSS pixels at scale 1. */
-export const PDF_BRUSH_WIDTH = 2;
-
 export function getMimeTypeForBookFormat(format: BookFormat): string {
     switch (format) {
         case "epub":
