@@ -335,6 +335,19 @@ const BookReaderPage = memo(function BookReaderPage() {
         annotationController.pushOperation(operation);
     }, [annotationController.pushOperation]);
 
+    // Reflowable drawing commits each finished stroke once through this path.
+    // The engine also updates its own ink map/overlay immediately; the reactive
+    // ink sync below sees the same id and applies an idempotent engine update.
+    const handleReflowInkAdd = useCallback((annotation: Annotation) => {
+        applyInkAnnotationAdd(annotation);
+        recordInkHistory({ kind: "add", annotation });
+    }, [applyInkAnnotationAdd, recordInkHistory]);
+
+    const handleReflowInkRemove = useCallback((annotation: Annotation) => {
+        recordInkHistory({ kind: "remove", annotation });
+        applyInkAnnotationRemove(annotation.id);
+    }, [applyInkAnnotationRemove, recordInkHistory]);
+
     useEffect(() => {
         annotationController.clearHistory();
         annotationController.closePanel();
@@ -2232,6 +2245,12 @@ const BookReaderPage = memo(function BookReaderPage() {
                         shouldForceViewportTap={shouldForceViewportTap}
                         onZoomGestureChange={handleZoomGestureChange}
                         onHistoryChange={handleHistoryChange}
+                        inkTool={annotationController.activeTool}
+                        inkColor={annotationController.inkColor}
+                        inkWidth={annotationController.inkWidth}
+                        activeDocId={activeDocId}
+                        onInkAnnotationAdd={handleReflowInkAdd}
+                        onInkAnnotationRemove={handleReflowInkRemove}
                         className="w-full h-full"
                     />
                 )}

@@ -2,16 +2,19 @@
 
 Highlight text, draw with a pen and add notes on PDFs in Theorem; this page shows which tools work on which platform and what reaches your Markdown export.
 
-This page describes Theorem 1.6.0. PDFs open in their own reader with an annotation toolbar. You can highlight text, draw freehand, place text notes on a page, and erase marks. Everything is stored on your device.
+PDFs open in their own reader with the shared top-bar annotation panel. You can highlight text, draw freehand, place text notes on a page, and erase marks. Everything is stored on your device.
+
+## How do I open the annotation tools?
+
+Click the **Pen** icon button in the reader top bar (its tooltip and screen-reader name are Pen; it has no text label). The annotation panel opens under the top bar with Highlight, Pen, Text and Eraser, six colour swatches, three widths, Undo, Redo and Done. The old lower-right floating tools button is no longer used.
 
 ## How do I highlight text in a PDF?
 
 1. Open the PDF from your Library. If it is not there yet, see [library and import](library-and-import.md#add-books).
-2. Click the tools button at the lower right of the page (its tooltip reads Open annotation tools). It appears when the reader controls are showing.
-3. Choose the Highlight tool.
-4. Pick a colour from the six swatches that appear under the tools: yellow, green, blue, red, orange or purple.
-5. Select text with the mouse or your finger. The highlight is saved when you finish the selection.
-6. Click the tools button again (Close annotation tools) to leave annotation mode.
+2. Click the top-bar **Pen** icon, then choose the Highlight tool in the panel.
+3. Pick a colour from the six swatches: yellow, green, blue, red, orange or purple. Highlight keeps its own colour and does not change the pen colour.
+4. Select text with the mouse or your finger. The highlight is saved when you finish the selection.
+5. Click **Done**, press `Escape`, or choose another tool to leave Highlight.
 
 Selecting text with no tool active shows a small pop-up with Copy and Define only. It does not highlight. To highlight, use the Highlight tool as above. Define looks the word up in your dictionaries; see [dictionary](dictionary.md).
 
@@ -21,11 +24,16 @@ PDF highlights are kept per page and are not merged when they overlap, unlike hi
 
 ## How do I draw on a PDF with the pen?
 
-1. Open the annotation tools and choose Pen (Freehand pen).
-2. Drag on the page to draw. Release to finish the stroke.
-3. Choose the tool again, or close the tools, to stop drawing.
+1. Click the top-bar **Pen** icon (the panel opens with Pen active by default) or choose **Pen** in the panel.
+2. Pick a colour and width in the panel: **Thin**, **Medium** or **Thick**. New ink defaults to blue and medium; Pen and Text remember the ink colour and width across books and restarts, while Highlight keeps its own colour.
+3. Drag on the page to draw. Release to finish the stroke.
+4. Click **Done**, press `Escape`, or choose another tool to stop drawing.
 
-The pen has a fixed width and draws in blue until you pick another colour. In pen mode the colour swatches set the pen colour; the Highlight tool keeps its own colour. A stroke is saved as soon as you lift the pointer. Strokes that are too short to be a line are discarded.
+Only the primary mouse button or a single finger/stylus draws; right-click and pen barrel buttons do not create strokes. A stroke is saved as soon as you lift the pointer. Strokes too short to be a line (about 2 px) are discarded. Pressure is ignored. Cancelling the pointer, leaving the surface, the window losing focus, or a page/layout/rotation/mode change during a stroke discards the unfinished stroke. A stroke stays on the page where it began.
+
+New PDF ink is stored in normalised page coordinates so it follows zoom and rotation, including presentation modes. Older strokes that only have the legacy drawing points are still displayed and preserved, but they do not follow page rotation (best-effort legacy limitation). New builds render a new stroke once and older builds can still draw its legacy data.
+
+Undo (`Ctrl/Cmd+Z`) and Redo (`Ctrl/Cmd+Shift+Z` or `Ctrl+Y`) work in the panel and from the keyboard when focus is not in a text field. Session history covers drawn, erased and Ink-tab-deleted strokes for the current reading session and clears when the book closes.
 
 ## How do I add a note to a PDF?
 
@@ -33,10 +41,10 @@ There are two kinds of note.
 
 **A text note on the page.**
 
-1. Open the annotation tools and choose Text (its tooltip reads Add note).
+1. Click the top-bar **Pen** icon and choose Text (its tooltip reads Add note).
 2. Click the place on the page where the note should go.
 3. Type in the box that opens, then click Save or press `Ctrl+Enter`. Cancel or `Esc` closes the box without saving. A note saved with no text is removed.
-4. To edit it later, choose the Text tool and click the note again.
+4. To edit it later, choose the Text tool and click the note again. Text notes use the remembered ink colour.
 
 **A note on a highlight.**
 
@@ -47,7 +55,11 @@ You can also edit notes in the Workbench. See [workbench](workbench.md).
 
 ## How do I erase a mark?
 
-Choose the Eraser, then click a highlight, a pen stroke or a text note. Drag across marks to remove several. You can also delete a highlight from its three-dot menu in the Annotations panel.
+Choose the Eraser in the annotation panel, then click a highlight, a pen stroke or a text note. Drag across marks to remove several; eraser drags use pointer capture and continue across the surface. On PDFs the Eraser removes highlights, ink strokes and text notes. On reflowable books and RSS articles the Eraser removes ink strokes only (whole strokes, never split); text highlights and notes keep their own pop-up and Annotations panel deletion. You can also delete a highlight from its three-dot menu in the Annotations panel.
+
+## Can I navigate while drawing?
+
+Yes. While the annotation panel is open, the top bar and panel stay visible instead of auto-hiding. On PDFs and comics the panel's Prev/Next controls and page indicator can turn pages without leaving drawing mode. Reflowable books keep the bottom progress bar visible during drawing mode, and keyboard navigation continues to work. Turning the page, loading a section, resizing/rotating the window, changing layout/zoom/flow or leaving drawing mode cancels any unfinished stroke.
 
 ## Which annotation tools work on which platform?
 
@@ -66,18 +78,18 @@ Other PDF reader features, such as zoom from 25 to 500 percent, Continuous, Sing
 
 ## What is exported to Markdown?
 
-Only highlights and notes are written to your Markdown folder, one file per book, in the style you choose (Obsidian, Logseq, Minimalist or a custom template). Bookmarks are not. Setup is in [Markdown export](vault-sync.md).
+Only text highlights and notes are written to your Markdown folder, one file per book, in the style you choose (Obsidian, Logseq, Minimalist or a custom template). Bookmarks and freehand ink are not exported; ink is never written as a `"Freehand annotation"` placeholder and is never exported as images. Setup is in [Markdown export](vault-sync.md).
 
 For PDFs, read this before you rely on the export:
 
 - Highlights are exported as quoted text. No page number is written for each mark. With the default Highlight Grouping setting (By Chapter), marks are grouped under a heading taken from the PDF's contents entry, or "Page N" when the PDF has none (from the source).
 - A text note is stored with the same text as both its quote and its note, so from the source it is written twice: once as the quoted line and once as the note.
-- A pen stroke is stored as a note whose selected text is the placeholder "Freehand annotation" and which has no note text. From the source, the exporter writes every highlight and note, so a stroke is written as one quoted line reading "Freehand annotation" (`> ==Freehand annotation==` in the Obsidian style) with no drawing. Drawings are never exported as images.
+- Pen strokes (new page ink and legacy PDF drawings) are excluded from Markdown export.
 
-Open your first export and check how your marks appear before you depend on it. If you want only highlights in Markdown, use the highlight tool for what you want to keep.
+Open your first export and check how your marks appear before you depend on it.
 
 Theorem does not write marks into the PDF file. The original file is unchanged, and Export on a book saves the original. Your marks stay in Theorem and in the Markdown files. If you need a PDF that carries its annotations to another app, Theorem does not make one.
 
 ## Can I annotate EPUB and other books too?
 
-Yes. EPUB, MOBI, AZW, AZW3, FB2 and RSS articles support highlights in six colours and notes, but not drawing. See [highlights and notes](highlights-and-notes.md). Format-by-format details are in [supported formats](supported-formats.md).
+Yes. EPUB, MOBI, AZW, AZW3, FB2 and RSS articles support highlights in six colours, notes, bookmarks and freehand ink. Reflowable ink is anchored to text, content blocks or the section so it follows font, zoom, window and layout changes; strokes stay with the section where they were drawn. The same top-bar Pen button opens the unified panel there, with Pen, Eraser, colours, widths, Undo/Redo and Done (Highlight and Text are PDF-only). RSS articles use the same ink flow and Ink tab as library books. Pre-paginated (fixed-layout) EPUB is a known limitation and does not support page ink; it stays on the reflow path. See [highlights and notes](highlights-and-notes.md). Format-by-format details are in [supported formats](supported-formats.md).

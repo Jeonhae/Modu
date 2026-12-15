@@ -7,7 +7,8 @@ import type { FootnoteData, MediaOverlayPlayer } from '../engines/foliate-engine
 import { cn } from "../../../core/lib/utils";
 import { PageLoader } from "../../../ui";
 import { getSettingsChanges } from "../../../core/lib/design-tokens";
-import type { DocLocation, DocMetadata, TocItem, HighlightColor, Annotation, BookFormat, ReaderSettings } from "../../../core/types";
+import type { DocLocation, DocMetadata, TocItem, HighlightColor, Annotation, BookFormat, InkWidthLevel, ReaderSettings } from "../../../core/types";
+import type { ReaderAnnotationTool } from "../hooks/useReaderAnnotationController";
 
 const FORMAT_EXTENSION_MAP: Record<BookFormat, string> = {
     epub: 'epub',
@@ -77,6 +78,14 @@ interface ReaderViewportProps {
      * none. Purely a display hint — `document.<ext>` is the last resort.
      */
     filenameHint?: string;
+    /** Active annotation tool; only pen/eraser enter reflowable ink drawing mode. */
+    inkTool?: ReaderAnnotationTool;
+    inkColor?: HighlightColor;
+    inkWidth?: InkWidthLevel;
+    /** Book id or `rss:{articleId}` for annotations created by drawing. */
+    activeDocId?: string | null;
+    onInkAnnotationAdd?: (annotation: Annotation) => void;
+    onInkAnnotationRemove?: (annotation: Annotation) => void;
 }
 
 export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewportProps>(({
@@ -97,6 +106,12 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
     onHistoryChange,
     nativeFilePath,
     filenameHint,
+    inkTool = "none",
+    inkColor = "blue",
+    inkWidth = 2,
+    activeDocId = null,
+    onInkAnnotationAdd,
+    onInkAnnotationRemove,
 }, ref) => {
     
     const [navDirection, setNavDirection] = useState<'next' | 'prev' | null>(null);
@@ -214,6 +229,23 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
 
     const onHistoryChangeRef = useRef(onHistoryChange);
     onHistoryChangeRef.current = onHistoryChange;
+    const onInkAnnotationAddRef = useRef(onInkAnnotationAdd);
+    onInkAnnotationAddRef.current = onInkAnnotationAdd;
+    const onInkAnnotationRemoveRef = useRef(onInkAnnotationRemove);
+    onInkAnnotationRemoveRef.current = onInkAnnotationRemove;
+
+    useEffect(() => {
+        const engine = getEngine();
+        if (!engine) return;
+        engine.setInkDrawing({
+            tool: inkTool === "pen" || inkTool === "eraser" ? inkTool : "none",
+            color: inkColor,
+            widthLevel: inkWidth,
+            bookId: activeDocId ?? "",
+            onAdd: (annotation) => onInkAnnotationAddRef.current?.(annotation),
+            onRemove: (annotation) => onInkAnnotationRemoveRef.current?.(annotation),
+        });
+    }, [activeDocId, getEngine, inkColor, inkTool, inkWidth, isInitialized]);
 
     useEffect(() => {
         onHistoryChangeRef.current?.({ canGoBack, canGoForward });

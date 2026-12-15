@@ -1,8 +1,8 @@
 # Highlights and Notes
 
-Highlight text in six colors, attach notes, save bookmarks, mark up PDFs with a pen, and share any highlight as an image from books, PDFs and RSS articles.
+Highlight text in six colors, attach notes, save bookmarks, draw freehand in books, PDFs and RSS articles, and share any highlight as an image.
 
-Highlights, notes and bookmarks work in books, PDFs, comics and RSS articles. Everything is stored on your device. To get highlights and notes into another app from the desktop app, see [Markdown export for Obsidian and Logseq](vault-sync.md).
+Highlights, notes, bookmarks and freehand ink work in books, PDFs, comics and RSS articles. Everything is stored on your device. To get highlights and notes into another app from the desktop app, see [Markdown export for Obsidian and Logseq](vault-sync.md). Freehand ink is never exported to Markdown.
 
 ## Highlight text
 
@@ -57,24 +57,41 @@ Bookmarks mark a position. They have no text and no color. They are not written 
 ## Review a book's annotations
 
 1. In the reader, press `Ctrl+A`, or open the More options menu and choose Annotations & Notes.
-2. Switch between the Bookmarks and Highlights lists.
-3. Click an entry, or its Jump to link, to go to that spot in the book.
-4. Click the three-dot menu on an entry to choose Edit note, Share or Delete.
+2. Switch between the Bookmarks, Highlights and Ink lists.
+3. Click an entry, or its Jump to link, to go to that spot in the book. Ink entries jump to the stroke's anchored section or page without searching for placeholder text. Each Ink row shows its colour swatch, **Ink**, location, date, Jump and Delete controls; stroke thumbnails are not shown.
+4. Click the three-dot menu on a highlight entry to choose Edit note, Share or Delete. Deleting ink from the Ink tab can be undone with Undo (`Ctrl/Cmd+Z`).
+
+## Draw freehand on books and RSS articles
+
+Reflowable books (EPUB, MOBI, AZW, AZW3, FB2) and RSS articles support freehand ink. Pre-paginated (fixed-layout) EPUB is a known limitation and is not supported for page ink.
+
+1. Click the **Pen** icon button in the reader top bar. It is icon-only; its tooltip and screen-reader name are Pen. The annotation panel opens with Pen active.
+2. Choose a tool in the panel:
+   - **Pen** draws freehand lines with the mouse, a finger or a stylus.
+   - **Eraser** removes whole ink strokes touched by a click or drag. In reflowable books and RSS articles the Eraser removes ink only; text highlights and notes are not deleted by it.
+3. Choose one of six colours (yellow, green, blue, red, orange or purple) and a width (**Thin**, **Medium** or **Thick**). New ink defaults to blue and medium; the chosen colour and width are remembered across books and restarts. Larger content zoom scales strokes with the text.
+4. Drag to draw. A live preview follows the pointer, and the stroke is saved when you lift the pointer. Pressure is ignored. Strokes too short to be a mark (about 2 px) are discarded, and only one pointer draws at a time.
+5. Use **Undo** and **Redo** in the panel, or `Ctrl/Cmd+Z` and `Ctrl/Cmd+Shift+Z` / `Ctrl+Y` when focus is not in a text field. History covers drawing, erasing and deleting ink from the Ink tab for the current reading session; it survives hiding the panel and turning pages, and clears when you close the book.
+6. Click **Done**, the Pen button again, press `Escape`, or use Android back to leave drawing mode.
+
+While drawing mode is active, text selection, tap-to-turn and swipe-to-turn are suspended so drags only draw ink. The bottom progress bar and keyboard navigation remain usable and keep drawing mode active. Starting a stroke then turning the page, loading another section, resizing or rotating the window, changing zoom/layout/flow, or leaving drawing mode discards the unfinished stroke. A stroke stays clipped to the section where it began.
+
+Each stroke point is anchored to the nearby text character, or to the nearest paragraph/content block, or to the overall section position when there is no text or block. Font, zoom, margin, window size, line-wrap and paginated/scroll changes relocate the stroke with its content. Ink stays with its section when you turn pages, leave, return or reopen the book. On RSS articles the same drawing, erasing, Ink tab and undo behaviour works.
 
 ## Mark up a PDF
 
-PDFs have a tool palette in addition to text highlights.
+PDFs use the same top-bar **Pen** icon button and unified annotation panel, with Highlight and Text tools added.
 
-1. Click the tools button near the edge of the page (Open annotation tools).
+1. Click the **Pen** icon button in the top bar to open the annotation panel.
 2. Choose a tool:
    - **Highlight** highlights selected text.
    - **Pen** draws freehand lines.
    - **Text** adds a note on the page. The button tooltip reads Add note.
-   - **Eraser** removes marks.
-3. Pick a color swatch. The highlight tool and the pen each remember their own color: in pen mode the swatches set the pen color, otherwise the highlight color. The pen width is fixed.
-4. Click the tools button again (Close annotation tools) to leave drawing mode.
+   - **Eraser** removes highlights, pen strokes and text notes touched by a click or drag.
+3. Pick a colour swatch and width (**Thin**, **Medium** or **Thick**). The Highlight tool keeps its own colour; Pen and Text use the remembered ink colour (default blue, medium width).
+4. Click **Done** or press `Escape` to leave annotation tools.
 
-EPUB and other reflowable books support highlights and notes but not drawing.
+While the annotation panel is open its Prev/Next controls and page indicator remain usable without leaving drawing mode. For more detail, including rotation and export notes, see [Annotate PDFs with Highlights and a Pen](annotate-pdfs.md).
 
 ## Share a highlight as an image
 

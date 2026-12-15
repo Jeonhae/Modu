@@ -68,6 +68,12 @@ A highlight is one CFI range; the overlayer draws it as per-line rects, so a sen
 
 New PDF pen strokes are stored twice: legacy `pdfAnnotationType: "drawing"` + `drawingData` for older clients, and a versioned `ink` page payload with normalized canonical coordinates on the unrotated page. Current builds render the `ink` payload once and transform it through the page's zoom and total rotation (`viewRotation` combines the viewer rotation with the PDF's intrinsic `/Rotate`). Historical records that only have `drawingData` still render from their original layer-local points, so those legacy strokes do not follow page rotation; old clients likewise ignore the canonical `ink` payload and render the dual-written legacy points. Unsupported or incomplete `ink` payloads fall back to legacy `drawingData` when present, and malformed legacy polylines (including point holes) are skipped rather than splicing distant segments into one stroke.
 
+### Freehand ink (reflowable books)
+
+Reflowable books (EPUB, MOBI, AZW, AZW3, FB2 and synthetic RSS EPUBs) store each point as a content anchor in `annotation.ink` (`version: 1`, `kind: "reflow"`, `sectionIndex`, `color`, `widthLevel`, `points`). Points resolve in the section document's client CSS pixel space: a text-character CFI plus glyph-box offset, falling back to the nearest content-block locator plus offset, then normalized section-flow `fx`/`fy`. `location` remains the first text/block CFI (or `section:{index}`) for compatibility, and `selectedText` is the ink placeholder; `FoliateEngine` keeps ink in a dedicated map and `Overlayer` ink group, never in the text highlight map/hit-test, and renders only the loaded/visible section. Resolution is cached per annotation/section/layout generation and invalidated on section load, zoom, font/layout/flow changes, resize and rotation; unresolvable points are skipped individually, and unknown/malformed ink versions are preserved but skipped safely for rendering. Ink is excluded from text-only surfaces (`annotationsByLocation`, selection merge, Daily Review, Workbench text cards, statistics and Markdown export).
+
+### Syncing Annotations Between Engine and Panel
+
 ### Syncing Annotations Between Engine and Panel
 
 Bidirectional sync:
@@ -86,7 +92,7 @@ Annotations are exported to Markdown via `vault-sync.ts`:
 - Block quotes contain the highlighted text
 - Notes are attached below their parent highlight
 
-Only highlights and notes are exported; bookmarks are not written to the Markdown pages.
+Only text highlights and notes are exported; bookmarks and ink/freehand strokes are not written to the Markdown pages (the `"Freehand annotation"` placeholder is never exported).
 
 ## Storage Details
 
@@ -110,9 +116,9 @@ The `annotation_json` column stores the full annotation object because the annot
 |--------|-------------------|--------------|
 | Highlight placement | SVG rects in an overlay layer above the iframe | Absolutely-positioned HTML `<div>` overlay |
 | Location format | EPUB CFI | Page number + rect coordinates |
-| Drawing/underline | Not supported | Pen drawing supported (SVG); underline not supported |
+| Drawing/underline | Reflowable ink in a dedicated SVG ink group (anchored text/block/section); underline not supported | Page ink in SVG with canonical page coordinates; legacy `drawingData` rotation best-effort; underline not supported |
 | Text selection | Provided by browser in iframe | Custom text layer overlay |
-| Re-rendering on reload | Foliate auto-renders from CFI data | Rect data deserialized and re-drawn |
+| Re-rendering on reload | Foliate auto-renders highlights from CFIs and re-resolves ink anchors per layout generation | Rect/page ink data deserialized and re-drawn |
 
 ## Saving and finding notes (#170)
 
