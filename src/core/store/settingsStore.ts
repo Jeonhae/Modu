@@ -38,6 +38,8 @@ const defaultReaderSettings: ReaderSettings = {
     prefetchDistance: 1,
     enableAnimations: false,
     virtualScrolling: false,
+    inkColor: "blue",
+    inkWidth: 2,
 };
 
 const defaultVocabularySettings: VocabularySettings = {
@@ -240,7 +242,7 @@ export const useSettingsStore = create<SettingsStore>()(
         }),
         {
             name: "theorem-settings",
-            version: 15,
+            version: 16,
             storage: deferredJsonStorage,
             partialize: memoizePartialize(
                 (state) => [state.showDiscover, state.showFeeds, state.settings, state.stats, state.settingsLastModifiedAt, state.readingSetupStep, state.readingOutbox, state.rhythmOutbox],
@@ -265,6 +267,13 @@ export const useSettingsStore = create<SettingsStore>()(
                 if (version < 15) {
                     state.showDiscover = typeof state.showDiscover === "boolean" ? state.showDiscover : true;
                     state.showFeeds = typeof state.showFeeds === "boolean" ? state.showFeeds : true;
+                }
+
+                if (version < 16 && state.settings) {
+                    state.settings.readerSettings = {
+                        ...defaultReaderSettings,
+                        ...(state.settings.readerSettings || {}),
+                    };
                 }
 
                 if (version < 14) { state.readingSetupStep = 0; state.readingOutbox = {}; state.rhythmOutbox = {}; }
@@ -421,6 +430,13 @@ export const useSettingsStore = create<SettingsStore>()(
                         initReaderStyles(state.settings.readerSettings);
                     }
                     applyAppTheme(state.settings.theme, state.settings.accentColor);
+                }
+
+                if (state?.settings?.readerSettings) {
+                    state.settings.readerSettings = {
+                        ...defaultReaderSettings,
+                        ...state.settings.readerSettings,
+                    };
                 }
 
                 if (state && !state.settings.vocabulary) {
