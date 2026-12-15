@@ -267,10 +267,13 @@ Through a local relay with no direct addresses (`devices_sync_through_a_relay_al
 
 Freehand ink rides on ordinary annotation records as an additive, optional,
 versioned `ink` object; no sync protocol or schema version bump is required.
-Rust annotation groups (`annos:` and legacy `anno:` entries) store each
-annotation's raw JSON as `RawValue`, and the TypeScript annotation schema keeps
-`ink` as an opaque value with `.passthrough()`, so peers that do not understand
-ink forward the record unchanged. Records without `ink` stay valid.
+Rust book annotation groups (`annos:{bookId}:`) store each annotation's raw JSON
+verbatim as `Box<RawValue>` in the group's `annotations` map, while legacy
+single entries (`anno:{bookId}:{id}`) are stored as plain strings and are still
+preserved verbatim when read or folded into groups. The TypeScript annotation
+schema keeps `ink` as an opaque value with `.passthrough()`, so peers that do
+not understand ink forward the record unchanged. Records without `ink` stay
+valid.
 
 - Reflowable ink (`kind: "reflow"`, EPUB/MOBI/AZW/AZW3/FB2 and RSS articles)
   stores per-point content anchors: `text` (character CFI + `dx`/`dy`), `block`
@@ -282,12 +285,14 @@ ink forward the record unchanged. Records without `ink` stay valid.
   (`pageNumber = sectionIndex + 1`). A supported page `ink` payload is the
   authoritative page identity.
 - `isInkAnnotation` recognizes both the new `ink` payload and legacy PDF
-  `pdfAnnotationType: "drawing"` records. New PDF strokes dual-write the legacy
-  `drawing`, `drawingData`, `color` and `strokeWidth` fields alongside `ink`, so
-  older builds render the legacy stroke while current builds render the `ink`
-  payload once and never draw the legacy copy a second time. Unsupported or
-  incomplete `ink` payloads with legacy `drawingData` present fall back to the
-  legacy stroke.
+  `pdfAnnotationType: "drawing"` records. New PDF strokes dual-write the
+  legacy-visible note envelope (`type: "note"`, `selectedText:
+  "Freehand annotation"`, `location: "pdf:page:{pageNumber}"`, `pageNumber`,
+  `pdfAnnotationType: "drawing"`, `drawingData`, `color` and `strokeWidth`)
+  alongside `ink`, so older builds render the legacy stroke while current builds
+  render the `ink` payload once and never draw the legacy copy a second time.
+  Unsupported or incomplete `ink` payloads with legacy `drawingData` present
+  fall back to the legacy stroke.
 - Ink is a distinct category: sync stores and forwards it like any annotation,
   while text-only surfaces, text indexes and Markdown/vault export exclude ink.
 

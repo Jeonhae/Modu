@@ -2,7 +2,7 @@
 
 Theorem opens DRM-free EPUB, MOBI, AZW, AZW3, FB2, PDF, CBZ and CBR files plus RSS feeds; this page shows what works in each format and on each platform.
 
-This page describes Theorem 1.6.0. It lists exactly which files Theorem imports, what you can do in each format, and where the desktop and Android apps differ.
+This page describes Theorem's current reader behavior. It lists exactly which files Theorem imports, what you can do in each format, and where the desktop and Android apps differ.
 
 ## Which file types does Theorem open?
 
@@ -27,13 +27,13 @@ No. Only DRM-free files open. Theorem has no code that removes DRM, so books fro
 
 ## What can I do in each format?
 
-All five reflowable formats (EPUB, MOBI, AZW, AZW3 and FB2) open in the same reader, so they behave alike. Comics and PDFs use fixed pages, and PDFs have their own reader. Articles from feeds open in the reflowable reader too.
+All five reflowable formats (EPUB, MOBI, AZW, AZW3 and FB2) open in the same reader, so they behave alike. Comics and PDFs are fixed-layout; comics open in the shared reader (Paged or continuous Scroll) and PDFs have their own reader. Articles from feeds open in the reflowable reader too.
 
 | Feature | EPUB, MOBI, AZW, AZW3, FB2 | CBZ, CBR | PDF | RSS articles |
 | :--- | :--- | :--- | :--- | :--- |
 | Highlights | Yes, six colours, merged when they overlap in a chapter | Not applicable: pages are images with no text to select | Yes, with the Highlight tool; per page and not merged | Yes |
 | Notes | Yes, on any highlight | Not applicable | Text notes placed on the page, and notes on a highlight from the Annotations panel | Yes |
-| Pen and eraser | No | No | Yes | No |
+| Pen and eraser | Yes: freehand ink anchored to text, content blocks or the section, with an ink-only Eraser | Yes: page-image ink in Paged and Scroll modes, with an ink-only Eraser | Yes: freehand page ink that follows zoom and rotation; Highlight, Text and legacy Eraser tools | Yes: the same content-anchored freehand ink as reflowable books, with an ink-only Eraser |
 | Bookmarks | Yes | Yes | Yes | Yes |
 | Search inside the book | Yes: exact text, match case, whole word | Not applicable | Yes, on text the PDF contains | Yes |
 | Dictionary lookup (Define) | Yes | Not applicable | Yes, from the Copy and Define pop-up | Yes |
@@ -60,7 +60,7 @@ Settings and shortcuts for the reader are in [reading](reading.md). Highlights a
 
 ### Comic notes
 
-- Comics open page by page, with a zoom control. If the archive contains `ComicInfo.xml`, Theorem reads the title, series and issue number (the Title, Series and Number fields) from it.
+- Comics open page by page by default, with a zoom control; Reading Settings → Layout → Mode → Scroll shows a comic as one continuous vertical strip, and switching back to Paged keeps your place. If the archive contains `ComicInfo.xml`, Theorem reads the title, series and issue number (the Title, Series and Number fields) from it.
 - Because a CBR is converted at import, the copy in your library is a CBZ.
 - Read aloud, search and Define have no text to work on in comics.
 
@@ -82,9 +82,9 @@ The formats are the same on Linux, macOS, Windows and Android. The differences a
 
 ## What reaches the Markdown export?
 
-Only highlights and notes are written to your Markdown folder, one file per book. Bookmarks are not. The export runs in the desktop apps. See [Markdown export](vault-sync.md).
+Only text highlights and notes are written to your Markdown folder, one file per book. Bookmarks and freehand ink (including legacy PDF drawings) are not exported. The export runs in the desktop apps. See [Markdown export](vault-sync.md).
 
-Caution for PDFs: a pen stroke is stored as a note whose selected text is the placeholder "Freehand annotation" and which has no note text. The exporter writes every highlight and note, so a stroke is written as one quoted line with that text and no drawing. A PDF text note has its text stored as both the quoted text and the note, so it is written twice. Check your first export if you use the pen and text tools. Details are in [annotate PDFs](annotate-pdfs.md#what-is-exported-to-markdown).
+Caution for PDFs: a text note has its text stored as both the quoted text and the note, so it is written twice. Check your first export if you use the text tool. Pen strokes are never written as a "Freehand annotation" placeholder line and are not exported as images. Details are in [annotate PDFs](annotate-pdfs.md#what-is-exported-to-markdown).
 
 ## Is there anything else I should know about importing?
 
