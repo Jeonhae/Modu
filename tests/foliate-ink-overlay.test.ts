@@ -181,4 +181,89 @@ describe("Overlayer ink layer", () => {
         expect(underline.getAttribute("fill")).toBe("red");
         expect(underline.querySelectorAll("rect")).toHaveLength(1);
     });
+
+    it("paints highlights below ink and active selection above ink across addInk, selection, and redraw", () => {
+        const overlayer = makeOverlayer();
+        const group = () => overlayer.element.querySelector<SVGGElement>("[data-ink-layer]")!;
+        const highlights = () =>
+            Array.from(overlayer.element.querySelectorAll<SVGGElement>("[data-highlight]"));
+        const selection = () =>
+            overlayer.element.querySelector<SVGGElement>("[data-selection]");
+
+        const assertOrder = () => {
+            const children = Array.from(overlayer.element.children);
+            const groupIndex = children.indexOf(group());
+            expect(groupIndex).toBeGreaterThan(-1);
+            const ranges = highlights();
+            expect(ranges.length).toBeGreaterThan(0);
+            for (const range of ranges) {
+                expect(children.indexOf(range)).toBeGreaterThan(-1);
+                expect(children.indexOf(range)).toBeLessThan(groupIndex);
+            }
+            const selected = selection();
+            expect(selected).not.toBeNull();
+            expect(children.indexOf(selected!)).toBeGreaterThan(groupIndex);
+        };
+
+        overlayer.add("hl-1", rectRange({ left: 0, top: 0, right: 20, bottom: 20 }), Overlayer.highlight, { color: "yellow" });
+        overlayer.setSelection(() => [{ left: 2, top: 2, width: 10, height: 8 }], "red");
+        assertOrder();
+
+        overlayer.addInk("ink-1", [{ x: 1, y: 1 }, { x: 8, y: 8 }], "blue", 3);
+        assertOrder();
+
+        // A highlight added after ink still inserts below the ink layer.
+        overlayer.add("hl-2", rectRange({ left: 25, top: 0, right: 40, bottom: 20 }), Overlayer.highlight, { color: "green" });
+        expect(highlights()).toHaveLength(2);
+        assertOrder();
+
+        overlayer.addInk("ink-2", [{ x: 3, y: 3 }, { x: 6, y: 6 }], "red", 2);
+        overlayer.setSelection(() => [{ left: 5, top: 5, width: 4, height: 4 }], "blue");
+        assertOrder();
+
+        overlayer.redraw();
+        expect(inkPaths(overlayer)).toHaveLength(2);
+        assertOrder();
+
+        overlayer.redrawInk();
+        assertOrder();
+    });
+
+    it("paints search overlays above ink and below active selection before and after redraw", () => {
+        const overlayer = makeOverlayer();
+        const group = () => overlayer.element.querySelector<SVGGElement>("[data-ink-layer]")!;
+        const searches = () =>
+            Array.from(overlayer.element.children).filter((el) => el.getAttribute("stroke") === "orange");
+        const highlight = () => overlayer.element.querySelector<SVGGElement>("[data-highlight]")!;
+        const selection = () => overlayer.element.querySelector<SVGGElement>("[data-selection]")!;
+
+        const assertOrder = () => {
+            const children = Array.from(overlayer.element.children);
+            const groupIndex = children.indexOf(group());
+            expect(children.indexOf(highlight())).toBeGreaterThan(-1);
+            expect(children.indexOf(highlight())).toBeLessThan(groupIndex);
+            expect(searches().length).toBeGreaterThan(0);
+            for (const search of searches()) {
+                expect(children.indexOf(search)).toBeGreaterThan(groupIndex);
+            }
+            expect(children.indexOf(selection())).toBeGreaterThan(groupIndex);
+        };
+
+        overlayer.add("foliate-search:/6/2", rectRange({ left: 0, top: 0, right: 10, bottom: 10 }), Overlayer.outline, { color: "orange" });
+        overlayer.add("hl-1", rectRange({ left: 15, top: 0, right: 25, bottom: 10 }), Overlayer.highlight, { color: "yellow" });
+        overlayer.addInk("ink-1", [{ x: 1, y: 1 }, { x: 8, y: 8 }], "blue", 3);
+        overlayer.setSelection(() => [{ left: 2, top: 2, width: 10, height: 8 }], "red");
+        assertOrder();
+
+        overlayer.add("foliate-search:/6/4", rectRange({ left: 30, top: 0, right: 40, bottom: 10 }), Overlayer.outline, { color: "orange" });
+        expect(searches()).toHaveLength(2);
+        assertOrder();
+
+        overlayer.redraw();
+        expect(searches()).toHaveLength(2);
+        assertOrder();
+
+        overlayer.addInk("ink-2", [{ x: 3, y: 3 }, { x: 6, y: 6 }], "red", 2);
+        assertOrder();
+    });
 });

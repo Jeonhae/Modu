@@ -1,6 +1,10 @@
 const createSVGElement = tag =>
     document.createElementNS('http://www.w3.org/2000/svg', tag)
 
+// view.js registers search results through add() with this key prefix. Search
+// overlays paint above ink; text annotations/highlights stay below it.
+const SEARCH_PREFIX = 'foliate-search:'
+
 export class Overlayer {
     #svg = createSVGElement('svg')
     #map = new Map()
@@ -30,13 +34,18 @@ export class Overlayer {
         if (typeof range === 'function') range = range(this.#svg.getRootNode())
         const rects = range.getClientRects()
         const element = draw(rects, options)
-        this.#svg.append(element)
+        this.#insertRangeElement(key, element)
         this.#map.set(key, { range, draw, options, element, rects })
     }
     remove(key) {
         if (!this.#map.has(key)) return
         this.#svg.removeChild(this.#map.get(key).element)
         this.#map.delete(key)
+    }
+    #insertRangeElement(key, element) {
+        if (typeof key === 'string' && key.startsWith(SEARCH_PREFIX))
+            this.#svg.append(element)
+        else this.#svg.insertBefore(element, this.#inkGroup)
     }
     // Theorem: dedicated freehand-ink layer. Points are stored so redrawInk can
     // re-render the same stroke, and an optional resolver can recompute points
@@ -147,12 +156,12 @@ export class Overlayer {
     redraw() {
         this.#selection?.element?.remove()
         if (this.#selection) this.#selection.element = null
-        for (const obj of this.#map.values()) {
+        for (const [key, obj] of this.#map) {
             const { range, draw, options, element } = obj
             this.#svg.removeChild(element)
             const rects = range.getClientRects()
             const el = draw(rects, options)
-            this.#svg.append(el)
+            this.#insertRangeElement(key, el)
             obj.element = el
             obj.rects = rects
         }
