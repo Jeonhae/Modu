@@ -737,7 +737,7 @@ export class FoliateEngine {
                 : typeof detail?.section?.current === 'number'
                     ? detail.section.current
                     : -1;
-            if (this.shouldInvalidateInkForPagination(relocateSectionIndex, detail)) {
+            if (this.shouldInvalidateInkForPagination(relocateSectionIndex)) {
                 // Async font/image reflow can repaginate a section without an
                 // outer resize/setter call; relocate reports the new page
                 // count/layout metrics for the same section.
@@ -1727,12 +1727,16 @@ export class FoliateEngine {
 
     /**
      * Layout metrics exposed by the foliate paginator for the active section.
-     * Deliberately excludes page position (`page`, `fraction`, `start`) and
-     * the CFI range: page turns and scroll steps within unchanged pagination
-     * must not invalidate ink caches, while a changed page count or viewport/
-     * content size means anchors must be re-resolved.
+     * Both rendering and relocation read this single renderer-only signature,
+     * so the same layout always produces the same value regardless of which
+     * event observed it. `detail.size` is intentionally not included: the
+     * paginator derives it from the page count (`1 / (pages - 2)`) on every
+     * paged relocate, which would falsely invalidate on ordinary page turns.
+     * Page position (`page`, `fraction`, `start`) and CFI ranges are excluded
+     * for the same reason; a changed page count or viewport/content size means
+     * anchors must be re-resolved.
      */
-    private readInkPaginationSignature(detail?: any): string | null {
+    private readInkPaginationSignature(): string | null {
         const renderer = this.view?.renderer as any;
         if (!renderer || typeof renderer !== "object") return null;
         const parts: string[] = [];
@@ -1755,23 +1759,20 @@ export class FoliateEngine {
             // A renderer without a mounted view can throw from its getters.
             return null;
         }
-        if (detail && typeof detail === "object") {
-            pushRounded("detailSize", (detail as { size?: unknown }).size, 4);
-        }
         return hasMetric ? parts.join("|") : null;
     }
 
-    private rememberInkPaginationSignature(sectionIndex: number, detail?: any): void {
+    private rememberInkPaginationSignature(sectionIndex: number): void {
         if (!Number.isInteger(sectionIndex) || sectionIndex < 0) return;
-        const signature = this.readInkPaginationSignature(detail);
+        const signature = this.readInkPaginationSignature();
         if (signature !== null) {
             this.inkPaginationSignatures.set(sectionIndex, signature);
         }
     }
 
-    private shouldInvalidateInkForPagination(sectionIndex: number, detail?: any): boolean {
+    private shouldInvalidateInkForPagination(sectionIndex: number): boolean {
         if (!Number.isInteger(sectionIndex) || sectionIndex < 0) return false;
-        const signature = this.readInkPaginationSignature(detail);
+        const signature = this.readInkPaginationSignature();
         if (signature === null) return false;
         const previous = this.inkPaginationSignatures.get(sectionIndex);
         if (previous === undefined) {

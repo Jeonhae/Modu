@@ -926,9 +926,16 @@ describe("FoliateEngine ink rendering", () => {
 
         // Ordinary page turns change only the page position; the layout
         // signature is unchanged and cached anchors must not be recomputed.
+        // The real foliate paginator sends detail.size = 1/(pages - 2) on
+        // every paged relocate, so page turns include it too.
         renderer.page = 2;
         view.dispatchEvent(new CustomEvent("relocate", {
-            detail: { index: 1, reason: "page", section: { current: 1, total: 3 } },
+            detail: {
+                index: 1,
+                reason: "page",
+                section: { current: 1, total: 3 },
+                size: 1 / (5 - 2),
+            },
         }));
         expect(engine.getInkLayoutGeneration()).toBe(generationBefore);
         expect(resolveNavigation.mock.calls.length).toBe(resolutionsBefore);
@@ -936,9 +943,15 @@ describe("FoliateEngine ink rendering", () => {
 
         renderer.page = 3;
         view.dispatchEvent(new CustomEvent("relocate", {
-            detail: { index: 1, reason: "page", section: { current: 1, total: 3 } },
+            detail: {
+                index: 1,
+                reason: "page",
+                section: { current: 1, total: 3 },
+                size: 1 / (5 - 2),
+            },
         }));
         expect(engine.getInkLayoutGeneration()).toBe(generationBefore);
+        expect(resolveNavigation.mock.calls.length).toBe(resolutionsBefore);
         expect(mock.addInk.mock.calls.length).toBe(addCallsBefore);
 
         // Async reflow (fonts/images) repaginates the same section: the page
@@ -947,7 +960,12 @@ describe("FoliateEngine ink rendering", () => {
         renderer.pages = 9;
         renderer.page = 2;
         view.dispatchEvent(new CustomEvent("relocate", {
-            detail: { index: 1, reason: "anchor", section: { current: 1, total: 3 } },
+            detail: {
+                index: 1,
+                reason: "anchor",
+                section: { current: 1, total: 3 },
+                size: 1 / (9 - 2),
+            },
         }));
         expect(engine.getInkLayoutGeneration()).toBe(generationBefore + 1);
         expect(resolveNavigation.mock.calls.length).toBeGreaterThan(resolutionsBefore);
@@ -965,10 +983,16 @@ describe("FoliateEngine ink rendering", () => {
         await nextFrame();
         expect(mock.addInk.mock.calls.length).toBe(addCallsAfterReflow);
 
-        // Same new pagination followed by another page turn stays cached.
+        // Same new pagination followed by another page turn stays cached even
+        // with the new detail.size present.
         renderer.page = 4;
         view.dispatchEvent(new CustomEvent("relocate", {
-            detail: { index: 1, reason: "page", section: { current: 1, total: 3 } },
+            detail: {
+                index: 1,
+                reason: "page",
+                section: { current: 1, total: 3 },
+                size: 1 / (9 - 2),
+            },
         }));
         expect(engine.getInkLayoutGeneration()).toBe(generationBefore + 1);
         expect(mock.addInk.mock.calls.length).toBe(addCallsAfterReflow);
@@ -1003,7 +1027,12 @@ describe("FoliateEngine ink rendering", () => {
 
         renderer.start = 400;
         view.dispatchEvent(new CustomEvent("relocate", {
-            detail: { index: 1, reason: "scroll", section: { current: 1, total: 3 } },
+            detail: {
+                index: 1,
+                reason: "scroll",
+                section: { current: 1, total: 3 },
+                size: 0.0001,
+            },
         }));
         expect(engine.getInkLayoutGeneration()).toBe(generationAfterScrollSetup + 1);
         expect(mock.addInk.mock.calls.length).toBe(addCallsAfterScrollReflow);
