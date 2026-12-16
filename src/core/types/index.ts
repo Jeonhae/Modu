@@ -174,6 +174,35 @@ export interface InkSectionAnchor {
 
 export type InkPointAnchor = InkTextAnchor | InkBlockAnchor | InkSectionAnchor;
 
+export interface InkTextAnchorV2 {
+    kind: "text";
+    cfi: string;
+    dxEm: number;
+    dyEm: number;
+}
+
+export interface InkBlockAnchorV2 {
+    kind: "block";
+    locator: string;
+    dxEm: number;
+    dyEm: number;
+}
+
+export interface InkBoxAnchorV2 {
+    kind: "box";
+    locator: string;
+    fx: number;
+    fy: number;
+}
+
+export interface InkSectionAnchorV2 {
+    kind: "section";
+    fx: number;
+    fy: number;
+}
+
+export type InkPointAnchorV2 = InkTextAnchorV2 | InkBlockAnchorV2 | InkBoxAnchorV2 | InkSectionAnchorV2;
+
 export interface InkReflowPayload {
     version: 1;
     kind: "reflow";
@@ -182,6 +211,17 @@ export interface InkReflowPayload {
     sectionIndex: number;
     points: InkPointAnchor[];
 }
+
+export interface InkReflowPayloadV2 {
+    version: 2;
+    kind: "reflow";
+    color: HighlightColor;
+    widthLevel: InkWidthLevel;
+    sectionIndex: number;
+    points: InkPointAnchorV2[];
+}
+
+export type InkReflowPayloadAny = InkReflowPayload | InkReflowPayloadV2;
 
 export interface InkPagePayload {
     version: 1;
@@ -192,7 +232,7 @@ export interface InkPagePayload {
     points: Array<{ x: number; y: number }>;
 }
 
-export type InkPayload = InkReflowPayload | InkPagePayload;
+export type InkPayload = InkReflowPayload | InkReflowPayloadV2 | InkPagePayload;
 
 export interface Annotation {
     id: string;

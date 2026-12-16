@@ -218,7 +218,7 @@ export function getRenderableReflowInk(
     if (!isInkAnnotation(annotation)) return null;
     const ink = annotation.ink;
     if (ink === undefined || !isSupportedInkPayload(ink)) return null;
-    if (ink.kind !== "reflow") return null;
+    if (ink.kind !== "reflow" || ink.version !== 1) return null;
     if (!Array.isArray(ink.points) || ink.points.length < 2) return null;
     return ink;
 }

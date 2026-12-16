@@ -21,7 +21,9 @@ export function getInkLocationTarget(annotation: Annotation): InkNavigationTarge
     if (ink.kind === "page") return { kind: "page", pageNumber: ink.pageNumber };
     const first = ink.points[0];
     if (first?.kind === "text") return { kind: "cfi", cfi: first.cfi };
-    if (first?.kind === "block") return { kind: "cfi", cfi: first.locator };
+    if (first?.kind === "block" || first?.kind === "box") {
+      return { kind: "cfi", cfi: first.locator };
+    }
     return { kind: "section", sectionIndex: ink.sectionIndex };
   }
   if (annotation.pdfAnnotationType === "drawing") {

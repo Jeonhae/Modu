@@ -58,25 +58,45 @@ function isPositiveInteger(value: unknown): value is number {
   return isFiniteNumber(value) && Number.isInteger(value) && value > 0;
 }
 
-function isReflowPoint(value: unknown): boolean {
+function isReflowPointV1(value: unknown): boolean {
   if (!value || typeof value !== "object") return false;
   const point = value as Record<string, unknown>;
   if (point.kind === "text") {
-    return typeof point.cfi === "string"
-      && point.cfi.trim().length > 0
-      && isFiniteNumber(point.dx)
-      && isFiniteNumber(point.dy);
+    return typeof point.cfi === "string" && point.cfi.trim().length > 0
+      && isFiniteNumber(point.dx) && isFiniteNumber(point.dy);
   }
   if (point.kind === "block") {
-    return typeof point.locator === "string"
-      && point.locator.trim().length > 0
-      && isFiniteNumber(point.dx)
-      && isFiniteNumber(point.dy);
+    return typeof point.locator === "string" && point.locator.trim().length > 0
+      && isFiniteNumber(point.dx) && isFiniteNumber(point.dy);
   }
   if (point.kind === "section") {
     return isFiniteNumber(point.fx) && isFiniteNumber(point.fy);
   }
   return false;
+}
+
+function isReflowPointV2(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  const point = value as Record<string, unknown>;
+  if (point.kind === "text") {
+    return typeof point.cfi === "string" && point.cfi.trim().length > 0
+      && isFiniteNumber(point.dxEm) && isFiniteNumber(point.dyEm);
+  }
+  if (point.kind === "block" || point.kind === "box") {
+    return typeof point.locator === "string" && point.locator.trim().length > 0
+      && (point.kind === "box"
+        ? isFiniteNumber(point.fx) && isFiniteNumber(point.fy)
+        : isFiniteNumber(point.dxEm) && isFiniteNumber(point.dyEm));
+  }
+  if (point.kind === "section") {
+    return isFiniteNumber(point.fx) && isFiniteNumber(point.fy);
+  }
+  return false;
+}
+
+function isInkPalette(value: unknown): boolean {
+  return value === "yellow" || value === "green" || value === "blue"
+    || value === "red" || value === "orange" || value === "purple";
 }
 
 function isPagePoint(value: unknown): boolean {
@@ -88,16 +108,19 @@ function isPagePoint(value: unknown): boolean {
 export function isSupportedInkPayload(value: unknown): value is InkPayload {
   if (!value || typeof value !== "object") return false;
   const payload = value as Record<string, unknown>;
-  if (payload.version !== 1) return false;
+  if (payload.version !== 1 && payload.version !== 2) return false;
   if (payload.kind !== "reflow" && payload.kind !== "page") return false;
-  if (payload.color !== "yellow" && payload.color !== "green" && payload.color !== "blue"
-    && payload.color !== "red" && payload.color !== "orange" && payload.color !== "purple") return false;
+  if (!isInkPalette(payload.color)) return false;
   if (payload.widthLevel !== 1 && payload.widthLevel !== 2 && payload.widthLevel !== 3) return false;
   if (!Array.isArray(payload.points)) return false;
   if (payload.kind === "page") {
-    return isPositiveInteger(payload.pageNumber) && payload.points.every(isPagePoint);
+    return payload.version === 1 && isPositiveInteger(payload.pageNumber)
+      && payload.points.every(isPagePoint);
   }
-  return isNonNegativeInteger(payload.sectionIndex) && payload.points.every(isReflowPoint);
+  if (!isNonNegativeInteger(payload.sectionIndex)) return false;
+  return payload.version === 2
+    ? payload.points.every(isReflowPointV2)
+    : payload.points.every(isReflowPointV1);
 }
 
 export function getInkColor(

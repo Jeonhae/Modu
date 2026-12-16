@@ -202,4 +202,18 @@ describe("dedicated ink navigation", () => {
       } as never),
     ).toEqual({ kind: "unknown" });
   });
+
+  it("navigates v2 box/text/block/section anchors without degrading box to section", async () => {
+    const { getInkLocationTarget: target } = await import("../src/core/lib/ink-navigation");
+    const v2Base = {
+      version: 2 as const, kind: "reflow" as const, color: "blue" as const,
+      widthLevel: 2 as const, sectionIndex: 4,
+    };
+    expect(target({ ...base, ink: { ...v2Base, points: [{ kind: "box", locator: "media-cfi", fx: 0.5, fy: 0.5 }] } } as never))
+      .toEqual({ kind: "cfi", cfi: "media-cfi" });
+    expect(target({ ...base, ink: { ...v2Base, points: [{ kind: "text", cfi: "text-cfi", dxEm: 0, dyEm: 0 }] } } as never))
+      .toEqual({ kind: "cfi", cfi: "text-cfi" });
+    expect(target({ ...base, ink: { ...v2Base, points: [{ kind: "section", fx: 1.2, fy: 0.4 }] } } as never))
+      .toEqual({ kind: "section", sectionIndex: 4 });
+  });
 });

@@ -107,4 +107,27 @@ describe("ink annotation model", () => {
     expect(getInkColor({ pdfAnnotationType: "drawing", color: "red" })).toBe("red");
     expect(getInkWidthLevel({ pdfAnnotationType: "drawing", strokeWidth: 4 })).toBe(3);
   });
+
+  it("accepts v2 reflow anchors and keeps v1/unknown behavior", async () => {
+    const { isSupportedInkPayload: supported } = await import("../src/core/lib/ink-annotation");
+    const v2 = {
+      version: 2 as const,
+      kind: "reflow" as const,
+      color: "blue" as const,
+      widthLevel: 2 as const,
+      sectionIndex: 1,
+      points: [
+        { kind: "text" as const, cfi: "cfi-t", dxEm: 0.5, dyEm: -0.25 },
+        { kind: "block" as const, locator: "block-1", dxEm: 1.25, dyEm: 0.5 },
+        { kind: "box" as const, locator: "media-1", fx: -0.1, fy: 1.2 },
+        { kind: "section" as const, fx: 1.3, fy: -0.2 },
+      ],
+    };
+    expect(supported(v2)).toBe(true);
+    expect(supported({ ...v2, points: [{ kind: "text", cfi: "c", dxEm: 1 }] })).toBe(false);
+    expect(supported({ ...v2, kind: "page", pageNumber: 1 })).toBe(false);
+    expect(supported({ ...v2, version: 3 })).toBe(false);
+    expect(supported({ ...reflowInk, points: [{ kind: "box", locator: "m", fx: Infinity, fy: 0 }] })).toBe(false);
+    expect(supported({ ...reflowInk, points: [{ kind: "section", fx: 1.3, fy: 0.2 }] })).toBe(true);
+  });
 });

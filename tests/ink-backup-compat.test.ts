@@ -98,4 +98,25 @@ describe("ink sync and backup compatibility", () => {
     expect(restored[1].ink).toEqual(pageInk);
     expect(restored[1].futureAnnotationField).toEqual({ kept: true });
   });
+
+  it("round-trips v2 reflow ink verbatim with v1 and unknown payloads", async () => {
+    const v2 = {
+      ...oldRecord,
+      id: "v2",
+      type: "note",
+      location: "epubcfi(/6/2!/4/2,/1:0,/1:1)",
+      ink: {
+        version: 2, kind: "reflow", color: "blue", widthLevel: 2, sectionIndex: 0,
+        points: [
+          { kind: "text", cfi: "epubcfi(/6/2!/4/2,/1:0,/1:1)", dxEm: 0.44, dyEm: -0.33 },
+          { kind: "box", locator: "epubcfi(/6/2!/4/4)", fx: 1.2, fy: 0.5 },
+        ],
+      },
+    };
+    const stored = JSON.stringify([oldRecord, newInkRecord, v2, { ...oldRecord, id: "v3", ink: { version: 3, kind: "reflow" } }]);
+    const restored = validateSyncDomain("annotations", stored) as Array<Record<string, unknown>>;
+    expect(restored[2].ink).toEqual(v2.ink);
+    expect(restored[3].ink).toEqual({ version: 3, kind: "reflow" });
+    expect(AnnotationSchema.parse(v2).ink).toEqual(v2.ink);
+  });
 });
