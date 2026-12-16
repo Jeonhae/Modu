@@ -25,12 +25,15 @@ import {
 import { getInkLocationTarget } from '../../../core/lib/ink-navigation';
 import {
     computeInkOverlayOffset,
-    DEFAULT_INK_FONT_SIZE,
     getComicDisplayScale,
     inkOverlayContextFor,
-    inkRenderScale,
     type ComicPageSurface,
 } from './foliate-ink-core';
+import {
+    DEFAULT_READER_FONT_SIZE,
+    formatEffectiveFontSizePx,
+    resolveEffectiveReaderFontSize,
+} from '../lib/reader-typography';
 import {
     comicPointToPage,
     pagePointToComic,
@@ -324,11 +327,13 @@ export class FoliateEngine {
             root.style.removeProperty('font-size');
             
             const currentSettings = getCurrentReaderSettings();
-            const baseFontSize = currentSettings?.fontSize ?? DEFAULT_INK_FONT_SIZE;
-            const effectiveFontSize = baseFontSize * this.zoom_level;
-            
+            const effectiveFontSize = resolveEffectiveReaderFontSize(
+                currentSettings?.fontSize,
+                this.zoom_level,
+            );
+
             root.style.setProperty('--reader-zoom', String(this.zoom_level));
-            root.style.setProperty('font-size', `${effectiveFontSize}px`, 'important');
+            root.style.setProperty('font-size', formatEffectiveFontSizePx(effectiveFontSize), 'important');
         }
     }
 
@@ -1192,11 +1197,14 @@ export class FoliateEngine {
     }
 
     private getScrollDistance(): number {
-        
         const currentSettings = getCurrentReaderSettings();
-        if (!currentSettings) return 48; 
-        
-        return currentSettings.fontSize * currentSettings.lineHeight * 3;
+        if (!currentSettings) return 48;
+
+        const effectiveFontSize = resolveEffectiveReaderFontSize(
+            currentSettings.fontSize,
+            this.zoom_level,
+        );
+        return effectiveFontSize * currentSettings.lineHeight * 3;
     }
 
     async goLeft(): Promise<void> {
@@ -1305,10 +1313,11 @@ export class FoliateEngine {
                 } else {
                     const currentZoom = root.style.getPropertyValue('--reader-zoom');
                     const currentSettings = getCurrentReaderSettings();
-                    const expectedBaseFontSize = currentSettings?.fontSize ?? DEFAULT_INK_FONT_SIZE;
-                    const expectedFontSizeStr = `${expectedBaseFontSize * this.zoom_level}px`;
+                    const expectedFontSizeStr = formatEffectiveFontSizePx(
+                        resolveEffectiveReaderFontSize(currentSettings?.fontSize, this.zoom_level),
+                    );
                     const currentFontSize = root.style.getPropertyValue('font-size');
-                    
+
                     if (currentZoom !== String(this.zoom_level) || currentFontSize !== expectedFontSizeStr) {
                         this.applyZoomToDocument(doc);
                     }
@@ -1883,7 +1892,11 @@ export class FoliateEngine {
 
     private getInkRenderScale(): number {
         const currentSettings = getCurrentReaderSettings();
-        return inkRenderScale(this.zoom_level, currentSettings?.fontSize ?? DEFAULT_INK_FONT_SIZE);
+        const effectiveFontSize = resolveEffectiveReaderFontSize(
+            currentSettings?.fontSize,
+            this.zoom_level,
+        );
+        return effectiveFontSize / DEFAULT_READER_FONT_SIZE;
     }
 
     private renderInkForSection(sectionIndex: number, force = false): void {

@@ -30,6 +30,7 @@ import {
 import { clampComicPagePoint, type Point, type Rect } from "../lib/comic-ink-coordinates";
 import { isValidReflowV2Anchor, quantizeReflowV2Anchor } from "../lib/reflow-ink-v2";
 import { quantize, strokeWidthForLevel } from "../lib/ink-stroke";
+import { DEFAULT_READER_FONT_SIZE, resolveEffectiveReaderFontSize } from "../lib/reader-typography";
 
 /**
  * App-owned pure helpers for reflowable ink on the Foliate engine.
@@ -48,7 +49,7 @@ import { quantize, strokeWidthForLevel } from "../lib/ink-stroke";
  */
 
 /** Default reader body font size; width levels scale relative to this. */
-export const DEFAULT_INK_FONT_SIZE = 18;
+export const DEFAULT_INK_FONT_SIZE = DEFAULT_READER_FONT_SIZE;
 export const INK_PREVIEW_KEY = "__theorem_ink_preview__";
 export const DEFAULT_ERASER_TOLERANCE = 4;
 
@@ -180,9 +181,7 @@ export function formatInkColor(color: HighlightColor | string | null | undefined
  * zoom and the font-size scale relative to the default reader body font.
  */
 export function inkRenderScale(zoomLevel: number | null | undefined, fontSize?: number | null): number {
-    const zoom = isFiniteNumber(zoomLevel) && zoomLevel > 0 ? zoomLevel : 1;
-    const font = isFiniteNumber(fontSize) && fontSize > 0 ? fontSize : DEFAULT_INK_FONT_SIZE;
-    return zoom * (font / DEFAULT_INK_FONT_SIZE);
+    return resolveEffectiveReaderFontSize(fontSize, zoomLevel) / DEFAULT_INK_FONT_SIZE;
 }
 
 export function formatInkWidth(widthLevel: InkWidthLevel, scale: number): number {
