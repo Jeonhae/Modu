@@ -431,6 +431,101 @@ describe("Foliate paginator geometric view scale", () => {
         }
     });
 
+    it("keeps paged and scrolled extents logical across 50/100/150/200 percent scales", async () => {
+        const paged = createOpenPaginator([{ load: async () => "about:blank" }]);
+        const scrolled = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            scrolled.setAttribute("flow", "scrolled");
+            const pagedLoaded = await loadSection(paged, 0);
+            const scrolledLoaded = await loadSection(scrolled, 0);
+            const pagedRefs = stageElements(pagedLoaded.frame);
+            const scrolledRefs = stageElements(scrolledLoaded.frame);
+            for (const container of [pagedRefs.container, scrolledRefs.container]) {
+                mockContainerGeometry(container, {
+                    width: 400,
+                    height: 600,
+                    clientWidth: 400,
+                    clientHeight: 600,
+                    offsetWidth: 400,
+                    offsetHeight: 600,
+                });
+            }
+            mockViewGeometry(pagedRefs.viewElement, 3000, 900);
+            mockViewGeometry(scrolledRefs.viewElement, 400, 1800);
+            await paged.scrollToAnchor(0);
+            await scrolled.scrollToAnchor(0);
+            const cases = [
+                { value: "0.5", scale: 0.5, pagedPages: 15 },
+                { value: "1", scale: 1, pagedPages: 8 },
+                { value: "1.5", scale: 1.5, pagedPages: 5 },
+                { value: "2", scale: 2, pagedPages: 4 },
+            ];
+            for (const { value, scale, pagedPages } of cases) {
+                paged.setAttribute("view-scale", value);
+                expect(paged.viewScale).toBe(scale);
+                expect(paged.viewScaleTransform).toBe(scale === 1 ? "none" : `scale(${scale})`);
+                expect(paged.stageMetrics).toMatchObject({
+                    width: 400,
+                    height: 600,
+                    scale,
+                    maxPanX: Math.max(0, 400 * scale - 400),
+                    maxPanY: Math.max(0, 600 * scale - 600),
+                });
+                expect(paged.size).toBe(400);
+                expect(paged.viewSize).toBeCloseTo(3000 / scale, 6);
+                expect(paged.pages).toBe(pagedPages);
+                expect(paged.start).toBe(400);
+                expect(paged.end).toBe(800);
+
+                scrolled.setAttribute("view-scale", value);
+                expect(scrolled.viewScale).toBe(scale);
+                expect(scrolled.viewScaleTransform).toBe(scale === 1 ? "none" : `scale(${scale})`);
+                expect(scrolled.stageMetrics).toMatchObject({
+                    width: 400,
+                    height: 600,
+                    scale,
+                    maxPanX: Math.max(0, 400 * scale - 400),
+                    maxPanY: Math.max(0, 600 * scale - 600),
+                });
+                expect(scrolled.size).toBe(600);
+                expect(scrolled.viewSize).toBeCloseTo(1800 / scale, 6);
+                expect(scrolled.start).toBe(0);
+                expect(scrolled.end).toBe(600);
+            }
+        } finally {
+            destroyPaginator(paged);
+            destroyPaginator(scrolled);
+        }
+    });
+
+    it("applies a pre-set view-scale to the stage before the first section loads", async () => {
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            paginator.setAttribute("view-scale", "1.5");
+            const go = paginator.goTo({ index: 0 });
+            let frame: HTMLIFrameElement | undefined;
+            for (let attempt = 0; attempt < 20; attempt++) {
+                await new Promise((resolve) => setTimeout(resolve, 0));
+                const currentDoc = paginator.getContents()[0]?.doc as Document | undefined;
+                const candidate = currentDoc?.defaultView?.frameElement as HTMLIFrameElement | null | undefined;
+                if (candidate && candidate.tagName === "IFRAME") {
+                    frame = candidate;
+                    break;
+                }
+            }
+            if (!frame) throw new Error("section view frame was not created");
+            const refs = stageElements(frame);
+            expect(refs.scaleStage.style.transform).toBe("scale(1.5)");
+            expect(refs.scaleStage.style.willChange).toBe("transform");
+            expect(refs.viewElement.parentElement).toBe(refs.panStage);
+            frame.dispatchEvent(new Event("load"));
+            await go;
+            expect(stageElements(frame).scaleStage.style.transform).toBe("scale(1.5)");
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
     it("converts scrolled logical offsets to scaled visual scroll positions", async () => {
         const paginator = createOpenPaginator([
             { load: async () => "about:blank" },

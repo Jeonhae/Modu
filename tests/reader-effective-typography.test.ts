@@ -711,6 +711,7 @@ describe("base reader typography engine integration", () => {
             const generation = engine.getInkLayoutGeneration();
             engine.setZoomLevel(2);
             expect(engine.getInkLayoutGeneration()).toBe(generation);
+            expect(engine.getViewScale()).toBe(2);
             expect((engine as unknown as { getInkRenderScale(): number }).getInkRenderScale()).toBe(1);
             expect(doc.documentElement.style.getPropertyValue("font-size")).toBe("18px");
 
@@ -718,6 +719,34 @@ describe("base reader typography engine integration", () => {
             expect((engine as unknown as { getInkRenderScale(): number }).getInkRenderScale()).toBe(2);
             expect(doc.documentElement.style.getPropertyValue("font-size")).toBe("36px");
             expect(engine.getInkLayoutGeneration()).toBeGreaterThan(generation);
+        } finally {
+            engine.destroy();
+        }
+    });
+
+    it("keeps getViewScale finite for zero, NaN, and fixed-layout zoom inputs", () => {
+        const { engine, renderer } = makeEngine(baseSettings);
+        try {
+            engine.setZoomLevel(0);
+            expect(engine.getViewScale()).toBe(1);
+            expect(Number.isFinite(engine.getViewScale())).toBe(true);
+
+            engine.setZoomLevel(Number.NaN);
+            expect(engine.getViewScale()).toBe(1);
+            expect(Number.isFinite(engine.getViewScale())).toBe(true);
+
+            engine.setZoomLevel(Number.POSITIVE_INFINITY);
+            expect(engine.getViewScale()).toBe(4);
+            expect(Number.isFinite(engine.getViewScale())).toBe(true);
+
+            renderer.setAttribute.mockClear();
+            (engine as unknown as { isFixedLayoutFormat: boolean }).isFixedLayoutFormat = true;
+            for (const zoom of [0, Number.NaN, 0.5, 1, 1.5, 2]) {
+                engine.setZoomLevel(zoom);
+                expect(engine.getViewScale()).toBe(1);
+                expect(Number.isFinite(engine.getViewScale())).toBe(true);
+            }
+            expect(renderer.setAttribute.mock.calls.some(([name]) => name === "view-scale")).toBe(false);
         } finally {
             engine.destroy();
         }

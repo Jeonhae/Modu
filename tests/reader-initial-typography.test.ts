@@ -20,6 +20,7 @@ interface FakeFoliateViewShape {
         getContents: () => Array<{ index: number; doc: Document; overlayer: unknown }>;
         render: ReturnType<typeof vi.fn>;
     };
+    goTo: ReturnType<typeof vi.fn>;
 }
 
 const mockState = vi.hoisted(() => ({
@@ -236,10 +237,12 @@ describe("initial open effective typography", () => {
             layout: "auto" as const,
             fontSize: 24,
             zoom: 150,
-            expectedFontSize: 36,
+            expectedFontSize: 24,
             expectedFlowAttribute: "paginated",
-            expectedMeasureCap: "1440px",
+            expectedMeasureCap: "960px",
             expectedColumns: "2",
+            expectedViewScale: "1.5",
+            expectedInkWidth: 3 * 1.3333,
         },
         {
             name: "scroll",
@@ -247,10 +250,12 @@ describe("initial open effective typography", () => {
             layout: "single" as const,
             fontSize: 18,
             zoom: 150,
-            expectedFontSize: 27,
+            expectedFontSize: 18,
             expectedFlowAttribute: "scrolled",
-            expectedMeasureCap: "1080px",
+            expectedMeasureCap: "720px",
             expectedColumns: "1",
+            expectedViewScale: "1.5",
+            expectedInkWidth: 3,
         },
     ])("applies effective typography and measure cap during initial $name open", async ({
         name,
@@ -262,6 +267,8 @@ describe("initial open effective typography", () => {
         expectedFlowAttribute,
         expectedMeasureCap,
         expectedColumns,
+        expectedViewScale,
+        expectedInkWidth,
     }) => {
         const { FoliateEngine } = await import("../src/features/reader/engines/foliate-engine");
         const originalSettings = getCurrentReaderSettings();
@@ -315,6 +322,7 @@ describe("initial open effective typography", () => {
             expect(view!.attributes.get("flow")).toBe(expectedFlowAttribute);
             expect(view!.attributes.get("max-inline-size")).toBe(expectedMeasureCap);
             expect(view!.attributes.get("max-column-count")).toBe(expectedColumns);
+            expect(view!.attributes.get("view-scale")).toBe(expectedViewScale);
 
             const p = doc.querySelector("p") as HTMLElement;
             const img = doc.querySelector("img") as HTMLElement;
@@ -333,8 +341,78 @@ describe("initial open effective typography", () => {
                 "initial-v2-mixed",
                 mixedV2PointsForFont(expectedFontSize),
                 expect.any(String),
-                3 * (expectedFontSize / 18),
+                expectedInkWidth,
             );
+        } finally {
+            engine.destroy();
+            useSettingsStore.setState(originalState);
+            applyReaderStyles(originalSettings ?? baseSettings);
+        }
+    });
+
+    it.each([
+        {
+            name: "missing",
+            initialLocation: undefined,
+            expectedGoTo: [{ index: 0, fraction: 0 }],
+        },
+        {
+            name: "invalid",
+            initialLocation: "not-a-valid-cfi",
+            expectedGoTo: ["not-a-valid-cfi", { index: 0, fraction: 0 }],
+        },
+    ])("opens at the start with view-scale at zoom 150 when the saved location is $name", async ({
+        name,
+        initialLocation,
+        expectedGoTo,
+    }) => {
+        const { FoliateEngine } = await import("../src/features/reader/engines/foliate-engine");
+        const originalSettings = getCurrentReaderSettings();
+        const originalState = useSettingsStore.getState();
+        const rawSettings: ReaderSettings = {
+            ...baseSettings,
+            flow: "paged",
+            layout: "auto",
+            fontSize: 18,
+            zoom: 150,
+        };
+        useSettingsStore.setState({
+            settings: { ...originalState.settings, readerSettings: rawSettings },
+        });
+        applyReaderStyles(rawSettings);
+
+        const animationFrames = installAnimationFrameQueue();
+        vi.spyOn(window, "getComputedStyle").mockImplementation((element: Element) => {
+            const ownerRoot = element?.ownerDocument?.documentElement;
+            const cssFontSize = ownerRoot?.style.getPropertyValue("font-size") || "18px";
+            return { fontSize: cssFontSize, getPropertyValue: () => "" } as unknown as CSSStyleDeclaration;
+        });
+
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const engine = new FoliateEngine({});
+        try {
+            await engine.init(container);
+            await engine.open(
+                new Uint8Array(64).buffer,
+                `initial-${name}-location.epub`,
+                initialLocation,
+                "auto",
+                undefined,
+                "paged",
+                150,
+                10,
+                "epub",
+            );
+            animationFrames.flush();
+
+            const view = mockState.views.at(-1);
+            expect(view).toBeDefined();
+            expect(view!.doc.documentElement.style.getPropertyValue("font-size")).toBe("18px");
+            expect(view!.attributes.get("flow")).toBe("paginated");
+            expect(view!.attributes.get("max-inline-size")).toBe("720px");
+            expect(view!.attributes.get("view-scale")).toBe("1.5");
+            expect(view!.goTo.mock.calls).toEqual(expectedGoTo.map((target) => [target]));
         } finally {
             engine.destroy();
             useSettingsStore.setState(originalState);
