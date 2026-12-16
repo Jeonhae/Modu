@@ -495,6 +495,8 @@ export class Paginator extends HTMLElement {
     #viewScale = 1
     #panX = 0
     #panY = 0
+    #wheelDoc = null
+    #wheelBound = e => this.#onWheel(e)
     
     #selectionActiveUntil = 0
     
@@ -556,6 +558,8 @@ export class Paginator extends HTMLElement {
         #container {
             grid-column: 2 / 5;
             grid-row: 2;
+            /* Anchor the overlay pan scrollbars to the clipped paged viewport. */
+            position: relative;
             /* clip (not hidden) makes #container a non-scroll container:
              * scrollLeft/scrollTop become inert, so Android WebView's
              * OS-level auto-scroll during native text selection can no
@@ -667,7 +671,7 @@ export class Paginator extends HTMLElement {
         this.#panBarY = this.#root.getElementById('pan-scrollbar-y')
         this.#bindPanScrollbar(this.#panBarX, 'x')
         this.#bindPanScrollbar(this.#panBarY, 'y')
-        this.#container.addEventListener('wheel', this.#onWheel.bind(this), { passive: false })
+        this.#container.addEventListener('wheel', this.#wheelBound, { passive: false })
         this.#header = this.#root.getElementById('header')
         this.#footer = this.#root.getElementById('footer')
         this.#applyViewScale()
@@ -691,6 +695,7 @@ export class Paginator extends HTMLElement {
             doc.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
             doc.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)
             doc.addEventListener('touchend', this.#onTouchEnd.bind(this))
+            this.#attachWheelDoc(doc)
         })
 
         this.addEventListener('relocate', ({ detail }) => {
@@ -844,6 +849,7 @@ export class Paginator extends HTMLElement {
     }
     #createView() {
         if (this.#view) {
+            this.#detachWheelDoc()
             this.#view.destroy()
             if (this.#view.element.parentNode === this.#panStage)
                 this.#panStage.removeChild(this.#view.element)
@@ -1083,6 +1089,23 @@ export class Paginator extends HTMLElement {
         }
         this.#updatePanScrollbars()
     }
+    #panScrollbarGeometry(axis) {
+        const metrics = this.stageMetrics
+        const overflow = axis === 'x' ? metrics.maxPanX : metrics.maxPanY
+        const bar = axis === 'x' ? this.#panBarX : this.#panBarY
+        const fallback = Math.max(1, axis === 'x'
+            ? finitePositive(this.#container?.clientWidth, 1)
+            : finitePositive(this.#container?.clientHeight, 1))
+        const rendered = axis === 'x' ? bar?.clientWidth : bar?.clientHeight
+        const span = Math.max(1, finitePositive(rendered, fallback))
+        const thumb = overflow > 0
+            ? Math.min(span, Math.max(24, span * (span / (span + overflow))))
+            : span
+        const track = Math.max(1, span - thumb)
+        const pan = axis === 'x' ? metrics.panX : metrics.panY
+        const ratio = overflow > 0 ? clampPan(pan, overflow) / overflow : 0
+        return { overflow, span, thumb, track, ratio }
+    }
     #updatePanScrollbars() {
         if (!this.#panBarX || !this.#panBarY) return
         const metrics = this.stageMetrics
@@ -1091,47 +1114,73 @@ export class Paginator extends HTMLElement {
         this.#panBarX.hidden = !showX
         this.#panBarY.hidden = !showY
         if (showX) {
-            const client = Math.max(1, this.#container.clientWidth)
-            const thumb = Math.max(24, client * (client / (client + metrics.maxPanX)))
-            const track = Math.max(1, client - thumb)
-            const ratio = metrics.maxPanX > 0 ? metrics.panX / metrics.maxPanX : 0
+            const { thumb, track, ratio } = this.#panScrollbarGeometry('x')
             this.#panBarX.firstElementChild.style.width = `${thumb}px`
             this.#panBarX.firstElementChild.style.transform = `translateX(${ratio * track}px)`
         }
         if (showY) {
-            const client = Math.max(1, this.#container.clientHeight)
-            const thumb = Math.max(24, client * (client / (client + metrics.maxPanY)))
-            const track = Math.max(1, client - thumb)
-            const ratio = metrics.maxPanY > 0 ? metrics.panY / metrics.maxPanY : 0
+            const { thumb, track, ratio } = this.#panScrollbarGeometry('y')
             this.#panBarY.firstElementChild.style.height = `${thumb}px`
             this.#panBarY.firstElementChild.style.transform = `translateY(${ratio * track}px)`
         }
     }
+    #attachWheelDoc(doc) {
+        if (!doc || this.#wheelDoc === doc) return
+        this.#detachWheelDoc()
+        this.#wheelDoc = doc
+        doc.addEventListener('wheel', this.#wheelBound, { passive: false })
+    }
+    #detachWheelDoc() {
+        if (!this.#wheelDoc) return
+        try {
+            this.#wheelDoc.removeEventListener('wheel', this.#wheelBound, { passive: false })
+        } catch { /* ignore detached documents */ }
+        this.#wheelDoc = null
+    }
+    // Paged pan offsets and pan inputs use visual viewport axes (x right,
+    // y down) from the scaled stage origin for every writing direction. That
+    // keeps wheel, drag and scrollbar mapping consistent while all four page
+    // corners remain reachable through the same x/y stage bounds.
     #bindPanScrollbar(bar, axis) {
         if (!bar) return
         let drag = null
         bar.addEventListener('pointerdown', e => {
+            const geometry = this.#panScrollbarGeometry(axis)
             const metrics = this.stageMetrics
-            const max = axis === 'x' ? metrics.maxPanX : metrics.maxPanY
-            const span = axis === 'x' ? bar.clientWidth : bar.clientHeight
-            const thumb = axis === 'x' ? bar.firstElementChild.offsetWidth : bar.firstElementChild.offsetHeight
-            drag = { pointerId: e.pointerId, start: axis === 'x' ? metrics.panX : metrics.panY, max, track: Math.max(1, span - thumb) }
-            bar.setPointerCapture?.(e.pointerId)
+            const startX = finiteNumber(e.clientX, 0)
+            const startY = finiteNumber(e.clientY, 0)
+            drag = {
+                pointerId: e.pointerId,
+                startClientX: startX,
+                startClientY: startY,
+                start: axis === 'x' ? metrics.panX : metrics.panY,
+                max: geometry.overflow,
+                track: geometry.track,
+            }
+            try { bar.setPointerCapture?.(e.pointerId) } catch { /* pointer may be inactive */ }
             e.preventDefault()
             e.stopPropagation()
         })
         bar.addEventListener('pointermove', e => {
             if (!drag || e.pointerId !== drag.pointerId || drag.max <= 0) return
-            const delta = axis === 'x' ? e.movementX : e.movementY
+            const client = axis === 'x'
+                ? finiteNumber(e.clientX, drag.startClientX)
+                : finiteNumber(e.clientY, drag.startClientY)
+            const delta = client - (axis === 'x' ? drag.startClientX : drag.startClientY)
             const next = drag.start + (delta / drag.track) * drag.max
             if (axis === 'x') this.setStagePan(next, this.#panY)
             else this.setStagePan(this.#panX, next)
         })
         const end = e => {
-            if (drag && (e?.pointerId == null || e.pointerId === drag.pointerId)) drag = null
+            if (!drag) return
+            if (e?.pointerId != null && e.pointerId !== drag.pointerId) return
+            const pointerId = drag.pointerId
+            drag = null
+            try { bar.releasePointerCapture?.(pointerId) } catch { /* capture may already be lost */ }
         }
         bar.addEventListener('pointerup', end)
         bar.addEventListener('pointercancel', end)
+        bar.addEventListener('lostpointercapture', end)
     }
     #onWheel(e) {
         if (this.scrolled || this.#viewScale <= 1) return
@@ -1387,7 +1436,7 @@ export class Paginator extends HTMLElement {
                 ? ({ top, bottom }) => ({ left: top, right: bottom })
                 : f => f
     }
-    async #scrollToRect(rect, reason) {
+    async #scrollToRect(rect, reason, preservePan = false) {
         if (!rect) return
         if (this.scrolled) {
             if (!(this.viewSize > 0)) return this.#scrollTo(0, reason)
@@ -1400,7 +1449,7 @@ export class Paginator extends HTMLElement {
         const rawPage = Math.floor(offset / (this.size || 1)) + (this.#rtl ? -1 : 1)
         const maxPage = Math.max(1, this.pages > 2 ? this.pages - 2 : 1)
         const targetPage = Math.max(1, Math.min(rawPage, maxPage))
-        return this.#scrollToPage(targetPage, reason)
+        return this.#scrollToPage(targetPage, reason, undefined, !preservePan)
     }
     async #scrollTo(offset, reason, smooth) {
         const { size } = this
@@ -1439,8 +1488,8 @@ export class Paginator extends HTMLElement {
             this.#afterScroll(reason)
         }
     }
-    async #scrollToPage(page, reason, smooth) {
-        if (reason === 'page' || reason === 'snap') this.resetStagePan()
+    async #scrollToPage(page, reason, smooth, resetPan = true) {
+        if (resetPan) this.resetStagePan()
         const safePage = finiteNumber(page, 1)
         const offset = this.size * (this.#rtl ? -safePage : safePage)
         return this.#scrollTo(offset, reason, smooth)
@@ -1448,7 +1497,7 @@ export class Paginator extends HTMLElement {
     async scrollToAnchor(anchor, select) {
         return this.#scrollToAnchor(anchor, select ? 'selection' : 'navigation')
     }
-    async #scrollToAnchor(anchor, reason = 'anchor') {
+    async #scrollToAnchor(anchor, reason = 'anchor', preservePan = reason === 'anchor') {
         if (typeof anchor === 'function') this.#anchor = anchor
         else if (typeof this.#anchor !== 'function') this.#anchor = anchor
         const resolvedAnchor = typeof anchor === 'function' && this.#view?.document
@@ -1463,12 +1512,14 @@ export class Paginator extends HTMLElement {
             }
             const { pages } = this
             if (!pages || pages < 3) {
-                await this.#scrollToPage(1, reason)
+                await this.#scrollToPage(1, reason, undefined, !preservePan)
                 return
             }
             const textPages = pages - 2
             const newPage = textPages > 1 ? Math.round(resolvedAnchor * (textPages - 1)) : 0
-            await this.#scrollToPage(Math.max(1, Math.min(newPage + 1, pages - 2)), reason)
+            await this.#scrollToPage(
+                Math.max(1, Math.min(newPage + 1, pages - 2)),
+                reason, undefined, !preservePan)
             return
         }
 
@@ -1492,12 +1543,12 @@ export class Paginator extends HTMLElement {
                 }
             }
             if (rect) {
-                await this.#scrollToRect(rect, reason)
+                await this.#scrollToRect(rect, reason, preservePan)
                 return
             }
         }
         // Fallback for unmeasurable range/element anchor: show first page of section
-        await this.#scrollToPage(1, reason)
+        await this.#scrollToPage(1, reason, undefined, !preservePan)
     }
     #getVisibleRange() {
         const doc = this.#view?.document
@@ -1588,7 +1639,14 @@ export class Paginator extends HTMLElement {
             console.warn('[foliate] could not resolve anchor; showing section start', err)
             resolvedAnchor = 0
         }
-        await this.scrollToAnchor(resolvedAnchor, select)
+        // A bare section replacement (no explicit anchor) preserves the live
+        // scale/pan stage while it mounts the new section at its start.
+        const preservePan = Boolean(src) && anchor == null && !select
+        await this.#scrollToAnchor(
+            resolvedAnchor,
+            select ? 'selection' : 'navigation',
+            preservePan,
+        )
         if (typeof anchor === 'function') this.#anchor = anchor
         if (hasFocus) this.focusView()
     }
@@ -1726,6 +1784,8 @@ export class Paginator extends HTMLElement {
     }
     destroy() {
         this.#observer.unobserve(this)
+        this.#detachWheelDoc()
+        this.#container?.removeEventListener('wheel', this.#wheelBound)
         this.#view?.destroy?.()
         this.#view = null
         this.sections?.[this.#index]?.unload?.()
