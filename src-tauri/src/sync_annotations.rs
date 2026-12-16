@@ -1028,11 +1028,13 @@ mod tests {
         let legacy_pdf = r#"{"id":"legacy","type":"note","location":"pdf:page:2","updatedAt":10,"pdfAnnotationType":"drawing","drawingData":"[{\"x\":1,\"y\":2}]","strokeWidth":4}"#;
         let future_ink = r#"{"id":"future","type":"note","location":"pdf:page:3","updatedAt":11,"ink":{"version":99,"futureField":true}}"#;
         let malformed_ink = r#"{"id":"bad","type":"note","location":"pdf:page:4","updatedAt":12,"ink":{"version":1,"kind":"page","points":"broken"}}"#;
+        let v2_ink = r#"{"id":"v2","type":"note","location":"epubcfi(/6/2!/4/2,/1:0,/1:1)","updatedAt":13,"ink":{"version":2,"kind":"reflow","color":"blue","widthLevel":2,"sectionIndex":0,"points":[{"kind":"text","cfi":"epubcfi(/6/2!/4/2,/1:0,/1:1)","dxEm":0.44,"dyEm":-0.33},{"kind":"box","locator":"epubcfi(/6/2!/4/4)","fx":1.2,"fy":0.5}]}}"#;
         let g = group(
             &[
                 ("legacy", legacy_pdf),
                 ("future", future_ink),
                 ("bad", malformed_ink),
+                ("v2", v2_ink),
             ],
             &[],
         );
@@ -1041,6 +1043,7 @@ mod tests {
         assert_eq!(resolved["legacy"], Resolved::Record(legacy_pdf.to_string()));
         assert_eq!(resolved["future"], Resolved::Record(future_ink.to_string()));
         assert_eq!(resolved["bad"], Resolved::Record(malformed_ink.to_string()));
+        assert_eq!(resolved["v2"], Resolved::Record(v2_ink.to_string()));
     }
 
     #[test]
