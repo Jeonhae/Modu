@@ -65,7 +65,7 @@ This tab appears for reflowable books (EPUB, MOBI, AZW, AZW3, FB2).
 ### Layout
 
 - **Mode:** Paged turns pages. Scroll shows the book as one continuous column.
-- **Zoom:** 100 to 200 percent in paged mode, and 50 to 200 percent in scroll mode.
+- **Zoom:** 100 to 200 percent in paged mode, and 50 to 200 percent in scroll mode. Zoom combines with Type → Size into one effective text scale, so reflow text and the reading measure scale together; in a window that constrains the column width, increasing Zoom can still rewrap text just like increasing Size. Existing Zoom/Size controls and saved values are unchanged.
 
 For fixed-layout files such as comics, the Type tab is replaced by a Zoom tab. The text says "This document has a fixed layout. Zoom controls replace text-size options." It offers a Zoom level slider and presets of 100, 125, 150 and 200 percent.
 

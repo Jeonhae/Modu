@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **SQLite WAL durability mode** — Apply `PRAGMA synchronous = NORMAL` on every pooled connection as documented, instead of only on the migration connection, so concurrent maintenance and app writes avoid full-sync stalls.
 - **Reflow ink scaling** — New EPUB/MOBI/AZW/AZW3/FB2/RSS ink stores scale-independent v2 anchors (text/flow-block em offsets, media box fractions, content-flow section fractions) so strokes stay attached through font-size, zoom, line-height, reflow, pagination, and resizing, with legacy v1 ink still readable and unknown versions preserved.
+- **Reflow Zoom typography** — Layout Zoom now combines with Type → Size as one effective reflow typography scale and scales the measure cap with text, fixing strokes that deformed under Zoom changes while preserving existing settings, v2 anchors, legacy v1 ink, and fixed-layout PDF/CBZ/CBR zoom behavior (pre-paginated EPUB remains on the reflow path).
 
 ## [1.6.2] - 2026-11-30 (Pre-release)
 

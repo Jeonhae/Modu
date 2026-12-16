@@ -49,7 +49,21 @@ Reader.tsx
 9. The iframe is mounted inside the `foliate-view` element's shadow DOM
 10. `paginator.js` measures `#container` (grid-determined, no layout settle needed) and columnizes
 
-**Zoom:** Applied to the iframe document before column calculation. `applyZoomToDocument()` runs inside the `load` event handler, before `beforeRender()` and `columnize()`. After navigation, `applyZoomSync()` re-applies zoom as a safety net (harmless redundancy).
+**Zoom and typography:** Reflow font size (`readerSettings.fontSize`) and Layout Zoom
+(`readerSettings.zoom`, percent) combine into one `effectiveFontSize = fontSize * zoomMultiplier`,
+where `zoomMultiplier = zoomPercent / 100` (i.e. `readerSettings.zoom / 100`). Existing persisted
+`fontSize`/`zoom` values are used directly without migration. That effective value drives section
+root `font-size`, generated CSS, scroll distance, ink width (`effectiveFontSize / 18`), and the
+reflow `measureCap` value used for the `max-inline-size` attribute
+(`max-inline-size = max(480, effectiveFontSize * 40)`). Zoom is applied before column calculation;
+`applyZoomSync()` re-applies the same effective value as a safety net. `measureCap` is a cap/divisor
+input, not necessarily the paginator's actual `columnWidth`; in viewport-constrained paged or scroll
+layouts Zoom behaves like an equivalent font-size change and may rewrap text. Fixed-layout PDF,
+CBZ/CBR formats keep their independent CSS/zoom behavior, while pre-paginated EPUB remains on the
+documented reflow path. `handleExternalStyleChange()` is the authoritative runtime settings
+application path; generated reflow CSS and inline section typography must not multiply
+`--reader-zoom` twice. `ReaderViewport` mirrors the effective layout/flow props (including mobile
+single-column and article scroll overrides) back to the engine after settings updates.
 
 ## Theorem Lens (Footnote & Citation Peek Portals)
 
@@ -117,7 +131,15 @@ Version 1 reflow ink remains readable as frozen legacy data: v1 `text`/`block` a
 
 Drawing coordinates are the section document's client CSS pixel space (`pointer event clientX/clientY`, `Range.getBoundingClientRect()`). The overlay SVG is positioned to share the iframe origin in `paginator.js` (the iframe is centred in the view element and the overlay uses the same offset); `foliate-ink-core.ts` derives the frame/overlay origin delta from both bounding rects so conversion stays correct for nested layouts and tests. Resolved points only resolve anchors for the loaded/visible section; a cross-section locator is rejected so a stroke stays with its source section. Unresolvable points are skipped individually, malformed/unknown-version ink and legacy PDF page drawings are preserved in storage but skipped safely by the reflow renderer, and fewer than two usable points drops just that stroke.
 
-Renders dispatch by payload version: v1 uses the frozen legacy resolver (`resolveStoredAnchor` in `ink-anchors.ts`, wrapped by `resolveReflowStrokePoints` in `foliate-ink-core.ts`); v2 resolves through `reflow-ink-v2.ts` against fresh DOM geometry. Both draw paths with `Overlayer.addInk` inside the dedicated `data-ink-layer` group. Stroke colour comes from `getInkColor`/the ink payload via the same solid design-token colour as PDF ink; width is `INK_WIDTH_VALUES[widthLevel] * inkRenderScale(zoom, fontSize)`, where `inkRenderScale = zoom * fontSize / 18`. Geometry scales with the actually anchored element/box size: for ordinary reader-inherited text, path geometry and width scale by the same factor, while `forcePublisherStyles` may keep a fixed-pixel publisher element's geometry while width still follows the global reader content scale (an explicit documented boundary). Resolved points are in overlay CSS pixels and the overlayer only writes the SVG path, so there is no double scaling.
+Renders dispatch by payload version: v1 uses the frozen legacy resolver (`resolveStoredAnchor` in `ink-anchors.ts`, wrapped by `resolveReflowStrokePoints` in `foliate-ink-core.ts`); v2 resolves through `reflow-ink-v2.ts` against fresh DOM geometry. Both draw paths with `Overlayer.addInk` inside the dedicated `data-ink-layer` group. Stroke colour comes from `getInkColor`/the ink payload via the same solid design-token colour as
+PDF ink; width is `INK_WIDTH_VALUES[widthLevel] * inkRenderScale(zoom, fontSize)`, where
+`inkRenderScale = effectiveFontSize / 18` and `effectiveFontSize = fontSize * zoomMultiplier`.
+Geometry scales with the actually anchored element/box size: when actual column width can scale
+with `measureCap`, inherited reader text geometry and width scale by the same factor; viewport-
+constrained paged/scroll layouts may rewrap, matching equivalent font-size behavior, while
+`forcePublisherStyles` keeps a fixed-pixel publisher element's geometry while width still follows
+the global effective typography scale (an explicit documented boundary). Resolved points are in
+overlay CSS pixels and the overlayer only writes the SVG path, so there is no double scaling.
 
 Resolved point lists are cached per annotation id for the current `(section, layout generation, document)`. A per-layout-generation `ReflowV2MeasurementCache` (`WeakMap`s of computed font sizes, block/media rects, content-flow boxes and block-scan candidates) is shared across all points and annotations in one pass by both v2 resolution and production v2 anchor generation (`foliate-ink-interaction.ts` -> `createReflowV2PointAnchor`); `InkAnchorCache` is only the frozen v1/legacy/test block-scan helper. The resolved-point cache, `ReflowV2MeasurementCache` and legacy `InkAnchorCache` are cleared when layout is invalidated on section load, zoom, font/style changes, flow or layout changes, window/container resize, rotation, and relocation events whose pagination/layout signature for the active section changes. Direct engine setters such as `setZoomLevel()` render immediately with generation guards, while settings-driven style/zoom changes (Reader settings UI -> `applyReaderStyles` -> `handleExternalStyleChange`) coalesce onto a single post-layout animation-frame refresh instead of an immediate plus scheduled duplicate. Ordinary page turns and scroll steps within unchanged pagination do not invalidate caches. Stale ink keys are removed from previously rendered overlayers on redraw/update/remove. The overlay paint order is highlights < ink < search results < active selection; the ink group is `pointer-events: none` at all times (drawing mode captures pointers on the section document instead of the overlay).
 

@@ -15,6 +15,8 @@ const box = new Sandbox("reflow-ink-scaling");
 const title = "Reflow ink scaling book";
 const scrollTitle = "Reflow ink scroll scaling book";
 const imageTitle = "Reflow ink media box book";
+const zoomEquivTitle = "Reflow ink zoom equivalence book";
+const fontEquivTitle = "Reflow ink font equivalence book";
 const files = [
     makeEpub(join(box.files, "ink-scaling.epub"), {
         title, author: "Ink Author", marker: "Marker sentence for ink scaling.",
@@ -29,6 +31,12 @@ const files = [
         paragraphsPerChapter: 8,
         image: { only: true },
     }),
+    makeEpub(join(box.files, "ink-scaling-zoom-equiv.epub"), {
+        title: zoomEquivTitle, author: "Ink Author", marker: "Marker sentence for ink scaling.",
+    }),
+    makeEpub(join(box.files, "ink-scaling-font-equiv.epub"), {
+        title: fontEquivTitle, author: "Ink Author", marker: "Marker sentence for ink scaling.",
+    }),
 ];
 let app;
 
@@ -38,7 +46,7 @@ before(async () => {
     await app.waitFor(async () => !(await app.invoke("plugin:window|is_maximized", { label: "main" })),
         { what: "window leaving maximized state" });
     await setWindowSize(1280, 800);
-    await importBooks(app, files, { expectTitles: [title, scrollTitle, imageTitle] });
+    await importBooks(app, files, { expectTitles: [title, scrollTitle, imageTitle, zoomEquivTitle, fontEquivTitle] });
 });
 after(() => box.dispose());
 
@@ -252,6 +260,19 @@ async function increaseZoom() {
     await app.click({ role: "button", name: "Increase zoom" });
     await app.waitFor(async () => Number(await app.value(slider)) === start + 10,
         { what: `zoom slider to reach ${start + 10}` });
+    await closeReaderSettings();
+}
+
+async function increaseZoomSteps(steps) {
+    await openReaderSettings();
+    await app.click({ role: "button", name: "Layout" });
+    const slider = { role: "slider", name: "Zoom" };
+    const start = Number(await app.value(slider));
+    for (let i = 0; i < steps; i++) {
+        await app.click({ role: "button", name: "Increase zoom" });
+    }
+    await app.waitFor(async () => Number(await app.value(slider)) === start + steps * 10,
+        { what: `zoom slider to reach ${start + steps * 10}` });
     await closeReaderSettings();
 }
 
@@ -585,6 +606,73 @@ test("EPUB media box ink follows image size in paged and scrolled layouts", asyn
     await increaseZoom();
     await waitForMediaScale(inScroll, { imageFactor: 1.05, inkFactor: 1.04 },
         "scrolled media box ink and image to grow with zoom");
+
+    await resetReaderSettings();
+});
+
+test("scrolled EPUB Zoom 150% matches font size 27 at Zoom 100%", async () => {
+    await backToLibrary(app);
+    await openBook(app, zoomEquivTitle);
+    await resetReaderSettings();
+    await setFlow("Scroll");
+    await waitForStablePage("zoom equivalence baseline scroll layout");
+    await drawStroke({ description: "zoom equivalence marker", line: SCROLL_TEXT_LINE });
+    const baselineInk = await waitForAnalysis((state) => (
+        state.ink && state.ink.width > 40 ? state.ink : null
+    ), "zoom equivalence baseline ink");
+    const originalStored = await waitForStoredReflowInk(zoomEquivTitle, 1, "stored original equivalence ink");
+    assertReflowV2(originalStored[0]);
+    const originalInk = JSON.parse(JSON.stringify(originalStored[0].ink));
+
+    await increaseZoomSteps(5); // 100% -> 150%
+    const zoomSignature = await waitForStablePage("Zoom 150% scroll layout");
+    const zoomBounds = await waitForAnalysis((state) => (
+        state.ink && state.ink.width > baselineInk.width * 1.18 ? state.ink : null
+    ), "zoomed equivalence ink width");
+    const zoomStored = await waitForStoredReflowInk(zoomEquivTitle, 1, "zoom equivalence ink after zooming");
+    assertReflowV2(zoomStored[0]);
+    assert.deepEqual(zoomStored[0].ink, originalInk);
+    assert.ok(zoomBounds.width > baselineInk.width * 1.18,
+        `zoomed ink width should grow from baseline: ${JSON.stringify({ baselineInk, zoomBounds })}`);
+
+    await backToLibrary(app);
+    await openBook(app, fontEquivTitle);
+    await resetReaderSettings();
+    await setFlow("Scroll");
+    await waitForStablePage("font equivalence baseline scroll layout");
+    await drawStroke({ description: "font equivalence marker", line: SCROLL_TEXT_LINE });
+    const baselineFontInk = await waitForAnalysis((state) => (
+        state.ink && state.ink.width > 40 ? state.ink : null
+    ), "font equivalence baseline ink");
+    assert.ok(closeTo(baselineFontInk.width, baselineInk.width, 0.08),
+        `baseline font ink width should match baseline zoom ink: ${JSON.stringify({ baselineInk, baselineFontInk })}`);
+    assert.ok(Math.abs(baselineFontInk.left - baselineInk.left) <= 14,
+        `baseline font ink left should match baseline zoom ink: ${JSON.stringify({ baselineInk, baselineFontInk })}`);
+    assert.ok(Math.abs(baselineFontInk.top - baselineInk.top) <= 14,
+        `baseline font ink top should match baseline zoom ink: ${JSON.stringify({ baselineInk, baselineFontInk })}`);
+    const fontOriginalStored = await waitForStoredReflowInk(fontEquivTitle, 1, "stored baseline font equivalence ink");
+    assertReflowV2(fontOriginalStored[0]);
+    const originalFontInk = JSON.parse(JSON.stringify(fontOriginalStored[0].ink));
+
+    await increaseFontSize(9); // 18px -> 27px
+    const fontSignature = await waitForStablePage("font size 27 scroll layout");
+    const fontBounds = await waitForAnalysis((state) => (
+        state.ink && state.ink.width > baselineFontInk.width * 1.18 ? state.ink : null
+    ), "font-equivalent ink width");
+    const fontStored = await waitForStoredReflowInk(fontEquivTitle, 1, "font equivalence ink after increasing size");
+    assertReflowV2(fontStored[0]);
+    assert.deepEqual(fontStored[0].ink, originalFontInk);
+    assert.deepEqual(fontStored[0].ink, zoomStored[0].ink);
+    assert.ok(fontBounds.width > baselineFontInk.width * 1.18,
+        `font-equivalent ink width should grow from baseline: ${JSON.stringify({ baselineFontInk, fontBounds })}`);
+    assert.ok(closeTo(fontBounds.width, zoomBounds.width, 0.08),
+        `font size 27 width should match Zoom 150%: ${JSON.stringify({ zoomBounds, fontBounds })}`);
+    assert.ok(Math.abs(fontBounds.left - zoomBounds.left) <= 14,
+        `font size 27 left should match Zoom 150%: ${JSON.stringify({ zoomBounds, fontBounds })}`);
+    assert.ok(Math.abs(fontBounds.top - zoomBounds.top) <= 14,
+        `font size 27 top should match Zoom 150%: ${JSON.stringify({ zoomBounds, fontBounds })}`);
+    assert.equal(fontSignature, zoomSignature,
+        `font size 27 scroll layout should match Zoom 150%: ${JSON.stringify({ zoomBounds, fontBounds, zoomSignature, fontSignature })}`);
 
     await resetReaderSettings();
 });
