@@ -38,5 +38,5 @@ export function resolveReaderMeasureCap(fontSize: number | null | undefined): nu
 }
 
 export function resolveInkBaseScale(fontSize: number | null | undefined): number {
-    return roundPositive(resolveReaderFontSize(fontSize) / DEFAULT_READER_FONT_SIZE, 1);
+    return resolveReaderFontSize(fontSize) / DEFAULT_READER_FONT_SIZE;
 }

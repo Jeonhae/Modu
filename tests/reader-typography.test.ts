@@ -45,10 +45,13 @@ describe("reader typography", () => {
 
     it("computes ink base scale from base font size only", () => {
         expect(resolveInkBaseScale(18)).toBe(1);
+        expect(resolveInkBaseScale(24)).toBe(4 / 3);
         expect(resolveInkBaseScale(27)).toBe(1.5);
         expect(resolveInkBaseScale(36)).toBe(2);
         expect(resolveInkBaseScale(0)).toBe(1);
+        expect(resolveInkBaseScale(-4)).toBe(1);
         expect(resolveInkBaseScale(Number.NaN)).toBe(1);
+        expect(resolveInkBaseScale(Number.POSITIVE_INFINITY)).toBe(1);
         expect(resolveInkBaseScale(undefined)).toBe(1);
     });
 });

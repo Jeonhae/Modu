@@ -242,7 +242,7 @@ describe("initial open effective typography", () => {
             expectedMeasureCap: "960px",
             expectedColumns: "2",
             expectedViewScale: "1.5",
-            expectedInkWidth: 3 * 1.3333,
+            expectedInkWidth: 3 * (24 / 18),
         },
         {
             name: "scroll",

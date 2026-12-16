@@ -361,9 +361,15 @@ export class FoliateEngine {
     }
 
     private applyRendererViewScale(): void {
-        if (this.isFixedLayoutFormat || !this.view?.renderer) return;
-        if (typeof this.view.renderer.setAttribute === 'function') {
-            this.view.renderer.setAttribute('view-scale', String(this.getViewScale()));
+        if (this.isFixedLayoutFormat) return;
+        try {
+            const renderer = this.view?.renderer;
+            if (!renderer) return;
+            if (typeof renderer.setAttribute === 'function') {
+                renderer.setAttribute('view-scale', String(this.getViewScale()));
+            }
+        } catch {
+            // A failed or detached renderer must not break zoom settings.
         }
     }
 
@@ -1456,14 +1462,30 @@ export class FoliateEngine {
     }
 
     private applyZoomSync(): void {
-        if (!this.view?.renderer) {
+        let renderer: any;
+        try {
+            renderer = this.view?.renderer;
+        } catch {
+            return;
+        }
+        if (!renderer) {
             return;
         }
 
-        const contents = this.view.renderer.getContents?.() || [];
+        let contents: any[] = [];
+        try {
+            if (typeof renderer.getContents === 'function') {
+                const rawContents = renderer.getContents();
+                contents = Array.isArray(rawContents) ? rawContents : [];
+            }
+        } catch {
+            contents = [];
+        }
+
         for (const content of contents) {
-            const doc = content.doc;
-            if (doc?.documentElement) {
+            try {
+                const doc = content?.doc;
+                if (!doc?.documentElement) continue;
                 const root = doc.documentElement;
                 if (this.isFixedLayoutFormat) {
                     this.applyZoomToDocument(doc);
@@ -1476,15 +1498,30 @@ export class FoliateEngine {
                         this.applyZoomToDocument(doc);
                     }
                 }
+            } catch {
+                // A failed or malformed section document must not break zoom sync.
             }
         }
 
-        if (!this.isFixedLayoutFormat && typeof this.view.renderer.render === 'function') {
-            
-            const renderer = this.view.renderer as any;
-            const currentSize = renderer?.size ?? 0;
+        let canRender = false;
+        try {
+            canRender = typeof renderer.render === 'function';
+        } catch {
+            canRender = false;
+        }
+        if (!this.isFixedLayoutFormat && canRender) {
+            let currentSize = 0;
+            try {
+                currentSize = renderer.size ?? 0;
+            } catch {
+                return;
+            }
             if (currentSize === 0) {
-                this.view.renderer.render();
+                try {
+                    renderer.render();
+                } catch {
+                    return;
+                }
                 this._retryIfBrokenLayout(0);
             }
         }
