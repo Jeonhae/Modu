@@ -223,6 +223,33 @@ const clampPan = (value, max) => {
     return Math.min(safeMax, Math.max(0, finiteNumber(value, 0)))
 }
 
+const gestureNow = () => (typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now())
+const readTouchCoordinate = (preferred, fallback) => {
+    if (typeof preferred === 'number' && Number.isFinite(preferred)) return preferred
+    if (typeof fallback === 'number' && Number.isFinite(fallback)) return fallback
+    return 0
+}
+const getTouchPoint = touch => ({
+    x: readTouchCoordinate(touch?.screenX, touch?.clientX),
+    y: readTouchCoordinate(touch?.screenY, touch?.clientY),
+})
+const touchList = event => Array.from(event?.touches ?? [])
+const changedTouchList = event => Array.from(event?.changedTouches ?? [])
+const eventTime = event => (typeof event?.timeStamp === 'number' && Number.isFinite(event.timeStamp)
+    ? event.timeStamp
+    : gestureNow())
+const shouldAutoPanSelectionEdge = ({ pointerType, panRoom }) => {
+    if (panRoom > 0) return 'pan'
+    return pointerType === 'touch' ? 'none' : 'page-turn'
+}
+const DOUBLE_TAP_DELAY = 280
+const DOUBLE_TAP_DISTANCE = 28
+const TAP_MOVE_THRESHOLD = 12
+const TAP_DURATION_THRESHOLD = 280
+const SELECTION_AUTO_PAN_STEP = 24
+
 class View {
     #observer = new ResizeObserver(() => this.expand())
     #element = document.createElement('div')
@@ -462,7 +489,7 @@ class View {
 
 export class Paginator extends HTMLElement {
     static observedAttributes = [
-        'flow', 'gap', 'margin', 'view-scale',
+        'flow', 'gap', 'margin', 'view-scale', 'ink-tool',
         'max-inline-size', 'max-block-size', 'max-column-count',
     ]
     #root = this.attachShadow({ mode: 'closed' })
@@ -497,6 +524,14 @@ export class Paginator extends HTMLElement {
     #panY = 0
     #wheelDoc = null
     #wheelBound = e => this.#onWheel(e)
+    #gestureDoc = null
+    #lastTap = null
+    #inkTool = 'none'
+    #gesture = null
+    #touchStartBound = e => this.#onTouchStart(e)
+    #touchMoveBound = e => this.#onTouchMove(e)
+    #touchEndBound = e => this.#onTouchEnd(e)
+    #touchCancelBound = e => this.#onTouchCancel(e)
     
     #selectionActiveUntil = 0
     
@@ -686,15 +721,14 @@ export class Paginator extends HTMLElement {
         }, 250))
 
         const opts = { passive: false }
-        this.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
-        this.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)
-        this.addEventListener('touchend', this.#onTouchEnd.bind(this))
+        this.addEventListener('touchstart', this.#touchStartBound, opts)
+        this.addEventListener('touchmove', this.#touchMoveBound, opts)
+        this.addEventListener('touchend', this.#touchEndBound)
+        this.addEventListener('touchcancel', this.#touchCancelBound)
         this.addEventListener('load', ({ detail }) => {
             const doc = detail?.doc
             if (!doc) return
-            doc.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
-            doc.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)
-            doc.addEventListener('touchend', this.#onTouchEnd.bind(this))
+            this.#attachGestureDoc(doc)
             this.#attachWheelDoc(doc)
         })
 
@@ -715,7 +749,14 @@ export class Paginator extends HTMLElement {
             // another page; relying on Android cancelling the pointer events
             // was fragile and let the page travel on other WebViews.
             let isPointerSelecting = false
-            doc.addEventListener('pointerdown', e => isPointerSelecting = e.pointerType !== 'touch')
+            let lastPointerType = null
+            const readPointerType = value => value === 'touch'
+                ? 'touch'
+                : value === 'pen' ? 'pen' : 'mouse'
+            doc.addEventListener('pointerdown', e => {
+                lastPointerType = readPointerType(e.pointerType)
+                isPointerSelecting = lastPointerType !== 'touch'
+            })
             doc.addEventListener('pointerup', () => isPointerSelecting = false)
             doc.addEventListener('pointercancel', () => isPointerSelecting = false)
             let isKeyboardSelecting = false
@@ -737,18 +778,32 @@ export class Paginator extends HTMLElement {
                     this.next()
             }, 600)
             doc.addEventListener('selectionchange', () => {
-                if (this.scrolled) return
                 const sel = doc.getSelection()
                 if (!sel?.rangeCount) return
                 
                 if (!sel.isCollapsed && sel.toString().trim().length > 0) {
                     this.#selectionActiveUntil = Date.now() + 1500
                 }
-                if (isPointerSelecting && sel.type === 'Range') {
+                const pointerSelection = (isPointerSelecting || lastPointerType === 'touch')
+                    && sel.type === 'Range'
+                if (pointerSelection) {
                     const range = this.#lastVisibleRange
-                    if (range) checkPointerSelection(range, sel)
+                    if (!range) return
+                    const pointerType = lastPointerType ?? 'mouse'
+                    const panRoom = this.scrolled
+                        ? 0
+                        : Math.max(this.stageMetrics.maxPanX, this.stageMetrics.maxPanY)
+                    const edgeAction = shouldAutoPanSelectionEdge({ pointerType, panRoom })
+                    if (edgeAction === 'pan') {
+                        const moved = this.#autoPanSelectionEdge(range, sel)
+                        if (!moved && pointerType !== 'touch' && !this.scrolled)
+                            checkPointerSelection(range, sel)
+                    } else if (edgeAction === 'page-turn') {
+                        if (!this.scrolled) checkPointerSelection(range, sel)
+                    }
                 }
                 else if (isKeyboardSelecting && !sel.isCollapsed) {
+                    if (this.scrolled) return
                     const range = this.#lastVisibleRange
                     if (!range) return
                     const selRange = sel.getRangeAt(0).cloneRange()
@@ -794,6 +849,12 @@ export class Paginator extends HTMLElement {
             case 'view-scale':
                 this.#applyViewScale()
                 break
+            case 'ink-tool': {
+                const tool = value === 'pen' || value === 'eraser' ? value : 'none'
+                this.#inkTool = tool
+                if (tool !== 'none') this.#lastTap = null
+                break
+            }
         }
     }
     open(book) {
@@ -849,7 +910,9 @@ export class Paginator extends HTMLElement {
     }
     #createView() {
         if (this.#view) {
+            this.#detachGestureDoc()
             this.#detachWheelDoc()
+            this.#gesture = null
             this.#view.destroy()
             if (this.#view.element.parentNode === this.#panStage)
                 this.#panStage.removeChild(this.#view.element)
@@ -1138,6 +1201,27 @@ export class Paginator extends HTMLElement {
         } catch { /* ignore detached documents */ }
         this.#wheelDoc = null
     }
+    #attachGestureDoc(doc) {
+        if (!doc || this.#gestureDoc === doc) return
+        this.#detachGestureDoc()
+        this.#gestureDoc = doc
+        const opts = { passive: false }
+        doc.addEventListener('touchstart', this.#touchStartBound, opts)
+        doc.addEventListener('touchmove', this.#touchMoveBound, opts)
+        doc.addEventListener('touchend', this.#touchEndBound)
+        doc.addEventListener('touchcancel', this.#touchCancelBound)
+    }
+    #detachGestureDoc() {
+        if (!this.#gestureDoc) return
+        try {
+            const opts = { passive: false }
+            this.#gestureDoc.removeEventListener('touchstart', this.#touchStartBound, opts)
+            this.#gestureDoc.removeEventListener('touchmove', this.#touchMoveBound, opts)
+            this.#gestureDoc.removeEventListener('touchend', this.#touchEndBound)
+            this.#gestureDoc.removeEventListener('touchcancel', this.#touchCancelBound)
+        } catch { /* ignore detached documents */ }
+        this.#gestureDoc = null
+    }
     // Paged pan offsets and pan inputs use visual viewport axes (x right,
     // y down) from the scaled stage origin for every writing direction. That
     // keeps wheel, drag and scrollbar mapping consistent while all four page
@@ -1196,10 +1280,7 @@ export class Paginator extends HTMLElement {
         if (!dx && !dy) return
         if (this.stageMetrics.maxPanX <= 0 && this.stageMetrics.maxPanY <= 0) return
         e.preventDefault()
-        this.dispatchEvent(new CustomEvent('stage-transform-start', {
-            bubbles: true,
-            composed: true,
-        }))
+        this.#notifyStageTransformStart()
         this.scrollStageBy(dx, dy)
     }
     get panScrollbarState() {
@@ -1213,7 +1294,23 @@ export class Paginator extends HTMLElement {
     }
     resetStagePan() { this.setStagePan(0, 0) }
     scrollStageBy(dx, dy) {
+        if (this.scrolled) {
+            this.#scrollScrolledBy(finiteNumber(dx, 0), finiteNumber(dy, 0))
+            return
+        }
         this.setStagePan(this.#panX + finiteNumber(dx, 0), this.#panY + finiteNumber(dy, 0))
+    }
+    #scrollScrolledBy(dx, dy) {
+        const container = this.#container
+        if (!container) return
+        try {
+            if (typeof container.scrollBy === 'function') {
+                container.scrollBy(dx, dy)
+                return
+            }
+        } catch { /* fall back to direct scroll offsets */ }
+        container.scrollLeft = finiteNumber(container.scrollLeft, 0) + dx
+        container.scrollTop = finiteNumber(container.scrollTop, 0) + dy
     }
     getStagePan() { return { x: this.#panX, y: this.#panY } }
     
@@ -1282,34 +1379,168 @@ export class Paginator extends HTMLElement {
             console.warn('[foliate paginator] snap error', err)
         })
     }
+    #notifyStageTransformStart() {
+        this.dispatchEvent(new CustomEvent('stage-transform-start', {
+            bubbles: true,
+            composed: true,
+        }))
+    }
+    #emitZoomRequest(zoomPercent) {
+        if (typeof zoomPercent !== 'number' || !Number.isFinite(zoomPercent)) return
+        this.dispatchEvent(new CustomEvent('view-zoom-request', {
+            detail: { zoomPercent },
+            bubbles: true,
+            composed: true,
+        }))
+    }
+    #notifyGestureStart(state) {
+        if (!state || state.stageNotified) return
+        state.stageNotified = true
+        this.#notifyStageTransformStart()
+    }
+    #handleTap(x, y) {
+        if (this.#inkTool !== 'none') return false
+        const now = gestureNow()
+        const previous = this.#lastTap
+        if (previous) {
+            const distance = Math.hypot(x - previous.x, y - previous.y)
+            if (now - previous.time <= DOUBLE_TAP_DELAY
+                && distance <= DOUBLE_TAP_DISTANCE) {
+                this.#lastTap = null
+                const currentPercent = Math.round(finitePositive(this.#viewScale, 1) * 100)
+                const targetPercent = currentPercent === 100 ? 130 : 100
+                this.#notifyStageTransformStart()
+                this.#emitZoomRequest(targetPercent)
+                return true
+            }
+        }
+        this.#lastTap = { time: now, x, y }
+        return false
+    }
+    #gestureDistance(touches) {
+        const first = touches?.[0]
+        const second = touches?.[1]
+        if (!first || !second) return 0
+        const a = getTouchPoint(first)
+        const b = getTouchPoint(second)
+        return Math.hypot(a.x - b.x, a.y - b.y)
+    }
+    #startPinch(touches) {
+        this.#lastTap = null
+        this.#gesture = {
+            kind: 'pinch',
+            startDistance: this.#gestureDistance(touches),
+            startScale: finitePositive(this.#viewScale, 1),
+            stageNotified: false,
+        }
+        this.#touchScrolled = false
+        this.#notifyGestureStart(this.#gesture)
+    }
+    #hasActiveSelection() {
+        const sel = this.#view?.document?.getSelection?.()
+        return Boolean(sel && !sel.isCollapsed && sel.toString().trim().length > 0)
+    }
+    #panStageFromTouch(state, dx, dy) {
+        const metrics = this.stageMetrics
+        const requestedX = -dx
+        const requestedY = -dy
+        const beforeX = metrics.panX
+        const beforeY = metrics.panY
+        this.scrollStageBy(requestedX, requestedY)
+        const after = this.stageMetrics
+        const appliedX = after.panX - beforeX
+        const appliedY = after.panY - beforeY
+        const requestedPrimary = this.#vertical ? requestedY : requestedX
+        const appliedPrimary = this.#vertical ? appliedY : appliedX
+        const blockedPrimary = requestedPrimary - appliedPrimary
+        if (Math.abs(blockedPrimary) > 0.01) {
+            if (state.boundaryPrimary !== 0
+                && Math.sign(state.boundaryPrimary) !== Math.sign(blockedPrimary)) {
+                state.boundaryPrimary = 0
+            }
+            state.boundaryPrimary += blockedPrimary
+        } else if (Math.abs(appliedPrimary) > 0.01) {
+            state.boundaryPrimary = 0
+        }
+    }
+    #autoPanSelectionEdge(range, sel) {
+        if (!range || !sel?.rangeCount) return false
+        const selRange = sel.getRangeAt(0)
+        const backward = selectionIsBackward(sel)
+        let direction = 0
+        if (backward) {
+            if (selRange.compareBoundaryPoints(Range.START_TO_START, range) < 0) direction = -1
+        } else if (selRange.compareBoundaryPoints(Range.END_TO_END, range) > 0) {
+            direction = 1
+        }
+        if (!direction) return false
+        const forwardSign = this.#rtl ? -1 : 1
+        const step = direction * forwardSign * SELECTION_AUTO_PAN_STEP
+        const before = this.stageMetrics
+        if (this.#vertical) this.scrollStageBy(0, step)
+        else this.scrollStageBy(step, 0)
+        const after = this.stageMetrics
+        return after.panX !== before.panX || after.panY !== before.panY
+    }
     #onTouchStart(e) {
-        const touch = e.changedTouches[0]
-        this.#touchState = {
-            startX: touch?.screenX, startY: touch?.screenY,
-            x: touch?.screenX, y: touch?.screenY,
-            t: e.timeStamp,
+        const touches = touchList(e).length > 0 ? touchList(e) : changedTouchList(e)
+        if (touches.length >= 2) {
+            this.#startPinch(touches)
+            e.preventDefault?.()
+            return
+        }
+        if (touches.length !== 1) return
+        const point = getTouchPoint(touches[0])
+        this.#touchScrolled = false
+        this.#gesture = {
+            kind: 'single',
+            startX: point.x, startY: point.y,
+            x: point.x, y: point.y,
+            t: eventTime(e),
+            startedAt: gestureNow(),
             vx: 0, vy: 0,
             // Accumulated displacement from start of gesture
             totalDx: 0, totalDy: 0,
             // Axis locked once determined ('h' = horizontal, 'v' = vertical, null = undecided)
             axis: null,
+            moved: false,
+            panned: false,
+            pinched: false,
+            boundaryPrimary: 0,
+            stageNotified: false,
         }
     }
     #onTouchMove(e) {
-        const state = this.#touchState
-        if (!state) return
+        const touches = touchList(e).length > 0 ? touchList(e) : changedTouchList(e)
+        if (touches.length >= 2) {
+            let gesture = this.#gesture
+            if (!gesture || gesture.kind !== 'pinch') {
+                this.#startPinch(touches)
+                gesture = this.#gesture
+            }
+            const distance = this.#gestureDistance(touches)
+            if (!(gesture.startDistance > 0)) {
+                gesture.startDistance = distance
+                gesture.startScale = finitePositive(this.#viewScale, 1)
+            } else if (distance > 0) {
+                const nextPercent = Math.round(
+                    gesture.startScale * (distance / gesture.startDistance) * 100)
+                this.#emitZoomRequest(nextPercent)
+            }
+            e.preventDefault?.()
+            return
+        }
+        if (this.#gesture?.kind === 'pinch') return
+        const state = this.#gesture
+        if (!state || state.kind !== 'single') return
         if (state.pinched) return
-        state.pinched = globalThis.visualViewport.scale > 1
-        if (state.pinched) return
-        if (e.touches.length > 1) {
-            if (this.#touchScrolled) e.preventDefault()
+        if (globalThis.visualViewport && globalThis.visualViewport.scale > 1) {
+            state.pinched = true
             return
         }
 
         // Bail immediately if user has active text selection (highlight drag)
-        const sel = this.#view?.document?.getSelection?.()
-        const hasSelection = sel && !sel.isCollapsed && sel.toString().trim().length > 0
-        if (hasSelection) {
+        if (this.#hasActiveSelection()) {
             if (this.#touchScrolled) {
                 this.#touchScrolled = false
                 this.#scrollToPage(this.page, 'snap')
@@ -1317,10 +1548,16 @@ export class Paginator extends HTMLElement {
             return
         }
 
-        const touch = e.changedTouches[0]
-        const x = touch.screenX, y = touch.screenY
-        const dx = state.x - x, dy = state.y - y
-        const dt = e.timeStamp - state.t
+        const touch = touches[0] ?? changedTouchList(e)[0]
+        if (!touch) return
+        const point = getTouchPoint(touch)
+        const x = point.x, y = point.y
+        const prevX = state.x, prevY = state.y
+        const dt = eventTime(e) - state.t
+        const absStartDx = Math.abs(state.startX - x)
+        const absStartDy = Math.abs(state.startY - y)
+        const totalDx = x - state.startX
+        const totalDy = y - state.startY
 
         // If finger was held for >200ms with negligible movement, consider it a text selection hold
         if (!state.axis && dt > 200 && Math.hypot(state.startX - x, state.startY - y) < 10) {
@@ -1329,37 +1566,84 @@ export class Paginator extends HTMLElement {
         }
         if (state.axis === 'hold') return
 
-        // Determine axis lock on intentional movement past 10px with horizontal dominance
+        // Determine axis lock on intentional movement past 10px with dominance
         if (!state.axis) {
-            const absDx = Math.abs(state.startX - x)
-            const absDy = Math.abs(state.startY - y)
-            if (absDx > 10 && absDx > absDy) {
+            if (absStartDx > 10 && absStartDx > absStartDy) {
                 state.axis = 'h'
-            } else if (absDy > 10 && absDy > absDx) {
+            } else if (absStartDy > 10 && absStartDy > absStartDx) {
                 state.axis = 'v'
             }
         }
 
-        // If scrolled mode or non-horizontal gesture, don't intercept
-        if (this.scrolled || state.axis !== 'h') return
+        if (this.scrolled) {
+            if (!state.moved) {
+                if (Math.max(absStartDx, absStartDy) <= 10) return
+                state.moved = true
+            }
+            const moveDx = x - prevX
+            const moveDy = y - prevY
+            state.x = x
+            state.y = y
+            state.t = eventTime(e)
+            state.totalDx = totalDx
+            state.totalDy = totalDy
+            if (moveDx || moveDy) {
+                e.preventDefault?.()
+                this.#notifyGestureStart(state)
+                state.panned = true
+                this.#scrollScrolledBy(-moveDx, -moveDy)
+            }
+            return
+        }
 
-        e.preventDefault()
+        if (this.#viewScale > 1) {
+            if (!state.moved) {
+                if (Math.max(absStartDx, absStartDy) <= 10) return
+                state.moved = true
+            }
+            const moveDx = x - prevX
+            const moveDy = y - prevY
+            const moveDt = eventTime(e) - state.t
+            state.x = x
+            state.y = y
+            state.t = eventTime(e)
+            state.totalDx = totalDx
+            state.totalDy = totalDy
+            if (moveDt > 0) {
+                const alpha = 0.7
+                state.vx = alpha * ((prevX - x) / moveDt) + (1 - alpha) * (state.vx || 0)
+                state.vy = alpha * ((prevY - y) / moveDt) + (1 - alpha) * (state.vy || 0)
+            }
+            if (moveDx || moveDy) {
+                e.preventDefault?.()
+                this.#notifyGestureStart(state)
+                state.panned = true
+                this.#panStageFromTouch(state, moveDx, moveDy)
+            }
+            return
+        }
 
-        // Update rolling velocity (exponential smoothing for stability)
+        // At 100% Paged flow, preserve the existing rubberband/live-drag/snap path.
+        if (state.axis !== 'h') return
+        e.preventDefault?.()
+        const dx = prevX - x
+        const dy = prevY - y
         if (dt > 0) {
             const alpha = 0.7
             state.vx = alpha * (dx / dt) + (1 - alpha) * (state.vx || 0)
             state.vy = alpha * (dy / dt) + (1 - alpha) * (state.vy || 0)
         }
-
-        state.totalDx = x - state.startX
+        state.totalDx = totalDx
+        state.totalDy = totalDy
         state.x = x
         state.y = y
-        state.t = e.timeStamp
+        state.t = eventTime(e)
+        state.moved = true
+        this.#notifyGestureStart(state)
 
         // Real-time 1:1 finger tracking: translate the view under the finger
         // Apply rubberband resistance factor when overscrolling at chapter edges
-        const [offset, a, b] = this.#scrollBounds
+        const [offset, a, b] = this.#scrollBounds ?? [this.#pageOffset, this.size, this.size]
         const scale = finitePositive(this.#viewScale, 1)
         const rawDelta = (this.#rtl ? state.totalDx : -state.totalDx) / scale
         const atBoundary = (rawDelta < 0 && a === 0) || (rawDelta > 0 && b === 0)
@@ -1374,24 +1658,65 @@ export class Paginator extends HTMLElement {
         this.#setViewPosition(next, false)
         this.#touchScrolled = true
     }
-    #onTouchEnd() {
+    #onTouchEnd(e) {
+        const gesture = this.#gesture
         const wasScrolled = this.#touchScrolled
         this.#touchScrolled = false
-        if (this.scrolled) return
-        if (!this.#touchState) return
+        const remainingTouches = touchList(e)
+        if (gesture?.kind === 'pinch') {
+            // Only cancel the pinch when fewer than two touches remain.
+            if (remainingTouches.length >= 2) return
+            this.#gesture = null
+            return
+        }
+        this.#gesture = null
+        if (!gesture) return
+
+        const changed = changedTouchList(e)
+        const endedTouch = changed[0] ?? remainingTouches[0]
+        const endPoint = endedTouch ? getTouchPoint(endedTouch) : { x: gesture.x, y: gesture.y }
+        const totalDx = endPoint.x - gesture.startX
+        const totalDy = endPoint.y - gesture.startY
+        const duration = gestureNow() - gesture.startedAt
+        const hasSelection = this.#hasActiveSelection()
+        const isTap = !gesture.pinched
+            && gesture.axis !== 'hold'
+            && Math.abs(totalDx) <= TAP_MOVE_THRESHOLD
+            && Math.abs(totalDy) <= TAP_MOVE_THRESHOLD
+            && duration <= TAP_DURATION_THRESHOLD
+            && !hasSelection
+
+        if (isTap) {
+            this.#handleTap(endPoint.x, endPoint.y)
+            return
+        }
+        this.#lastTap = null
 
         // If user had active text selection, restore page position if it was touched
-        const sel = this.#view?.document?.getSelection?.()
-        const hasSelection = sel && !sel.isCollapsed && sel.toString().trim().length > 0
         if (hasSelection) {
-            if (wasScrolled) {
+            if (!this.scrolled && wasScrolled) {
                 this.#scrollToPage(this.page, 'snap')
             }
             return
         }
 
+        if (this.scrolled) return
+
+        if (this.#viewScale > 1) {
+            if (gesture.boundaryPrimary) {
+                const scale = finitePositive(this.#viewScale, 1)
+                const threshold = Math.max(24, this.size * 0.2 * scale)
+                if (Math.abs(gesture.boundaryPrimary) > threshold) {
+                    const forward = gesture.boundaryPrimary * (this.#rtl ? -1 : 1) > 0
+                    if (forward) void this.next()
+                    else void this.prev()
+                }
+            }
+            return
+        }
+
         // If gesture was not a horizontal swipe, snap back to current page if scrolled
-        if (this.#touchState.axis !== 'h') {
+        if (gesture.axis !== 'h') {
             if (wasScrolled) {
                 this.#scrollToPage(this.page, 'snap')
             }
@@ -1400,7 +1725,7 @@ export class Paginator extends HTMLElement {
 
         requestAnimationFrame(() => {
             if (globalThis.visualViewport && Math.abs(globalThis.visualViewport.scale - 1) > 0.05) return
-            const state = this.#touchState
+            const state = gesture
             const size = this.size
             const scale = finitePositive(this.#viewScale, 1)
             // Commit the page turn if:
@@ -1423,6 +1748,11 @@ export class Paginator extends HTMLElement {
                 this.#scrollToPage(this.page, 'snap')
             }
         })
+    }
+    #onTouchCancel() {
+        this.#gesture = null
+        this.#touchScrolled = false
+        this.#lastTap = null
     }
     
     #getRectMapper() {
@@ -1798,7 +2128,13 @@ export class Paginator extends HTMLElement {
     }
     destroy() {
         this.#observer.unobserve(this)
+        this.#detachGestureDoc()
         this.#detachWheelDoc()
+        this.#gesture = null
+        this.removeEventListener('touchstart', this.#touchStartBound)
+        this.removeEventListener('touchmove', this.#touchMoveBound)
+        this.removeEventListener('touchend', this.#touchEndBound)
+        this.removeEventListener('touchcancel', this.#touchCancelBound)
         this.#container?.removeEventListener('wheel', this.#wheelBound)
         this.#view?.destroy?.()
         this.#view = null

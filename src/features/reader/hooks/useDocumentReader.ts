@@ -54,6 +54,7 @@ export interface UseDocumentReaderReturn {
     goRight: () => Promise<void>;
     goBack: () => void;
     goForward: () => void;
+    panBy: (dx: number, dy: number) => void;
 
     addHighlight: (cfi: string, text: string, color: HighlightColor) => Promise<Annotation>;
     addAnnotation: (annotation: Annotation) => Promise<void>;
@@ -333,6 +334,10 @@ export function useDocumentReader(options: UseDocumentReaderOptions = {}): UseDo
         await engineRef.current?.goForward();
     }, []);
 
+    const panBy = useCallback((dx: number, dy: number) => {
+        engineRef.current?.panBy(dx, dy);
+    }, []);
+
     const addHighlight = useCallback(async (cfi: string, text: string, color: HighlightColor) => {
         const engine = engineRef.current;
         if (!engine) throw new Error('Engine not initialized');
@@ -495,6 +500,7 @@ export function useDocumentReader(options: UseDocumentReaderOptions = {}): UseDo
         goRight,
         goBack,
         goForward,
+        panBy,
         addHighlight,
         addAnnotation,
         removeHighlight,
@@ -540,6 +546,7 @@ export function useDocumentReader(options: UseDocumentReaderOptions = {}): UseDo
         goRight,
         goBack,
         goForward,
+        panBy,
         addHighlight,
         addAnnotation,
         removeHighlight,

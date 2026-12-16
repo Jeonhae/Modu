@@ -8,7 +8,9 @@ import { cn } from "../../../core/lib/utils";
 import { PageLoader } from "../../../ui";
 import type { DocLocation, DocMetadata, TocItem, HighlightColor, Annotation, BookFormat, InkWidthLevel, ReaderSettings } from "../../../core/types";
 import type { ReaderAnnotationTool } from "../hooks/useReaderAnnotationController";
-import type { InkShortcutAction } from "../lib/ink-keyboard";
+import { isInkShortcutEditableTarget, type InkShortcutAction } from "../lib/ink-keyboard";
+import { shouldPanWithKeyboard } from "../lib/reflow-gesture-rules";
+import { resolveKeyboardPanStep } from "../lib/reader-view-scale";
 
 const FORMAT_EXTENSION_MAP: Record<BookFormat, string> = {
     epub: 'epub',
@@ -158,6 +160,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         goToFraction,
         goBack,
         goForward,
+        panBy,
         canGoBack,
         canGoForward,
         search,
@@ -232,6 +235,29 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
     onInkAnnotationAddRef.current = onInkAnnotationAdd;
     const onInkAnnotationRemoveRef = useRef(onInkAnnotationRemove);
     onInkAnnotationRemoveRef.current = onInkAnnotationRemove;
+    const onZoomGestureChangeRef = useRef(onZoomGestureChange);
+    onZoomGestureChangeRef.current = onZoomGestureChange;
+
+    useEffect(() => {
+        const container = containerRef.current;
+        if (!container) return;
+        const handleViewZoomRequest = (event: Event) => {
+            const detail = (event as CustomEvent<{ zoomPercent?: unknown }>).detail;
+            const zoomPercent = detail?.zoomPercent;
+            if (typeof zoomPercent !== "number" || !Number.isFinite(zoomPercent)) return;
+            onZoomGestureChangeRef.current?.(zoomPercent);
+        };
+        const handleStageTransformStart = () => {
+            setFootnote(null);
+            window.dispatchEvent(new CustomEvent("theorem-reader-stage-transform"));
+        };
+        container.addEventListener("view-zoom-request", handleViewZoomRequest);
+        container.addEventListener("stage-transform-start", handleStageTransformStart);
+        return () => {
+            container.removeEventListener("view-zoom-request", handleViewZoomRequest);
+            container.removeEventListener("stage-transform-start", handleStageTransformStart);
+        };
+    }, [containerRef]);
 
     useEffect(() => {
         const engine = getEngine();
@@ -321,8 +347,32 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
 
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.target instanceof HTMLInputElement ||
-                e.target instanceof HTMLTextAreaElement) {
+            const editable = isInkShortcutEditableTarget(e.target)
+                || e.target instanceof HTMLInputElement
+                || e.target instanceof HTMLTextAreaElement;
+            if (editable) {
+                return;
+            }
+
+            const isArrowKey = e.key === 'ArrowLeft'
+                || e.key === 'ArrowRight'
+                || e.key === 'ArrowUp'
+                || e.key === 'ArrowDown';
+            if (e.shiftKey && isArrowKey) {
+                const currentSelection = getSelection();
+                const selectionExtending = Boolean(e.shiftKey && currentSelection?.text?.trim());
+                if (!shouldPanWithKeyboard({ editable, selectionExtending })) {
+                    return;
+                }
+                e.preventDefault();
+                const step = resolveKeyboardPanStep(window.innerWidth);
+                let dx = 0;
+                let dy = 0;
+                if (e.key === 'ArrowLeft') dx = -step;
+                else if (e.key === 'ArrowRight') dx = step;
+                else if (e.key === 'ArrowUp') dy = -step;
+                else dy = step;
+                panBy(dx, dy);
                 return;
             }
 
@@ -365,7 +415,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         return () => {
             window.removeEventListener('keydown', handleKeyDown);
         };
-    }, [next, prev, goToFraction, showNavFeedback]);
+    }, [next, prev, goToFraction, showNavFeedback, panBy, getSelection]);
 
     useEffect(() => {
         
@@ -392,6 +442,10 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         const clampZoom = (value: number) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, value));
         const getTouchDistance = (touchA: Touch, touchB: Touch) =>
             Math.hypot(touchA.clientX - touchB.clientX, touchA.clientY - touchB.clientY);
+        const isReaderHostTarget = (target: EventTarget | null): boolean => {
+            if (!(target instanceof Element)) return false;
+            return target.closest('foliate-view, foliate-paginator') !== null;
+        };
 
         const emitZoom = (nextZoom: number) => {
             const clampedZoom = clampZoom(Math.round(nextZoom));
@@ -414,6 +468,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         };
 
         const handleTouchStart = (e: TouchEvent) => {
+            if (isReaderHostTarget(e.target)) return;
             if (e.touches.length === 2) {
                 pinchActiveRef.current = true;
                 suppressSwipeRef.current = true;
@@ -432,6 +487,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         };
 
         const handleTouchMove = (e: TouchEvent) => {
+            if (isReaderHostTarget(e.target)) return;
             if (e.touches.length !== 2) {
                 return;
             }
@@ -455,6 +511,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         };
 
         const handleTouchEnd = (e: TouchEvent) => {
+            if (isReaderHostTarget(e.target)) return;
             if (pinchActiveRef.current) {
                 if (e.touches.length < 2) {
                     pinchActiveRef.current = false;
@@ -538,30 +595,42 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
             suppressSwipeRef.current = false;
         };
 
-        const handleTouchCancel = () => {
+        const handleTouchCancel = (e: TouchEvent) => {
+            if (isReaderHostTarget(e.target)) return;
             pinchActiveRef.current = false;
             pinchStartDistanceRef.current = 0;
             suppressSwipeRef.current = false;
             lastTapRef.current = null;
         };
 
+        const seenEvents = new WeakSet<Event>();
+        const oncePerEvent = <T extends TouchEvent>(handler: (event: T) => void) => (event: T) => {
+            if (seenEvents.has(event)) return;
+            seenEvents.add(event);
+            handler(event);
+        };
+        const guardedStart = oncePerEvent(handleTouchStart);
+        const guardedMove = oncePerEvent(handleTouchMove);
+        const guardedEnd = oncePerEvent(handleTouchEnd);
+        const guardedCancel = oncePerEvent(handleTouchCancel);
+
         const listenerTargets = [container, container.parentElement].filter(
             (target, index, list): target is HTMLElement => Boolean(target) && list.indexOf(target) === index,
         );
 
         for (const target of listenerTargets) {
-            target.addEventListener('touchstart', handleTouchStart, { passive: true });
-            target.addEventListener('touchmove', handleTouchMove, { passive: false });
-            target.addEventListener('touchend', handleTouchEnd, { passive: false });
-            target.addEventListener('touchcancel', handleTouchCancel, { passive: true });
+            target.addEventListener('touchstart', guardedStart, { passive: true });
+            target.addEventListener('touchmove', guardedMove, { passive: false });
+            target.addEventListener('touchend', guardedEnd, { passive: false });
+            target.addEventListener('touchcancel', guardedCancel, { passive: true });
         }
         
         return () => {
             for (const target of listenerTargets) {
-                target.removeEventListener('touchstart', handleTouchStart);
-                target.removeEventListener('touchmove', handleTouchMove);
-                target.removeEventListener('touchend', handleTouchEnd);
-                target.removeEventListener('touchcancel', handleTouchCancel);
+                target.removeEventListener('touchstart', guardedStart);
+                target.removeEventListener('touchmove', guardedMove);
+                target.removeEventListener('touchend', guardedEnd);
+                target.removeEventListener('touchcancel', guardedCancel);
             }
         };
     }, [getSelection, next, onZoomGestureChange, prev, settings.flow, showNavFeedback]);
@@ -606,7 +675,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
                 ref={containerRef}
                 className={cn('absolute inset-0 z-0 isolate reader-viewport', settings.flow === 'scroll' ? 'scrollbar-solid' : 'custom-scrollbar')}
                 style={{ 
-                    touchAction: settings.flow === 'scroll' ? 'pan-y pinch-zoom' : 'none',
+                    touchAction: settings.flow === 'scroll' ? 'pan-x pan-y pinch-zoom' : 'none',
                     overflow: settings.flow === 'scroll' ? 'auto' : 'hidden',
                     filter: `brightness(${settings.brightness}%)`,
                 }}

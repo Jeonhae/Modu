@@ -34,7 +34,7 @@ import {
     resolveInkBaseScale,
     resolveReaderFontSize,
 } from '../lib/reader-typography';
-import { normalizeViewScale } from '../lib/reader-view-scale';
+import { normalizeViewScale, resolveKeyboardPanStep } from '../lib/reader-view-scale';
 import {
     comicPointToPage,
     pagePointToComic,
@@ -713,7 +713,37 @@ export class FoliateEngine {
                 if (win && !this._keyboardAttached.has(doc)) {
                     this._keyboardAttached.add(doc);
                     win.addEventListener('keydown', (ev: KeyboardEvent) => {
-                        if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement) return;
+                        const editable = isInkShortcutEditableTarget(ev.target);
+                        if (ev.shiftKey && !editable && !this.isFixedLayoutFormat) {
+                            let selectionExtending = false;
+                            try {
+                                const winSelection = win.getSelection?.();
+                                const docSelection = doc.getSelection?.();
+                                selectionExtending = Boolean(
+                                    (winSelection && winSelection.rangeCount > 0 && !winSelection.isCollapsed)
+                                    || (docSelection && docSelection.rangeCount > 0 && !docSelection.isCollapsed),
+                                );
+                            } catch {
+                                selectionExtending = false;
+                            }
+                            if (!selectionExtending) {
+                                let dx = 0;
+                                let dy = 0;
+                                const step = resolveKeyboardPanStep(doc.defaultView?.innerWidth ?? 800);
+                                switch (ev.key) {
+                                    case 'ArrowLeft': dx = -step; break;
+                                    case 'ArrowRight': dx = step; break;
+                                    case 'ArrowUp': dy = -step; break;
+                                    case 'ArrowDown': dy = step; break;
+                                }
+                                if (dx !== 0 || dy !== 0) {
+                                    ev.preventDefault();
+                                    this.panBy(dx, dy);
+                                    return;
+                                }
+                            }
+                        }
+                        if (editable) return;
                         switch (ev.key) {
                             case 'ArrowLeft': ev.preventDefault(); this.prev(); break;
                             case 'ArrowRight': ev.preventDefault(); this.next(); break;
@@ -1283,6 +1313,35 @@ export class FoliateEngine {
     goForward(): void {
         this.cancelActiveInkGesture();
         this.view?.history?.forward();
+    }
+
+    panBy(dx: number, dy: number): void {
+        if (this.isFixedLayoutFormat) return;
+        const safeDx = Number.isFinite(dx) ? dx : 0;
+        const safeDy = Number.isFinite(dy) ? dy : 0;
+        if (safeDx === 0 && safeDy === 0) return;
+        const renderer = this.view?.renderer as any;
+        if (renderer && typeof renderer.scrollStageBy === 'function') {
+            renderer.scrollStageBy(safeDx, safeDy);
+            return;
+        }
+        if (this.flow === 'scroll' && this.container) {
+            const container = this.container as HTMLElement & {
+                scrollBy?: (x: number, y: number) => void;
+                scrollLeft?: number;
+                scrollTop?: number;
+            };
+            try {
+                if (typeof container.scrollBy === 'function') {
+                    container.scrollBy(safeDx, safeDy);
+                } else {
+                    container.scrollLeft = (container.scrollLeft ?? 0) + safeDx;
+                    container.scrollTop = (container.scrollTop ?? 0) + safeDy;
+                }
+            } catch {
+                // Ignore scroll failures on detached or non-scroll containers.
+            }
+        }
     }
 
     canGoBack(): boolean {

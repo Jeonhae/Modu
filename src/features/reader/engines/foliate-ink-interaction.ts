@@ -171,6 +171,9 @@ export class FoliateInkInteractionController {
         if (toolChanged) {
             this.cancelActiveGesture();
             this.tool = nextTool;
+        }
+        this.syncRendererInkTool();
+        if (toolChanged) {
             if (nextTool === "none") {
                 this.detachAllSessions();
                 return;
@@ -183,6 +186,16 @@ export class FoliateInkInteractionController {
         if (nextTool !== "none") {
             this.attachGlobalListeners();
             this.syncLoadedDocuments();
+        }
+    }
+
+    private syncRendererInkTool(): void {
+        try {
+            const renderer = this.host.getView?.()?.renderer;
+            if (!renderer || typeof renderer.setAttribute !== "function") return;
+            renderer.setAttribute("ink-tool", this.tool);
+        } catch {
+            // Renderer may not be mounted yet or may be detached.
         }
     }
 
@@ -216,6 +229,7 @@ export class FoliateInkInteractionController {
     }
 
     syncLoadedDocuments(): void {
+        this.syncRendererInkTool();
         if (!this.isDrawingSupported()) {
             this.cancelActiveGesture();
             this.detachAllDocSessions();
@@ -1144,6 +1158,12 @@ export class FoliateInkInteractionController {
     private handleTouchEvent(session: InkDocSession, event: Event): void {
         if (!this.isDrawingSupported()) return;
         if (!this.isActiveSession(session)) return;
+        const touches = (event as TouchEvent).touches;
+        const touchCount = touches && typeof touches.length === "number" ? touches.length : 0;
+        if (touchCount >= 2) {
+            this.cancelActiveGesture();
+            return;
+        }
         this.stopEvent(event);
     }
 
