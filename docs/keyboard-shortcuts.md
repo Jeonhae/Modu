@@ -28,6 +28,7 @@
 |----------|--------|
 | `Left` / `Right` | Previous / Next page |
 | `Space` | Next page |
+| `Shift+Arrow` | Pan the current reflow page or scroll viewport (does not change the page; ignored while editing or selecting text) |
 | `+` / `-` | Zoom in / Zoom out (PDF only) |
 | `Ctrl+F` | Find in book |
 | `Ctrl+D` | Bookmark current page |

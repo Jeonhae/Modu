@@ -49,25 +49,76 @@ Reader.tsx
 9. The iframe is mounted inside the `foliate-view` element's shadow DOM
 10. `paginator.js` measures `#container` (grid-determined, no layout settle needed) and columnizes
 
-**Zoom and typography:** Reflow font size (`readerSettings.fontSize`) and Layout Zoom
-(`readerSettings.zoom`, percent) combine into one `effectiveFontSize = fontSize * zoomMultiplier`,
-where `zoomMultiplier = zoomPercent / 100` (i.e. `readerSettings.zoom / 100`). Existing persisted
-`fontSize`/`zoom` values are used directly without migration. That effective value drives section
-root `font-size`, generated CSS, scroll distance, ink width (`effectiveFontSize / 18`), and the
-reflow `measureCap` value used for the `max-inline-size` attribute
-(`max-inline-size = max(480, effectiveFontSize * 40)`). Zoom is applied before column calculation;
-`applyZoomSync()` re-applies the same effective value as a safety net. `measureCap` is a cap/divisor
-input, not necessarily the paginator's actual `columnWidth`; in viewport-constrained paged or scroll
-layouts Zoom behaves like an equivalent font-size change and may rewrap text. Fixed-layout PDF,
-CBZ/CBR formats keep their independent CSS/zoom behavior, while pre-paginated EPUB remains on the
-documented reflow path. `handleExternalStyleChange()` is the authoritative runtime settings
-application path; generated reflow CSS and inline section typography must not multiply
-`--reader-zoom` twice. `Reader.tsx` resolves effective settings (article forced scroll, mobile
-single-column, flow-clamped Zoom) and passes them synchronously through
-`updateReaderSettings(updates, effectiveSettings)` so `applyReaderStyles`/`handleExternalStyleChange`
-never apply raw persisted flow/layout before the effective overrides; the store still persists the
-raw settings. `ReaderViewport` mirrors the effective layout/flow props back to the engine after
-settings updates as an idempotent fallback for responsive/article state changes.
+**Zoom and typography:** Reflow font size (`readerSettings.fontSize`) alone drives section
+font-size, generated CSS, `measureCap = max(480, fontSize * 40)` and ink base width
+(`fontSize / 18`). Layout Zoom (`readerSettings.zoom`, percent) applies one geometric stage
+transform to text and overlays; it does not change typography, line breaks, pagination, or v2
+anchor geometry. The stage scales `scale(zoom / 100)` with 100% as an identity/no-extra-layer path.
+Paged page pan is view-only for reading location/progress/TTS; Zoom-only and page-pan updates do
+not invalidate resolved ink or `lastLocation` caches. Fixed-layout PDF/CBZ/CBR keep their own zoom
+paths; pre-paginated EPUB keeps its existing limitation; synthetic RSS EPUBs follow the reflow
+contract.
+
+**Stage and settings ownership:** The reflow paginator owns a static stage in its shadow DOM
+(`#container > #scale-stage > #pan-stage > view element`) created before any iframe is appended.
+`FoliateEngine` sets `view-scale` on the renderer from `getViewScale()` (`zoom_level` clamped by
+flow: 100-200% paged, 50-200% scroll, normalized to four decimals); at 100% `#scale-stage` clears
+both transform and `will-change`, and reflow CSS/inline root font-size uses only base `fontSize`.
+Generated reflow CSS never emits `--reader-zoom`; only fixed-layout CSS keeps
+`calc(fontSize * var(--reader-zoom, 1))` and the fixed-layout `zoom` attribute. `Reader.tsx`
+resolves effective settings (article forced scroll, mobile single-column, flow-clamped Zoom) and
+passes them through `updateReaderSettings(updates, effectiveSettings)` so `applyReaderStyles` /
+`handleExternalStyleChange` never apply raw persisted flow/layout before the effective overrides;
+the store still persists the raw settings. `handleExternalStyleChange()` compares the base style
+key: Zoom-only changes update the renderer `view-scale` and run `applyZoomSync()` without
+regenerating CSS, columnizing, invalidating ink, or relocating; font/style/flow/layout changes
+apply synchronously and invalidate ink layout once. `ReaderViewport` mirrors the effective
+layout/flow props back to the engine after settings updates as an idempotent fallback for
+responsive/article state changes.
+
+### Reflow geometric Zoom stage, input and coordinates
+
+The paginator's static layers are `#container > #scale-stage > #pan-stage > view element`.
+`#scale-stage` carries `scale(viewScale)` (cleared with `will-change` at 1.0), `#pan-stage` carries
+the paged pan offset in local units (`translate3d(-panX / viewScale, -panY / viewScale, 0)`) clamped
+to `viewport * (scale - 1)`, and `#view.element` keeps its logical page `translate3d` and 0.3s
+page-turn transition. `#createView()` and every section replacement remove/append the view element
+inside `#pan-stage`; a loaded iframe is never reparented, and a new chapter or section mounts
+inside the active stage from its first frame (no 100% flash or offset jump). Scrolled flow keeps
+real `#container` scrolling with `scrollbar-gutter: stable`; logical viewport dimensions subtract
+per-axis scrollbar gutters. Paged `#container` remains `overflow: clip`, with explicit pan
+scrollbars shown only when `scale > 1` and overflow exists. Logical `size`, `viewSize`
+(`getBoundingClientRect().size / viewScale`), `start`/`end`, page count, progress fractions and
+navigation anchors use base geometry; `relocate` fractions and scroll extents stay base-calculated.
+
+One shared gesture controller in the paginator owns iframe-local
+`touchstart`/`touchmove`/`touchend`/`touchcancel` and wheel input, attached to the active section
+document and detached on section replacement/destroy. It routes pan, pinch (focal midpoint, scale
+from starting distance, coalesced in `requestAnimationFrame` and committed on the final touch),
+double-tap (100% <-> 130% anchored at the tapped point, suppressed while Pen or Eraser is active),
+100% swipe page turns, boundary page turns when zoomed, and selection-edge auto-pan (mouse/pen
+auto-pan while pan room remains and page turn only at the boundary; touch auto-pans only and never
+auto-turns). `ReaderViewport` forwards `view-zoom-request`/focal points and owns keyboard panning;
+`foliate-engine.ts` attaches one `keydown` path inside each section frame so `Shift+Arrow` pans by
+`resolveKeyboardPanStep` (`max(24px, 10% of the viewport)`) and yields to editable fields and
+native iframe selection extension. Pen/Eraser (`foliate-ink-interaction.ts`) uses base
+iframe-local pointer coordinates and cancels an unfinished stroke/preview without committing when
+a second pointer or touch arrives so the shared pan/pinch gesture can proceed. Starting any zoom
+or pan emits `stage-transform-start`; `ReaderViewport` closes the footnote popover and dispatches
+`theorem-reader-stage-transform`, which closes selection/dictionary/note transient overlays while
+docked TOC/search/settings/annotation panels stay open.
+
+Navigation targets (TOC, bookmarks, annotations, search results, progress restore, internal links
+and footnote returns) resolve in base content geometry and convert through the active scale once
+(`#scrollToRect` centers/clamps paged pan at non-100% scale). Selection, dictionary/action
+popovers, annotation activation and footnote placement convert iframe-local rects once with the
+visual frame origin and `viewScale` (`baseRectToVisualRect` in
+`useReaderAnnotationsAndDictionary.ts`, `foliate-selection.ts`, `foliate-engine.ts`,
+`view.js` footnote messages, and the ink overlay offset in `foliate-ink-core.ts`);
+`reader-view-geometry.ts` supplies base/visual point and rect helpers. Empty, zero-size,
+failed-section and error states keep stage footprint, focal math, pan/scroll offsets and transforms
+finite through `finitePositive`/`normalizeViewScale` guards and recover when a valid section
+loads. Synthetic RSS EPUBs use the same reflow engine, forced Scroll flow and 50-200% Zoom range.
 
 ## Theorem Lens (Footnote & Citation Peek Portals)
 
@@ -125,7 +176,7 @@ The top-bar **Pen** button is icon-only (`aria-label="Pen"`) and opens `ReaderAn
 
 ### Reflow anchors, rendering and coordinate space
 
-`FoliateEngine` delegates ink state to `FoliateInkRenderer` (`src/features/reader/engines/foliate-ink-render-cache.ts`) in a dedicated annotation map outside the text-highlight overlay path. `loadAnnotations` splits ink from text (`isInkAnnotation` / `isTextAnnotation`), and ink is never passed to `view.addAnnotation` or registered in `Overlayer`'s range map/hit-test, so placeholder text never renders as a highlight and ink does not intercept reading gestures. Pure helpers live in `src/features/reader/engines/foliate-ink-core.ts`; v1 anchor primitives (`createInkPointAnchor`, `resolveStoredAnchor`) live in `src/features/reader/lib/ink-anchors.ts` and are wrapped by `resolveReflowStrokePoints` in `foliate-ink-core.ts`, v2 em/box/content-flow anchors and the per-pass measurement cache in `src/features/reader/lib/reflow-ink-v2.ts`, comic normalized coordinate helpers in `src/features/reader/lib/comic-ink-coordinates.ts`, ink rendering/caches/pagination signatures in `src/features/reader/engines/foliate-ink-render-cache.ts`, and pointer/style/gesture sessions in `src/features/reader/engines/foliate-ink-interaction.ts`. Keyboard shortcut classification lives in `src/features/reader/lib/ink-keyboard.ts`.
+`FoliateEngine` delegates ink state to `FoliateInkRenderer` (`src/features/reader/engines/foliate-ink-render-cache.ts`) in a dedicated annotation map outside the text-highlight overlay path. `loadAnnotations` splits ink from text (`isInkAnnotation` / `isTextAnnotation`), and ink is never passed to `view.addAnnotation` or registered in `Overlayer`'s range map/hit-test, so placeholder text never renders as a highlight and ink does not intercept reading gestures. Pure helpers live in `src/features/reader/engines/foliate-ink-core.ts`; base reflow typography and ink base scale in `src/features/reader/lib/reader-typography.ts`, view-scale normalization/pan bounds/focal math/keyboard pan step/eraser tolerance in `src/features/reader/lib/reader-view-scale.ts`, base-to-visual coordinate conversion in `src/features/reader/lib/reader-view-geometry.ts`, shared gesture rules in `src/features/reader/lib/reflow-gesture-rules.ts`, v1 anchor primitives (`createInkPointAnchor`, `resolveStoredAnchor`) in `src/features/reader/lib/ink-anchors.ts` wrapped by `resolveReflowStrokePoints` in `foliate-ink-core.ts`, v2 em/box/content-flow anchors and the per-pass measurement cache in `src/features/reader/lib/reflow-ink-v2.ts`, comic normalized coordinate helpers in `src/features/reader/lib/comic-ink-coordinates.ts`, ink rendering/caches/pagination signatures in `src/features/reader/engines/foliate-ink-render-cache.ts`, and pointer/style/gesture sessions in `src/features/reader/engines/foliate-ink-interaction.ts`. Keyboard shortcut classification lives in `src/features/reader/lib/ink-keyboard.ts`.
 
 Each reflow stroke is stored as a versioned `ink.kind = "reflow"` anchor. The v2 anchor generator in `reflow-ink-v2.ts` (`createReflowV2PointAnchor`) produces the per-point anchors; `buildReflowInkAnnotationV2` in `foliate-ink-core.ts`, called from `foliate-ink-interaction.ts` on pointer lift, wraps them in the `version: 2` payload and the legacy-visible note envelope. New strokes are written as `version: 2` only: a `text` anchor stores a single-character CFI plus `dxEm`/`dyEm` offsets relative to the measured glyph box and the anchored element's computed font size; a `block` anchor stores a block locator plus `dxEm`/`dyEm` relative to the block border box and its computed font size (covering text/flow blocks such as paragraphs, headings, lists and figures, so rewrapping does not stretch the stroke with paragraph height); a `box` anchor stores a media-element locator for `img`, `picture`, `svg`, `canvas` or `video` plus normalized `fx`/`fy` fractions of the element's current box; and a `section` anchor stores finite unclamped `fx`/`fy` fractions of the v2 content-flow box (a body-contents `Range` first, then the body or root rect). Anchor generation tries text (caret to a single-character range) first, then the block/media element under or nearest the point, then the section fallback. Offsets are not clamped, finite values are required and quantized to five decimal places; a point whose measurement, CFI or rect fails is skipped, and fewer than two usable points drops that stroke. Computed font size falls back from the anchored element to the document root and then to the engine content scale times the 18 px default. The same measured DOM rects are used for RTL and vertical writing.
 
@@ -133,19 +184,23 @@ The text vertical origin is the measured `Range` glyph-box top with no leading c
 
 Version 1 reflow ink remains readable as frozen legacy data: v1 `text`/`block` anchors keep raw CSS-pixel `dx`/`dy` offsets and v1 `section` anchors keep the legacy root/body viewport box with `fx`/`fy` clamped to `[0, 1]`, so existing v1 strokes do not move after upgrade. v1 does not store its creation-time scale, so it cannot be made to rescale; there is no automatic migration, rewrite, downgrade or re-anchor UI, and production interaction writes v2 only. Older builds preserve v2 records verbatim but skip rendering them (see `docs/sync.md`).
 
-Drawing coordinates are the section document's client CSS pixel space (`pointer event clientX/clientY`, `Range.getBoundingClientRect()`). The overlay SVG is positioned to share the iframe origin in `paginator.js` (the iframe is centred in the view element and the overlay uses the same offset); `foliate-ink-core.ts` derives the frame/overlay origin delta from both bounding rects so conversion stays correct for nested layouts and tests. Resolved points only resolve anchors for the loaded/visible section; a cross-section locator is rejected so a stroke stays with its source section. Unresolvable points are skipped individually, malformed/unknown-version ink and legacy PDF page drawings are preserved in storage but skipped safely by the reflow renderer, and fewer than two usable points drops just that stroke.
+Drawing coordinates are the section document's base client CSS pixel space (`pointer event clientX/clientY`, `Range.getBoundingClientRect()`); the shared `reader-view-geometry.ts` helpers convert base points/rects to visual viewport coordinates once through the visual frame origin and `viewScale`, and `reader-view-scale.ts` owns view-scale normalization, pan bounds/footprinting, focal pan retention, keyboard pan step and eraser tolerance. The overlay SVG is positioned to share the iframe origin in `paginator.js` (the iframe is centred in the view element and the overlay uses the same offset); `foliate-ink-core.ts` derives the frame/overlay origin delta from both bounding rects and divides by `viewScale` (`computeInkOverlayOffset`) so base-space overlay points stay correct under the scaled stage, nested layouts and tests. Resolved points only resolve anchors for the loaded/visible section; a cross-section locator is rejected so a stroke stays with its source section. Unresolvable points are skipped individually, malformed/unknown-version ink and legacy PDF page drawings are preserved in storage but skipped safely by the reflow renderer, and fewer than two usable points drops just that stroke.
 
 Renders dispatch by payload version: v1 uses the frozen legacy resolver (`resolveStoredAnchor` in `ink-anchors.ts`, wrapped by `resolveReflowStrokePoints` in `foliate-ink-core.ts`); v2 resolves through `reflow-ink-v2.ts` against fresh DOM geometry. Both draw paths with `Overlayer.addInk` inside the dedicated `data-ink-layer` group. Stroke colour comes from `getInkColor`/the ink payload via the same solid design-token colour as
-PDF ink; width is `INK_WIDTH_VALUES[widthLevel] * inkRenderScale(zoom, fontSize)`, where
-`inkRenderScale = effectiveFontSize / 18` and `effectiveFontSize = fontSize * zoomMultiplier`.
-Geometry scales with the actually anchored element/box size: when actual column width can scale
-with `measureCap`, inherited reader text geometry and width scale by the same factor; viewport-
-constrained paged/scroll layouts may rewrap, matching equivalent font-size behavior, while
-`forcePublisherStyles` keeps a fixed-pixel publisher element's geometry while width still follows
-the global effective typography scale (an explicit documented boundary). Resolved points are in
-overlay CSS pixels and the overlayer only writes the SVG path, so there is no double scaling.
+PDF ink; width is `INK_WIDTH_VALUES[widthLevel] * inkRenderScale(fontSize)` where
+`inkRenderScale = fontSize / 18` is the base ink scale (`resolveInkBaseScale`). Reflow Layout
+Zoom supplies the remaining magnification once through the stage's `scale(zoom / 100)`
+transform, which scales both ink path geometry and stroke width with the text and overlays;
+Zoom-only changes therefore do not deform, re-anchor, or redraw ink. Geometry follows the actually
+anchored element/box size in base layout coordinates: font-size changes scale text/observer
+geometry through reflow, while `forcePublisherStyles` keeps a fixed-pixel publisher element's
+geometry and base width still follows `fontSize / 18` (an explicit documented boundary). Resolved
+points stay in base section/overlay CSS pixels and the overlayer only writes the SVG path, so
+there is no double scaling under the stage transform. Fixed-layout PDF/CBZ/CBR keep their own
+`inkRenderScale * zoom` path through their own document scale, and pre-paginated EPUB remains on
+the reflow path.
 
-Resolved point lists are cached per annotation id for the current `(section, layout generation, document)`. A per-layout-generation `ReflowV2MeasurementCache` (`WeakMap`s of computed font sizes, block/media rects, content-flow boxes and block-scan candidates) is shared across all points and annotations in one pass by both v2 resolution and production v2 anchor generation (`foliate-ink-interaction.ts` -> `createReflowV2PointAnchor`); `InkAnchorCache` is only the frozen v1/legacy/test block-scan helper. The resolved-point cache, `ReflowV2MeasurementCache` and legacy `InkAnchorCache` are cleared when layout is invalidated on section load, zoom, font/style changes, flow or layout changes, window/container resize, rotation, and relocation events whose pagination/layout signature for the active section changes. Direct engine setters such as `setZoomLevel()` render immediately with generation guards, while settings-driven style/zoom changes (Reader settings UI -> `applyReaderStyles` -> `handleExternalStyleChange`) coalesce onto a single post-layout animation-frame refresh instead of an immediate plus scheduled duplicate. Ordinary page turns and scroll steps within unchanged pagination do not invalidate caches. Stale ink keys are removed from previously rendered overlayers on redraw/update/remove. The overlay paint order is highlights < ink < search results < active selection; the ink group is `pointer-events: none` at all times (drawing mode captures pointers on the section document instead of the overlay).
+Resolved point lists are cached per annotation id for the current `(section, layout generation, document)`. A per-layout-generation `ReflowV2MeasurementCache` (`WeakMap`s of computed font sizes, block/media rects, content-flow boxes and block-scan candidates) is shared across all points and annotations in one pass by both v2 resolution and production v2 anchor generation (`foliate-ink-interaction.ts` -> `createReflowV2PointAnchor`); `InkAnchorCache` is only the frozen v1/legacy/test block-scan helper. The resolved-point cache, `ReflowV2MeasurementCache` and legacy `InkAnchorCache` are cleared when layout is invalidated on section load, font/style changes, flow or layout changes, window/container resize, rotation, and relocation events whose pagination/layout signature for the active section changes. Zoom-only changes and paged page pan do not invalidate these caches, do not redraw ink, and do not emit a reading-location/relocate update; `lastLocation` stays untouched for Zoom-only updates. Direct fixed-layout engine setters such as `setZoomLevel()` render immediately with generation guards, while settings-driven style/font changes (Reader settings UI -> `applyReaderStyles` -> `handleExternalStyleChange`) coalesce onto a single post-layout animation-frame refresh instead of an immediate plus scheduled duplicate. Ordinary page turns and scroll steps within unchanged pagination do not invalidate caches. Stale ink keys are removed from previously rendered overlayers on redraw/update/remove. The overlay paint order is highlights < ink < search results < active selection; the ink group is `pointer-events: none` at all times (drawing mode captures pointers on the section document instead of the overlay).
 
 ### Comic page ink (paged and continuous scroll)
 
@@ -155,7 +210,7 @@ Page ink renders only on its matching comic page in both comic flows. In paged f
 
 ### Drawing, erasing and cancellation
 
-While Pen or Eraser is active on a reflowable document or a CBZ/CBR comic, `FoliateEngine.setInkDrawing` attaches capture listeners to the active section iframe document (paged mode) or the comic strip's shadow root (scroll mode), and re-applies them as new sections/pages load. The engine sets `touch-action: none` and `user-select: none` on the section document/body or the scroll page/image/scroller elements while active, restores the previous inline values on exit, unload or page teardown (pruning detached page/image entries so bitmaps are not retained), and suppresses `contextmenu`, selection, click/drag and touch swipe/tap handlers. Comic gesture start requires the pointer to land inside the target page image rect. Only the primary pointer and primary button (`button === 0`) draw; one pointer is active at a time, pointer capture is used, and extra pointers (including palm/secondary touches) are ignored without cancelling the active pen or eraser gesture. Pen drags show a temporary preview path in overlay coordinates, then on pointer lift simplify the stroke (`ink-stroke.ts`: min path 2 px, 0.75 px tolerance, max 1024 points). Reflow strokes quantize v2 anchors and build a legacy-visible note envelope (`type: "note"` + placeholder text + `location`) plus the reflow `ink` payload through `buildReflowInkAnnotationV2`; comic strokes simplify in image-local CSS pixels, clamp to the page image rect, normalize with `comicPointToPage` to canonical `[0, 1]` page points, and build the comic page envelope with `pageNumber` and `location = ink:comic:{pageNumber}`. Both update the engine/store once and push one history operation. Eraser drags hit-test resolved reflow polylines or page-local comic display polylines with stroke-width/tolerance (`eraserHitsStroke`), removing whole ink strokes only (text highlights/notes keep their own popup/panel confirmation; comics erase only strokes on the gesture's page). Eraser gestures never create ink and continue while captured across the surface. Pointer cancel/leave/out/blur/lost capture, page/chapter navigation, section load, resize, zoom, layout/flow changes, pagination changes, comic mode switches and mode exit discard an unfinished Pen stroke without committing partial ink; no auto-scroll or cross-page/cross-section stroke continuation occurs. Navigation controls (reflow bottom `ReaderNavbar`, keyboard, the annotation panel Prev/Next controls on PDFs and comics) remain usable without leaving drawing mode.
+While Pen or Eraser is active on a reflowable document or a CBZ/CBR comic, `FoliateEngine.setInkDrawing` attaches capture listeners to the active section iframe document (paged mode) or the comic strip's shadow root (scroll mode), and re-applies them as new sections/pages load. The engine sets `touch-action: none` and `user-select: none` on the section document/body or the scroll page/image/scroller elements while active, restores the previous inline values on exit, unload or page teardown (pruning detached page/image entries so bitmaps are not retained), and suppresses `contextmenu`, selection, click/drag and touch swipe/tap handlers. Comic gesture start requires the pointer to land inside the target page image rect. Only the primary pointer and primary button (`button === 0`) draw; one pointer is active at a time, pointer capture is used, and a second pointer or touch cancels the unfinished stroke/preview without committing or erasing and hands the gesture to the shared stage controller for two-finger pan/pinch (touch sequences stay suppressed until all fingers lift). Pen drags use base iframe-local coordinates (so drawing the same passage at 100% and 150% yields equivalent v2 anchors), show a temporary preview path in overlay coordinates, then on pointer lift simplify the stroke (`ink-stroke.ts`: min path 2 px, 0.75 px tolerance, max 1024 points). Reflow strokes quantize v2 anchors and build a legacy-visible note envelope (`type: "note"` + placeholder text + `location`) plus the reflow `ink` payload through `buildReflowInkAnnotationV2`; comic strokes simplify in image-local CSS pixels, clamp to the page image rect, normalize with `comicPointToPage` to canonical `[0, 1]` page points, and build the comic page envelope with `pageNumber` and `location = ink:comic:{pageNumber}`. Both update the engine/store once and push one history operation. Eraser drags hit-test resolved reflow polylines or page-local comic display polylines with stroke-width/tolerance (`eraserHitsStroke`), removing whole ink strokes only (text highlights/notes keep their own popup/panel confirmation; comics erase only strokes on the gesture's page). Reflow eraser hit testing stays in base coordinates and uses `resolveEraserTolerance(DEFAULT_ERASER_TOLERANCE, viewScale)` (base tolerance / view scale) so screen hit tolerance stays constant across Zoom while the scaled stroke half-width is accounted separately; comic eraser tolerance divides by the page display scale. Wheel/trackpad pan, two-finger pan/pinch and settings Zoom remain available while Pen/Eraser is active; double-tap zoom is suppressed and single-pointer input still draws/erases at the visually scaled location. Eraser gestures never create ink and continue while captured across the surface. Pointer cancel/leave/out/blur/lost capture, page/chapter navigation, section load, resize, zoom, layout/flow changes, pagination changes, comic mode switches and mode exit discard an unfinished Pen stroke without committing partial ink; no auto-scroll or cross-page/cross-section stroke continuation occurs. Navigation controls (reflow bottom `ReaderNavbar`, keyboard, the annotation panel Prev/Next controls on PDFs and comics) remain usable without leaving drawing mode.
 
 `Reader.tsx` wires engine ink callbacks to extracted `applyReaderReflowInkAdd`/`applyReaderReflowInkRemove` helpers plus `recordInkHistory` so drawing, erasing, panel Ink-tab deletion and Undo/Redo each record exactly one session operation; the store roundtrip of an unchanged annotation is a no-op in the engine so freshly drawn strokes keep their seeded layout points until a real layout change. `useActiveDocumentAnnotations` subscribes to the active document slice keyed by `activeDocId` (a book id or `rss:{articleId}`), and `useInkEngineSync` pushes incremental add/update/remove diffs to the engine; `foliate-engine.ts` also handles direct engine navigation via `goToInkAnnotation` using the first anchor CFI/section or page identity without placeholder-text search. Shortcut handling is forwarded from a focused section iframe document (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`, `Ctrl+Y`, `Escape`, ignoring input/textarea/select/contenteditable targets) to the Reader ink controller, so the session history and Escape-to-close behaviour also work while the iframe has focus.
 
@@ -167,7 +222,7 @@ The shared frontend ink path works in browser mode with the existing browser loc
 
 ### Foliate runtime patch workflow
 
-The ink overlay layer is implemented in the tracked `src/features/reader/foliate-js-runtime/overlayer.js` and recorded in `scripts/patches/overlayer-js-runtime.patch`; the `foliate-js` submodule is vendored upstream and is never edited. After changing a tracked runtime file run `bash scripts/sync-foliate-js.sh --refresh-patches`, then verify with `pnpm foliate:check` (or `"D:\Program Files\Git\bin\bash.exe" scripts/sync-foliate-js.sh --check` when bash is not on `PATH`).
+The ink overlay layer is implemented in the tracked `src/features/reader/foliate-js-runtime/overlayer.js` and recorded in `scripts/patches/overlayer-js-runtime.patch`; the reflow stage layers, shared gesture controller and scaled footnote/selection rects live in the tracked `paginator.js`/`view.js` runtime files and their `scripts/patches/*-runtime.patch` files. The `foliate-js` submodule is vendored upstream and is never edited. After changing any tracked runtime file run `bash scripts/sync-foliate-js.sh --refresh-patches`, then verify with `pnpm foliate:check` (or `"D:\Program Files\Git\bin\bash.exe" scripts/sync-foliate-js.sh --check` when bash is not on `PATH`).
 
 ## Full-Text Search
 

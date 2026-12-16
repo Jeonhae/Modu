@@ -411,3 +411,157 @@ long-chapter performance claim. Repeat this protocol on Linux WebKitGTK E2E, And
 hardware/emulator, and Tauri WebView2 before release and record per-cycle p95/max
 frame time, long-frame counts, memory, DOM/listener/layer counts, and first-half vs
 second-half trends.
+
+## Reflow geometric Zoom real-app E2E coverage and limits (2026-12-16)
+
+The Linux WebKitGTK real-app spec `e2e/specs/reflow-ink-scaling.test.mjs` is behavior-based:
+it drives only the visible app through accessibility labels, reader settings controls,
+pointer/keyboard input, TOC/search panels and 1280×800 screenshots, and inspects stored
+annotations through the app's SQLite IPC commands. Its reflow Zoom scenarios cover:
+
+- **Typography versus Zoom separation:** paged and scrolled ink grows with font size and
+  Layout Zoom while stored v2 ink anchors stay byte-for-byte unchanged; paged Zoom
+  100% -> 110% leaves the page number and page count unchanged; media-box ink/image
+  fractions stay aligned through font-size and Zoom changes in paged and scroll flows.
+- **140% -> 150% regression:** a paged stroke drawn at 100% grows with ~1.5/1.4 ratio
+  into 150%, keeps its left anchor within 20 px, does not change page or pagination, and
+  its stored v2 anchor payload is identical after the Zoom step.
+- **Saved non-100% Zoom reopen:** a paged book saved at 150% reopens on page 3 with the
+  stage rendered at 1.5× (frame-height ratio against the 100% baseline); a TOC jump to
+  Chapter 2 and back keeps the 150% scale and zoom slider value. A scroll book saved at
+  50% in Chapter 2 reopens at 50% (frame-width ratio 0.5×) showing Chapter 2.
+- **View-only keyboard pan:** at 150% paged Zoom, `Shift+ArrowRight` moves the visible
+  ink left by more than 60 px while the page counter and all stored ink payloads remain
+  unchanged.
+- **Zoomed search navigation:** at 150%, searching for a chapter-4 paragraph and clicking
+  the result lands in Chapter 4 with the stage still at 1.5×.
+
+The reopen E2E assertions check the settled restored page and scale. First-frame
+“no 100% flash”, no extra pagination/anchor-resolution work on initial open, and center
+anchor math are covered by the engine/runtime Vitest suites rather than sampled from the
+WebDriver first frame.
+
+Not covered by native E2E (recorded limitations; do not infer a pass for these):
+
+- **Internal hyperlink and footnote target navigation at non-100% Zoom:** the generated
+  `makeEpub` fixture has TOC navigation and body text but no in-chapter `<a href>` or
+  footnote/aside markup; `tests/reflow-coordinate-consumers.test.tsx` and engine/runtime
+  tests cover the scaled rect paths, and Task 0 confirmed the footnote postMessage path
+  by code inspection only. Native E2E has no hyperlink/footnote fixture yet.
+- **Transient popover dismissal via a selection popup + Zoom:** a mouse click on the
+  settings control dismisses the selection picker through its document outside-pointer
+  handler before Zoom changes; native touch pinch/double-tap WebDriver injection is not
+  available through the current mouse-only `webdriver.mjs` pointer helper. The
+  `theorem-reader-stage-transform` dismissal path (selection actions, dictionary, note
+  editor, highlight picker) is covered by `tests/reflow-coordinate-consumers.test.tsx`.
+- **Selection-edge auto-pan/turn and Pen/Eraser multi-touch gestures:** mouse/pen
+  selection-edge auto-pan versus touch no-auto-turn, two-finger pan/pinch while Pen or
+  Eraser is active, second-finger stroke cancellation, double-tap suppression, focal
+  pinch/tap anchoring and touch iframe gesture ownership are covered by
+  `tests/reflow-gesture-runtime.test.tsx` and `tests/reflow-gesture-controller.test.ts`,
+  not by real touch/pen hardware or Android WebView.
+- **RTL, vertical writing, double-spread, mobile single-column and sticky layout-mode
+  switches at non-100% Zoom:** covered by runtime/engine unit tests; the E2E fixture
+  EPUB is LTR horizontal auto layout, and no E2E layout-variant fixture exists.
+- **Synthetic RSS EPUB Zoom smoke:** covered by engine/unit tests
+  (`reflow-geometric-zoom-compat.test.ts`); Feeds E2E would need a local feed/network
+  fixture and is not in this spec.
+- **100% identity frame/layer counts, fractional text crispness, in-flight animation
+  smoothness, real WebView2 scrollbar/gutter widths and sustained stress:** only the
+  Task 0 Edge 138 browser-mode probe and synthetic CSS probes exist; the native
+  WebView2/WebKitGTK/Android baselines below remain required.
+- **Windows Tauri WebView2 and macOS WKWebView:** no native WebDriver harness is wired
+  here (Windows needs `msedgedriver`; macOS has no WKWebView driver). Only Linux
+  WebKitGTK runs `pnpm e2e`.
+- **Fixed-layout PDF/CBZ/CBR zoom and page ink:** unchanged compatibility is covered by
+  Rust/TS unit tests and existing reader tests; no Zoom E2E expansion is added for
+  fixed-layout files.
+
+### WebView2 and WebKitGTK post-warm-up baseline methodology
+
+The Task 0 table above is a single pre-patch Edge 138 browser-mode baseline, not a
+post-patch WebView2 or WebKitGTK gate. Repeat that protocol on both native shells with
+the runtime patches applied (WebKitGTK through the Linux E2E host; WebView2 through the
+Windows Tauri shell with CDP/DevTools or an equivalent inspection hook) and record:
+
+1. **Host record:** OS/build, WebView/engine name and exact version, CPU/RAM/GPU/DPR,
+   app window size and app viewport, fixture recipe and EPUB size (use the Task 0
+   `makeEpub` 3-chapter/30-paragraph recipe with an image, plus the very-long-chapter and
+   multi-chapter stress fixture sizes), commit SHA and whether the build is debug or
+   release.
+2. **Warm-up and sampling:** open the fixture, wait for fonts/layers/caches to settle
+   (~4 s in Task 0), capture an idle rAF baseline, then discard warm-up cycles (Task 0
+   used 4 cycles of zoom/pan + flow switching). Collect multiple stable-interval samples
+   after warm-up: at least three separate stable-interval runs, each with at least 10
+   measured cycles, and record the exact cycle count, run count and wall-clock duration.
+   Judge sustained trends from per-cycle/per-sample values and first-half versus
+   second-half averages; ignore one-time warm-up growth and do not pass/fail from a
+   single first/last point. A pass requires no sustained monotonic growth in memory,
+   DOM nodes, listeners or compositor layers and no persistent long-frame stalls;
+   unexplained sawtooth/oscillation is a failure to investigate, not a pass.
+3. **Stress scenarios:** a very long chapter, multi-chapter scroll to the end, repeated
+   150%-200% zoom/pan, and repeated flow switches. Record per-cycle or per-sample p95,
+   p99 and max frame time, counts above `33.4 ms`, `50 ms` and `100 ms`, long tasks,
+   heap used/total (and `performance.memory` if available), DOM node counts,
+   event-listener counts, compositor layers, and first-half versus second-half deltas.
+   Save the raw logs/artifacts path with the release verification record.
+4. **Comparison rule:** keep the 100% identity and 150%/200% transform layer behavior
+   (no extra layer at identity, stage layers expected only while scaled) and compare
+   before/after on the same host and build type rather than mixing hosts. Report
+   platform-specific limitations explicitly without silently changing layout or anchor
+   semantics.
+
+### Android device/emulator verification checklist and record
+
+Android is not covered by Linux E2E or hosted CI, and browser-mode/Vitest passes do not
+substitute for it. Before release/tagging, run on Android hardware and/or an emulator
+and record the result in the release verification record and here.
+
+**Record requirements (every run):** device model/SoC, Android version/API level,
+Android System WebView/Chrome version, app version + commit SHA + APK/AAB artifact
+(note ABI: `arm64-v8a` and 32-bit `armeabi-v7a` if shipped), display density/size and
+orientation, exact EPUB/PDF/CBZ fixtures used, date/tester, and pass/fail per item with
+screenshots/logcat/artifact paths for failures.
+
+**Checklist:**
+
+1. **100% identity:** existing paged swipe/page turns, scroll, selection, pen/eraser
+   drawing and overlays/ink positions are unchanged at 100% (no extra transform layer,
+   flash or crispness regression); Android back still closes panels/drawing mode.
+2. **Zoomed rendering and extents:** paged 150% and 200% reach all four page corners by
+   touch pan, wheel (if attached) and pan scrollbars; scrollbars appear only when
+   overflowing; a page turn at the pan boundary works; 50% scroll fits/centers width
+   with vertical scrolling and no horizontal scrollbar, and 150% scroll reaches the
+   right/bottom edges and last line.
+3. **Touch gestures:** two-finger pinch zooms around the gesture midpoint; double-tap
+   toggles 100% <-> previous non-100% anchored at the tapped point; Pen/Eraser suppress
+   double-tap zoom; single-pointer draws/erases at the visually indicated location;
+   two-finger pan/pinch works while Pen/Eraser is active; a second finger cancels an
+   unfinished stroke/preview with no committed ink; touch gestures inside the iframe
+   execute once (no duplicate page turns or stray strokes).
+4. **Selection and overlays:** selection handles/rects, dictionary/action popovers,
+   highlight picker, note editor, footnote/Theorem Lens placement and search highlights
+   align at 100%, 150% and 200%; touch selection handles may auto-pan but never
+   auto-turn a page; starting a zoom/pan dismisses transient overlays while docked
+   TOC/search/settings/annotation/Ink panels stay open; mouse/pen selection-edge
+   auto-pan works where hardware supports it.
+5. **Navigation and open/resume:** TOC, bookmark, text/Ink annotation, internal
+   hyperlink, footnote/return link, search result, progress scrub/restore and TTS/Media
+   Overlay auto-scroll land visibly at non-100% Zoom; initial open at saved 150% paged
+   and 50% scroll shows the restored location at scale without a 100% flash; missing,
+   invalid or DOM-unresolvable locations fall back to the start while retaining saved
+   Zoom; flow switch clamps 50% -> 100% paged once without double scaling.
+6. **Recovery and compatibility:** empty/zero-size sections, failed section loads and
+   error fallbacks keep transforms/pan/scroll finite and recover when a valid section
+   loads; persisted `fontSize`/`zoom`, v1 legacy ink, v2 anchors, and fixed-layout
+   PDF/CBZ/CBR behavior remain intact (pre-paginated EPUB stays on the reflow path).
+7. **Performance baseline:** follow the post-warm-up methodology above on the device:
+   discard warm-up cycles, collect multiple stable-interval samples over a long chapter,
+   multi-chapter scroll to end, repeated 150%-200% zoom/pan and flow switches; record
+   device frame-time/jank metrics (p95/p99/max, long frames), memory/heap, DOM/listener
+   or equivalent counts, first-half versus second-half trends, and thermal/battery
+   conditions. Judge sustained trends, not a single sample; record raw artifact paths.
+
+If no Android hardware or emulator is available, mark Android verification explicitly as
+an unverified release blocker in the release record and in this document — never infer a
+pass from Linux E2E, Vitest or browser-mode probes.

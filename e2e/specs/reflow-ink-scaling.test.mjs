@@ -15,8 +15,6 @@ const box = new Sandbox("reflow-ink-scaling");
 const title = "Reflow ink scaling book";
 const scrollTitle = "Reflow ink scroll scaling book";
 const imageTitle = "Reflow ink media box book";
-const zoomEquivTitle = "Reflow ink zoom equivalence book";
-const fontEquivTitle = "Reflow ink font equivalence book";
 const files = [
     makeEpub(join(box.files, "ink-scaling.epub"), {
         title, author: "Ink Author", marker: "Marker sentence for ink scaling.",
@@ -31,12 +29,6 @@ const files = [
         paragraphsPerChapter: 8,
         image: { only: true },
     }),
-    makeEpub(join(box.files, "ink-scaling-zoom-equiv.epub"), {
-        title: zoomEquivTitle, author: "Ink Author", marker: "Marker sentence for ink scaling.",
-    }),
-    makeEpub(join(box.files, "ink-scaling-font-equiv.epub"), {
-        title: fontEquivTitle, author: "Ink Author", marker: "Marker sentence for ink scaling.",
-    }),
 ];
 let app;
 
@@ -46,7 +38,7 @@ before(async () => {
     await app.waitFor(async () => !(await app.invoke("plugin:window|is_maximized", { label: "main" })),
         { what: "window leaving maximized state" });
     await setWindowSize(1280, 800);
-    await importBooks(app, files, { expectTitles: [title, scrollTitle, imageTitle, zoomEquivTitle, fontEquivTitle] });
+    await importBooks(app, files, { expectTitles: [title, scrollTitle, imageTitle] });
 });
 after(() => box.dispose());
 
@@ -276,6 +268,87 @@ async function increaseZoomSteps(steps) {
     await closeReaderSettings();
 }
 
+async function decreaseZoomSteps(steps) {
+    await openReaderSettings();
+    await app.click({ role: "button", name: "Layout" });
+    const slider = { role: "slider", name: "Zoom" };
+    const start = Number(await app.value(slider));
+    for (let i = 0; i < steps; i++) {
+        await app.click({ role: "button", name: "Decrease zoom" });
+    }
+    await app.waitFor(async () => Number(await app.value(slider)) === start - steps * 10,
+        { what: `zoom slider to reach ${start - steps * 10}` });
+    await closeReaderSettings();
+}
+
+async function layoutZoomValue() {
+    await openReaderSettings();
+    await app.click({ role: "button", name: "Layout" });
+    const value = Number(await app.value({ role: "slider", name: "Zoom" }));
+    await closeReaderSettings();
+    return value;
+}
+
+async function currentFrameRect() {
+    const frames = await app.bookFrames();
+    const frame = frames.find((entry) => entry.width > 0 && entry.height > 0);
+    assert.ok(frame, `expected a visible book frame, got ${JSON.stringify(frames)}`);
+    return frame;
+}
+
+async function waitForFrameDimension(dimension, baseline, expectedScale, what) {
+    return app.waitFor(async () => {
+        const frames = await app.bookFrames();
+        const frame = frames.find((entry) => entry.width > 0 && entry.height > 0);
+        if (!frame) return null;
+        const ratio = frame[dimension] / baseline[dimension];
+        if (!Number.isFinite(ratio) || Math.abs(ratio - expectedScale) > Math.max(0.08, expectedScale * 0.1)) {
+            return null;
+        }
+        return frame;
+    }, { timeout: 12000, what });
+}
+
+async function jumpToChapter(label) {
+    await app.revealReaderChrome();
+    await app.click({ role: "button", name: "Table of Contents" });
+    const entry = await app.find({ role: "button", name: label });
+    await app.click(entry);
+    await app.waitGone({ role: "button", name: label });
+    await app.waitForText(label);
+}
+
+async function goToPagedStart() {
+    for (let i = 0; i < 40; i++) {
+        const page = await readerPage(app);
+        if (page && page.page <= 1) return page;
+        await app.revealReaderChrome();
+        const before = page;
+        await app.click({ role: "button", name: "Previous page" });
+        await app.waitFor(async () => {
+            const now = await readerPage(app);
+            return now && now.page < before.page ? now : null;
+        }, { what: "returning to page 1" });
+    }
+    throw new Error("could not return to page 1");
+}
+
+async function pressShiftArrow(key) {
+    await app.session.cmd("POST", "/actions", {
+        actions: [{
+            type: "key",
+            id: "kbd",
+            actions: [
+                { type: "keyDown", value: "\uE008" },
+                { type: "keyDown", value: key },
+                { type: "keyUp", value: key },
+                { type: "keyUp", value: "\uE008" },
+            ],
+        }],
+    });
+    await app.session.cmd("DELETE", "/actions").catch(() => {});
+}
+
 async function increaseLineSpacing() {
     await openReaderSettings();
     await app.click({ role: "button", name: "Type" });
@@ -486,15 +559,24 @@ const SCROLL_TEXT_LINE = { fromX: 320, toX: 440, y: 220 };
 
 test("paged EPUB ink scales with font size, zoom, line height, resize and page turns", async () => {
     await openBook(app, title);
+    await resetReaderSettings();
     const startPage = await readerPage(app);
     const before = await drawStroke({ description: "paged marker line", line: PAGED_MARKER_LINE });
     const stored = await waitForStoredReflowInk(title, 1, "stored paged reflow ink");
     assertReflowV2(stored[0]);
+    const originalInk = JSON.parse(JSON.stringify(stored[0].ink));
 
     await increaseFontSize(4); // 18 -> 22 px
     const afterFont = await waitForInkWidthAbove(before.width * 1.12, "paged ink width to grow with font size");
+    await waitForStablePage("paged layout after font size change");
+    const pageBeforeZoom = await readerPage(app);
     await increaseZoom(); // 100% -> 110%
     const afterZoom = await waitForInkWidthAbove(afterFont.width * 1.05, "paged ink width to grow with zoom");
+    const pageAfterZoom = await readerPage(app);
+    assert.deepEqual(pageAfterZoom, pageBeforeZoom, "Zoom-only must not change paged pagination");
+    const storedAfterZoom = await waitForStoredReflowInk(title, 1, "stored paged reflow ink after zoom");
+    assertReflowV2(storedAfterZoom[0]);
+    assert.deepEqual(storedAfterZoom[0].ink, originalInk, "Zoom-only must not re-anchor stored ink");
 
     await resizeAndSettle(1100, 720);
     await waitForAnalysis((state) => (
@@ -538,11 +620,15 @@ test("scrolled EPUB ink stays attached through font size, zoom, resize and line 
     const before = await drawStroke({ description: "scrolled text line", line: SCROLL_TEXT_LINE });
     const stored = await waitForStoredReflowInk(scrollTitle, 1, "stored scrolled reflow ink");
     assertReflowV2(stored[0]);
+    const originalInk = JSON.parse(JSON.stringify(stored[0].ink));
 
     await increaseFontSize(4);
     const afterFont = await waitForInkWidthAbove(before.width * 1.12, "scrolled ink width to grow with font size");
     await increaseZoom();
     const afterZoom = await waitForInkWidthAbove(afterFont.width * 1.05, "scrolled ink width to grow with zoom");
+    const storedAfterZoom = await waitForStoredReflowInk(scrollTitle, 1, "stored scrolled reflow ink after zoom");
+    assertReflowV2(storedAfterZoom[0]);
+    assert.deepEqual(storedAfterZoom[0].ink, originalInk, "Zoom-only must not re-anchor scrolled stored ink");
 
     await resizeAndSettle(1100, 720);
     await waitForAnalysis((state) => {
@@ -586,6 +672,7 @@ test("EPUB media box ink follows image size in paged and scrolled layouts", asyn
     const stored = await waitForStoredReflowInk(imageTitle, 1, "stored media box ink");
     assertReflowV2(stored[0], { kinds: ["box"] });
     assert.ok(!stored[0].location.startsWith("section:"), `box-only ink should navigate via its locator, got ${stored[0].location}`);
+    const originalInk = JSON.parse(JSON.stringify(stored[0].ink));
 
     const baselineState = await waitForAnalysis((state) => {
         const metrics = mediaMetrics(state);
@@ -597,9 +684,12 @@ test("EPUB media box ink follows image size in paged and scrolled layouts", asyn
     await increaseFontSize(4); // 18 -> 22 px; 16em image grows with computed font size
     const scaledByFont = await waitForMediaScale(baselineState, { imageFactor: 1.12, inkFactor: 1.08 },
         "media box ink and image to grow with font size");
-    await increaseZoom(); // image width in em grows with reader zoom
+    await increaseZoom(); // stage magnifies image and ink together
     const scaledByZoom = await waitForMediaScale(scaledByFont, { imageFactor: 1.05, inkFactor: 1.04 },
         "media box ink and image to grow with zoom");
+    const storedAfterZoom = await waitForStoredReflowInk(imageTitle, 1, "stored media box ink after zoom");
+    assertReflowV2(storedAfterZoom[0], { kinds: ["box"] });
+    assert.deepEqual(storedAfterZoom[0].ink, originalInk, "Zoom-only must not re-anchor media box ink");
 
     await setFlow("Scroll");
     const inScroll = await waitForMediaStable(scaledByZoom, "media box ink to stay on its image in scroll mode");
@@ -610,69 +700,165 @@ test("EPUB media box ink follows image size in paged and scrolled layouts", asyn
     await resetReaderSettings();
 });
 
-test("scrolled EPUB Zoom 150% matches font size 27 at Zoom 100%", async () => {
+test("paged EPUB Zoom 140% -> 150% does not reflow or deform ink", async () => {
     await backToLibrary(app);
-    await openBook(app, zoomEquivTitle);
+    await openBook(app, title);
     await resetReaderSettings();
-    await setFlow("Scroll");
-    await waitForStablePage("zoom equivalence baseline scroll layout");
-    await drawStroke({ description: "zoom equivalence marker", line: SCROLL_TEXT_LINE });
-    const baselineInk = await waitForAnalysis((state) => (
-        state.ink && state.ink.width > 40 ? state.ink : null
-    ), "zoom equivalence baseline ink");
-    const originalStored = await waitForStoredReflowInk(zoomEquivTitle, 1, "stored original equivalence ink");
-    assertReflowV2(originalStored[0]);
-    const originalInk = JSON.parse(JSON.stringify(originalStored[0].ink));
+    await goToPagedStart();
+    const storedCountBefore = (await storedReflowInk(title)).length;
+    const original = await drawStroke({ description: "140-150 regression ink", line: PAGED_MARKER_LINE });
+    const storedBefore = await waitForStoredReflowInk(title, storedCountBefore + 1, "140-150 baseline stored ink");
+    for (const annotation of storedBefore) assertReflowV2(annotation);
+    const storedInkBefore = JSON.parse(JSON.stringify(storedBefore.map((annotation) => annotation.ink)));
+
+    await increaseZoomSteps(4); // 100% -> 140%
+    const at140 = await waitForAnalysis((state) => (
+        state.ink && state.ink.width > original.width * 1.3 ? state.ink : null
+    ), "ink at 140%");
+    const pageAt140 = await readerPage(app);
+
+    await increaseZoomSteps(1); // 140% -> 150%
+    const at150 = await waitForAnalysis((state) => (
+        state.ink && state.ink.width > at140.width * 1.05 ? state.ink : null
+    ), "ink at 150%");
+    const pageAt150 = await readerPage(app);
+
+    const widthRatio = at150.width / at140.width;
+    const expectedRatio = 1.5 / 1.4;
+    assert.ok(Math.abs(widthRatio - expectedRatio) <= expectedRatio * 0.12,
+        `150/140 ink width ratio should track zoom: ${JSON.stringify({ at140, at150 })}`);
+    assert.ok(Math.abs(at150.left - at140.left) <= 20,
+        `ink should stay anchored while scaling: ${JSON.stringify({ at140, at150 })}`);
+    assert.equal(pageAt150.page, pageAt140.page, "page number must not change between 140% and 150%");
+    assert.equal(pageAt150.total, pageAt140.total, "pagination must not change between 140% and 150%");
+    const storedAfter = await waitForStoredReflowInk(title, storedBefore.length, "140-150 stored ink after zoom");
+    for (const annotation of storedAfter) assertReflowV2(annotation);
+    assert.deepEqual(
+        storedAfter.map((annotation) => annotation.ink),
+        storedInkBefore,
+        "Zoom-only must not re-anchor ink",
+    );
+
+    await resetReaderSettings();
+});
+
+test("reopening a paged book at saved 150% Zoom restores its page and keeps scale across chapters", async () => {
+    await backToLibrary(app);
+    await openBook(app, title);
+    await resetReaderSettings();
+    await goToPagedStart();
+    await waitForStablePage("paged 100% baseline layout");
+    const baseline = await currentFrameRect();
 
     await increaseZoomSteps(5); // 100% -> 150%
-    const zoomBounds = await waitForAnalysis((state) => (
-        state.ink && state.ink.width > baselineInk.width * 1.18 ? state.ink : null
-    ), "zoomed equivalence ink width");
-    const zoomSignature = await waitForStablePage("Zoom 150% scroll layout after ink redraw");
-    const zoomStored = await waitForStoredReflowInk(zoomEquivTitle, 1, "zoom equivalence ink after zooming");
-    assertReflowV2(zoomStored[0]);
-    assert.deepEqual(zoomStored[0].ink, originalInk);
-    assert.ok(zoomBounds.width > baselineInk.width * 1.18,
-        `zoomed ink width should grow from baseline: ${JSON.stringify({ baselineInk, zoomBounds })}`);
+    await waitForFrameDimension("height", baseline, 1.5, "paged stage at 150%");
+    await nextPage(app);
+    const savedPage = await nextPage(app);
+    assert.equal(savedPage.page, 3);
+    const frameAt150 = await waitForFrameDimension("height", baseline, 1.5, "paged stage at 150% after page turns");
+    assert.ok(frameAt150.height > baseline.height * 1.35,
+        `paged stage should be scaled at 150%: ${JSON.stringify({ baseline, frameAt150 })}`);
 
     await backToLibrary(app);
-    await openBook(app, fontEquivTitle);
+    await openBook(app, title);
+    await app.waitFor(async () => {
+        const page = await readerPage(app);
+        if (!page || page.page !== savedPage.page) return null;
+        const frames = await app.bookFrames();
+        const frame = frames.find((entry) => entry.width > 0 && entry.height > 0);
+        if (!frame) return null;
+        return Math.abs(frame.height / baseline.height - 1.5) <= 0.15 ? { page, frame } : null;
+    }, { timeout: 15000, what: "reopened paged book at its saved 150% page" });
+    assert.equal(await layoutZoomValue(), 150);
+
+    await jumpToChapter("Chapter 2");
+    await waitForFrameDimension("height", baseline, 1.5, "paged stage after chapter transition at 150%");
+    const chapterTwoPage = await readerPage(app);
+    assert.ok(chapterTwoPage && chapterTwoPage.page >= 1, "chapter 2 should show a valid page");
+
+    await jumpToChapter("Chapter 1");
+    await waitForFrameDimension("height", baseline, 1.5, "paged stage after returning to chapter 1 at 150%");
+    assert.equal(await layoutZoomValue(), 150);
+    await resetReaderSettings();
+});
+
+test("reopening a scroll book at saved 50% Zoom restores its chapter at scale", async () => {
+    await backToLibrary(app);
+    await openBook(app, scrollTitle);
     await resetReaderSettings();
     await setFlow("Scroll");
-    await waitForStablePage("font equivalence baseline scroll layout");
-    await drawStroke({ description: "font equivalence marker", line: SCROLL_TEXT_LINE });
-    const baselineFontInk = await waitForAnalysis((state) => (
-        state.ink && state.ink.width > 40 ? state.ink : null
-    ), "font equivalence baseline ink");
-    assert.ok(closeTo(baselineFontInk.width, baselineInk.width, 0.08),
-        `baseline font ink width should match baseline zoom ink: ${JSON.stringify({ baselineInk, baselineFontInk })}`);
-    assert.ok(Math.abs(baselineFontInk.left - baselineInk.left) <= 14,
-        `baseline font ink left should match baseline zoom ink: ${JSON.stringify({ baselineInk, baselineFontInk })}`);
-    assert.ok(Math.abs(baselineFontInk.top - baselineInk.top) <= 14,
-        `baseline font ink top should match baseline zoom ink: ${JSON.stringify({ baselineInk, baselineFontInk })}`);
-    const fontOriginalStored = await waitForStoredReflowInk(fontEquivTitle, 1, "stored baseline font equivalence ink");
-    assertReflowV2(fontOriginalStored[0]);
-    const originalFontInk = JSON.parse(JSON.stringify(fontOriginalStored[0].ink));
+    await waitForStablePage("scroll 100% baseline layout");
+    const baseline = await currentFrameRect();
 
-    await increaseFontSize(9); // 18px -> 27px
-    const fontBounds = await waitForAnalysis((state) => (
-        state.ink && state.ink.width > baselineFontInk.width * 1.18 ? state.ink : null
-    ), "font-equivalent ink width");
-    const fontSignature = await waitForStablePage("font size 27 scroll layout after ink redraw");
-    const fontStored = await waitForStoredReflowInk(fontEquivTitle, 1, "font equivalence ink after increasing size");
-    assertReflowV2(fontStored[0]);
-    assert.deepEqual(fontStored[0].ink, originalFontInk);
-    assert.deepEqual(fontStored[0].ink, zoomStored[0].ink);
-    assert.ok(fontBounds.width > baselineFontInk.width * 1.18,
-        `font-equivalent ink width should grow from baseline: ${JSON.stringify({ baselineFontInk, fontBounds })}`);
-    assert.ok(closeTo(fontBounds.width, zoomBounds.width, 0.08),
-        `font size 27 width should match Zoom 150%: ${JSON.stringify({ zoomBounds, fontBounds })}`);
-    assert.ok(Math.abs(fontBounds.left - zoomBounds.left) <= 14,
-        `font size 27 left should match Zoom 150%: ${JSON.stringify({ zoomBounds, fontBounds })}`);
-    assert.ok(Math.abs(fontBounds.top - zoomBounds.top) <= 14,
-        `font size 27 top should match Zoom 150%: ${JSON.stringify({ zoomBounds, fontBounds })}`);
-    assert.equal(fontSignature, zoomSignature,
-        `font size 27 scroll layout should match Zoom 150%: ${JSON.stringify({ zoomBounds, fontBounds, zoomSignature, fontSignature })}`);
+    await decreaseZoomSteps(5); // 100% -> 50%
+    const at50 = await waitForFrameDimension("width", baseline, 0.5, "scroll stage at 50%");
+    assert.ok(at50.width > 0);
+    await jumpToChapter("Chapter 2");
+    await waitForFrameDimension("width", baseline, 0.5, "scroll stage at 50% after chapter jump");
 
+    await backToLibrary(app);
+    await openBook(app, scrollTitle);
+    await app.waitForText("Chapter 2");
+    await waitForFrameDimension("width", baseline, 0.5, "reopened scroll book at saved 50% Zoom");
+    assert.equal(await layoutZoomValue(), 50);
+    await resetReaderSettings();
+});
+
+test("paged Shift+Arrow pans zoomed ink without changing the page", async () => {
+    await backToLibrary(app);
+    await openBook(app, title);
+    await resetReaderSettings();
+    await goToPagedStart();
+    const storedCountBefore = (await storedReflowInk(title)).length;
+    const before = await drawStroke({ description: "shift-pan marker", line: PAGED_MARKER_LINE });
+    const stored = await waitForStoredReflowInk(title, storedCountBefore + 1, "stored shift-pan ink");
+    for (const annotation of stored) assertReflowV2(annotation);
+    const storedSnapshot = JSON.parse(JSON.stringify(stored.map((annotation) => annotation.ink)));
+
+    await increaseZoomSteps(5); // 100% -> 150%
+    const at150 = await waitForAnalysis((state) => (
+        state.ink && state.ink.width > before.width * 1.35 ? state.ink : null
+    ), "ink at 150% before keyboard pan");
+    const pageBefore = await readerPage(app);
+
+    await pressShiftArrow(Keys.Right);
+    const panned = await waitForAnalysis((state) => (
+        state.ink && state.ink.left < at150.left - 60 ? state.ink : null
+    ), "ink to pan left after Shift+ArrowRight");
+    const pageAfter = await readerPage(app);
+    assert.deepEqual(pageAfter, pageBefore, "Shift+Arrow pan must not change the page");
+    const storedAfter = await waitForStoredReflowInk(title, storedSnapshot.length, "stored ink after keyboard pan");
+    assert.equal(storedAfter.length, storedSnapshot.length, "keyboard pan must not create ink records");
+    assert.deepEqual(
+        storedAfter.map((annotation) => annotation.ink),
+        storedSnapshot,
+        "view-only keyboard pan must not re-anchor stored ink",
+    );
+    assert.ok(panned.width > 40, `panned ink should remain visible: ${JSON.stringify(panned)}`);
+    await resetReaderSettings();
+});
+
+test("search result navigation lands in its chapter at zoomed scale", async () => {
+    await backToLibrary(app);
+    await openBook(app, title);
+    await resetReaderSettings();
+    await goToPagedStart();
+    await waitForStablePage("paged 100% search baseline");
+    const baseline = await currentFrameRect();
+
+    await increaseZoomSteps(5); // 100% -> 150%
+    await waitForFrameDimension("height", baseline, 1.5, "paged stage at 150% before search");
+    await app.revealReaderChrome();
+    await app.click({ role: "button", name: "Search" });
+    await app.fill({ role: "textbox", name: "Search in document" }, "Paragraph 4.1 continues");
+    const result = await app.find({ role: "button", name: /Paragraph 4\.1 continues/ }, { timeout: 20000 });
+    await app.click(result);
+    await app.waitForText(/Chapter 4/);
+    await waitForFrameDimension("height", baseline, 1.5, "paged stage at 150% after search navigation");
+    const targetPage = await readerPage(app);
+    assert.ok(targetPage && targetPage.page >= 1, "search target should land on a valid page");
+    if (await app.exists({ role: "button", name: "Close search" })) {
+        await app.click({ role: "button", name: "Close search" });
+    }
     await resetReaderSettings();
 });
