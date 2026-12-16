@@ -38,6 +38,8 @@ describe("reader typography", () => {
             resolveEffectiveReaderFontSize({} as unknown as number, "1.5" as unknown as number),
         ).toBe(DEFAULT_READER_FONT_SIZE);
         expect(resolveEffectiveReaderFontSize(Number.MAX_VALUE, 2)).toBe(DEFAULT_READER_FONT_SIZE);
+        expect(resolveEffectiveReaderFontSize(Number.MAX_VALUE, 1)).toBe(DEFAULT_READER_FONT_SIZE);
+        expect(resolveEffectiveReaderFontSize(Number.MIN_VALUE, 1)).toBe(DEFAULT_READER_FONT_SIZE);
     });
 
     it("does not add an upper-bound clamp", () => {
@@ -63,6 +65,8 @@ describe("reader typography", () => {
         expect(resolveReaderMeasureCap("18" as unknown as number)).toBe(
             DEFAULT_READER_FONT_SIZE * READER_MEASURE_EM,
         );
+        expect(resolveReaderMeasureCap(Number.MAX_VALUE)).toBe(DEFAULT_READER_FONT_SIZE * READER_MEASURE_EM);
+        expect(resolveReaderMeasureCap(Number.MIN_VALUE)).toBe(DEFAULT_READER_FONT_SIZE * READER_MEASURE_EM);
     });
 
     it("formats effective font sizes consistently", () => {
@@ -77,5 +81,7 @@ describe("reader typography", () => {
         expect(formatEffectiveFontSizePx(Number.POSITIVE_INFINITY)).toBe("18px");
         expect(formatEffectiveFontSizePx("19.8" as unknown as number)).toBe("18px");
         expect(formatEffectiveFontSizePx(null)).toBe("18px");
+        expect(formatEffectiveFontSizePx(Number.MAX_VALUE)).toBe("18px");
+        expect(formatEffectiveFontSizePx(Number.MIN_VALUE)).toBe("18px");
     });
 });
