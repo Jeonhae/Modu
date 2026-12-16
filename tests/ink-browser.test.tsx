@@ -590,6 +590,7 @@ describe("reflowable pen drawing", () => {
             { name: "goTo", trigger: (engine) => { void engine.goTo("epubcfi(/6/4!/4/2)"); } },
             { name: "resize", trigger: () => { window.dispatchEvent(new Event("resize")); } },
             { name: "zoom", trigger: (engine) => { engine.setZoomLevel(1.5); } },
+            { name: "apply-theme-zoom", trigger: (engine) => { engine.applyTheme({ zoom: 150 }); } },
             { name: "flow", trigger: (engine) => { engine.setFlow("scroll"); } },
             { name: "layout", trigger: (engine) => { engine.setLayout("double"); } },
             { name: "mode-exit", trigger: (engine) => { engine.setInkDrawing({ tool: "none" }); } },

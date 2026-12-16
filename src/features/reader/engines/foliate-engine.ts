@@ -364,6 +364,13 @@ export class FoliateEngine {
         }
     }
 
+    private syncBaseStyleKey(): void {
+        const currentSettings = getCurrentReaderSettings();
+        this._lastBaseStyleKey = currentSettings
+            ? baseStyleKey(currentSettings, this.flow, this.layout, this.theme)
+            : '';
+    }
+
     async init(container: HTMLElement): Promise<void> {
         this.container = container;
 
@@ -607,9 +614,7 @@ export class FoliateEngine {
             if (initialSettings) {
                 this.theme = initialSettings.theme;
             }
-            this._lastBaseStyleKey = initialSettings
-                ? baseStyleKey(initialSettings, this.flow, this.layout, this.theme)
-                : '';
+            this.syncBaseStyleKey();
             this.applyRendererViewScale();
 
             this.applySettingsSync();
@@ -1291,6 +1296,7 @@ export class FoliateEngine {
     setLayout(layout: PageLayout): void {
         if (this.layout === layout) return;
         this.layout = layout;
+        this.syncBaseStyleKey();
         this.scheduleSettingsUpdate();
         this.invalidateInkLayout({ refreshNow: false });
     }
@@ -1298,6 +1304,7 @@ export class FoliateEngine {
     setFlow(flow: ReadingFlow): void {
         if (this.flow === flow) return;
         this.flow = flow;
+        this.syncBaseStyleKey();
         const clampedZoom = this.clampZoomLevel(this.zoom_level);
         if (clampedZoom !== this.zoom_level) {
             this.zoom_level = clampedZoom;
@@ -1427,32 +1434,31 @@ export class FoliateEngine {
         if (settings.zoom) this.zoom_level = this.clampZoomLevel(settings.zoom / 100);
 
         const baseChanged = this.flow !== previousFlow || this.layout !== previousLayout;
-        if (settings.zoom) {
+        const fixedLayoutZoom = this.isFixedLayoutFormat && Boolean(settings.zoom);
+        if (fixedLayoutZoom) {
+            this._lastCssSettingsKey = '';
+            this.applySettingsSync();
+            this.applySettingsAsync().catch(() => undefined);
+            this.invalidateInkLayout();
+        } else if (settings.zoom) {
+            this.cancelActiveInkGesture();
             this.applyRendererViewScale();
             this.applyZoomSync();
         }
-        if (this.isFixedLayoutFormat && this.view?.renderer && settings.zoom) {
-            if (this.flow !== 'scroll') {
-                const zoomValue = this.zoom_level === 1.0 ? 'fit-page' : this.zoom_level;
-                this.view.renderer.setAttribute('zoom', String(zoomValue));
-            } else {
-                this.view.renderer.removeAttribute('zoom');
-            }
-        }
         if (baseChanged) {
-            const currentSettings = getCurrentReaderSettings();
-            this._lastBaseStyleKey = currentSettings
-                ? baseStyleKey(currentSettings, this.flow, this.layout, this.theme)
-                : '';
-            this.applyRendererViewScale();
-            this.scheduleSettingsUpdate();
-            this.invalidateInkLayout({ refreshNow: false });
+            this.syncBaseStyleKey();
+            if (!fixedLayoutZoom) {
+                this.applyRendererViewScale();
+                this.scheduleSettingsUpdate();
+                this.invalidateInkLayout({ refreshNow: false });
+            }
         }
     }
 
     setTheme(theme: ReaderTheme): void {
         if (this.theme === theme) return;
         this.theme = theme;
+        this.syncBaseStyleKey();
         this.scheduleSettingsUpdate();
     }
 

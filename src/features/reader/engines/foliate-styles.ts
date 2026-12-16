@@ -135,6 +135,7 @@ export function buildFoliateStyles(params: {
     themeName: ReaderTheme;
     format: BookFormat;
     flow: ReadingFlow;
+    /** Legacy zoom value; reflow typography ignores it (fixed layout uses --reader-zoom). */
     zoomLevel?: number;
     isFixedLayoutFormat?: boolean;
     mediaActiveClass?: string;
