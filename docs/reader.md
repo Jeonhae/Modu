@@ -188,3 +188,257 @@ The frontend (`ImmersionPlayer.ts`) coordinates platform TTS, desktop Supertonic
 ## Speed Reader (`SpeedReader`)
 
 RSVP rapid-serial-visual-reading overlay with optimal-recognition-point highlighting, adjustable WPM, and auto-advance across sections.
+
+## Reflow geometric zoom WebView spike (2026-12-16)
+
+This records the Task 0 real-engine probe for the geometric Layout Zoom design. The
+geometry is the contract the paginator, overlays, input, and ink code must obey; the
+platform baseline values live in `docs/testing-e2e.md`.
+
+**Verified host and method.** Windows 11 (10.0.26300), Node v24.15.0, Microsoft Edge
+138.0.3351.95 headless (`HeadlessChrome/138.0.0.0`, `Edg/138.0.0.0`,
+ANGLE/Intel Iris Xe D3D11, DPR 1). The installed WebView2 Runtime is also
+138.0.3351.95 (same Chromium build), but the Tauri shell itself was not launched: this
+worktree had no prebuilt Rust target, Windows WebDriver/`msedgedriver` is not wired in
+this repo, and building the Rust workspace was outside this spike. Measurements used
+the real Theorem Vite dev app (`pnpm dev`, browser mode) in Edge via CDP, importing a
+real fixture EPUB through the UI (3 chapters, 30 paragraphs/chapter, marker paragraph,
+image figure). Scale was applied as `transform: scale(s); transform-origin: 0 0;
+will-change: transform` on the paginator host (`foliate-view.renderer`) so the loaded
+iframe was not reparented. CSS scroll/gutter/transform probes ran in the same engine on
+synthetic DOM. **Unverified here:** Linux WebKitGTK, Android WebView/device, the Tauri
+WebView2 shell/chrome, touch hardware, and installed WebView2 runtime specifics; run
+the same checklist on those hosts before locking runtime patches and before release.
+
+### Two spaces and engine-reported coordinates (verified in Chromium)
+
+Inside a scaled iframe, iframe-local geometry stays in **base content CSS pixels**,
+while parent `getBoundingClientRect()` calls return **visual viewport pixels**:
+
+| Measurement (1440×900 window, app viewport 1404×801) | 100% | 150% | 200% |
+|---|---|---|---|
+| Renderer/paginator host transform | `none` | `matrix(1.5,0,0,1.5,0,0)` | `matrix(2,0,0,2,0,0)` |
+| Logical container layout box (wrapper probe) | `1333.8125 × 657` | `1333.8125 × 657` | `1333.8125 × 657` |
+| `frameElement.getBoundingClientRect()` (visual) | `x 35.09375, y 72, 4001.4375 × 657` | `x 52.640625, y 108, 6002.15625 × 985.5` | `x 70.1875, y 144, 8002.875 × 1314` |
+| Iframe `innerWidth × innerHeight` | `4001 × 657` | `4001 × 657` | `4001 × 657` |
+| Iframe `visualViewport.scale` | `1` | `1` | `1` |
+| Iframe `Range.getBoundingClientRect()` for selected word (`rang`) | `x 303.375, y 109.53125, 41.765625 × 26` | identical local values | identical local values |
+| Renderer `size / viewSize / pages` (pre-patch, renderer-host transform) | `1333.8125 / 6669.0625 / 5` | `2000.71875 / 10003.59375 / 5` | `2667.625 / 13338.125 / 5` |
+
+In the renderer-host transform probe the paginator host itself was transformed, so
+`renderer.size` read its scaled border box (`1333.8125 × 1.5`, `× 2`) and `viewSize`
+read the scaled view. In a separate zero/valid-section paginator probe, scaling the
+host changed `size 372 → 558`, `viewSize 1116 → 1674`, `end 744 → 930` while `start`
+stayed `372`. A planned scale stage inside an unscaled `#container` keeps `#container`
+measurements logical, but any `getBoundingClientRect()` taken from a scaled descendant
+(iframe, view element, overlay SVG, range/element rects inside the iframe) is
+base-local until explicitly converted. `viewSize` must divide by
+`viewScale` (or not read the transformed rect); `size` must come from unscaled logical
+container geometry.
+
+Formula confirmed at the rendered scale: with a stable stage whose layout origin is
+unscaled, `visual = stageOrigin + (localFrameOffset + localRect) * scale`; equivalently
+`visualFrameOrigin + localRect * scale` using the parent `frameElement` visual rect.
+The probe matched `frameVisual.left/top/width/height` to the base frame rect scaled by
+1.5 exactly (e.g. `4001.4375 × 1.5 = 6002.15625`).
+
+Pointer events delivered inside the iframe use iframe-local base coordinates for
+`clientX/clientY` (and `pageX/pageY`, `offsetX/offsetY`), while `screenX/screenY` are
+visual viewport coordinates. At 150% a mouse `pointerdown` at visual
+`(88.6015625, 202.21875)` in a frame at `left 35.09375, top 72` reported
+`clientX 35.671875, clientY 86.8125` (`(visual - frameOrigin) / 1.5`) and
+`screenX 88.6015625, screenY 202.21875`; the derived `mousedown` rounded to
+`clientX 35, clientY 86`. A pen `pointerdown` at visual `(142.6505, 438)` in a frame at
+`left 52.640625, top 108` reported local `(60.0066, 220)` with the same screen values.
+Touch `pointerdown` likewise reported local `(80.01, 300)`. The common helper must
+therefore treat iframe event `clientX/Y` and `Range`/element rects as base, and
+`screenX/Y` as visual, never mixing them with unscaled frame origins.
+
+**Do not reparent a loaded iframe.** Moving the view element containing the open
+iframe into a newly inserted wrapper in Chromium reloaded the iframe document: the
+app's `__theorem_selection_attached` flag and selection listeners disappeared, inline
+paginator styles reset (column width became `auto`, iframe width became its default
+`4001px`), and the old document state was lost. The scale/pan stage must exist in the
+paginator's shadow DOM from construction, before any view/iframe is appended, and
+`#createView()` must remove/append the view element through the pan stage. The current
+`#createView()` removes/appends `this.#container` directly (paginator.js:781/787); once
+a wrapper is introduced, that path throws or drops the wrapper on section changes.
+
+### Selection and dictionary popover alignment (verified)
+
+Pre-patch `resolvePickerPosition` in
+`src/features/reader/hooks/useReaderAnnotationsAndDictionary.ts` adds iframe-local
+`Range` rects to the visual `frameElement` origin without scaling the local offsets or
+`width`/`height`. Measured on the same fifth word `rang` (local rect
+`x 303.375, y 109.53125, 41.765625 × 26`):
+
+| Scale | Selection visual rect | Action popup rect (`248×214`) | `popupCenterX - selCenterX` | `popupTop - selBottom` |
+|---|---|---|---|---|
+| 100% | `x 338.502, y 181.531, 41.77 × 26` | `x 240.297, y 221.531` | `+4.91 px` | `+14 px` |
+| 150% | `x 507.753, y 272.297, 62.655 × 39` | `x 255.703, y 257.531` | `-159.38 px` | `-53.77 px` (overlaps selection) |
+| 200% | `x 677.004, y 363.063, 83.540 × 52` | `x 273.250, y 293.531` | `-321.52 px` | `-121.53 px` |
+
+Dictionary popup at 150% used the same stored position (`left 216.898, top 257.531`,
+`320 × 164`; its center was `-162.18 px` left of the selection center and top was
+`53.77 px` above the selection bottom). The dictionary actually resolved a definition
+for the word in this probe; the action menu's `Define` opened the dictionary view with
+that same anchor. The popover must convert local rects once through the visual frame
+origin and scale (including `width`, `height`, and popup `height` inputs). The same
+mixed-space sum exists in the `foliate-selection.ts` synthetic-event fallback
+(`iframeRect.left/top + local point`, no scale), the injected selection script's
+`rect` postMessage (local rect consumed against visual frame origin), the
+`foliate-engine.ts` `show-annotation` synthetic click fallback
+(`frameRect.left/top + rect.left/top`), and the `view.js` footnote postMessage
+(`frameRect.top/left + rect.top/left`). The three latter paths were confirmed by code
+inspection; footnote popover interaction was not exercised in this probe.
+
+### 100% identity, crispness, scroll extents, and Paged edges (verified)
+
+- **100% identity:** restored identity after scale cycles returned renderer rect
+  `0,0,1404×801`, computed transform `none`, `will-change: auto`, frameRect
+  `35.09375,72,4001.4375×657`, the same local Range rect, and renderer metrics
+  `size 1333.8125`, `viewSize 6669.0625`, `pages 5`, `page 1`, `start 1333.8125` as the
+  initial 100% state. CDP `LayerTree` counted 15 layers at identity and 15 after
+  restoring identity, vs 16 while `transform: scale(1.5)`/`scale(2)` with
+  `will-change: transform` was active. The identity path must clear both transform and
+  `will-change` (no extra layer at 100%).
+- **Fractional-scale crispness:** aligned screenshot crops of the marker paragraph at
+  100%, 125%, 150%, 175%, and 200% (captured after 550 ms settled, 1× DPR, inspected
+  visually) stayed sharp at every scale; no visible 1× raster upscaling blur was seen in
+  settled Edge/Chromium render. This does not cover in-flight animation frames or
+  WebKitGTK/Android rasterization.
+- **Scroll extents:** a CSS-transformed child contributes its transformed border box to
+  an ancestor's scrollable overflow; `scrollWidth`/`scrollHeight` are integer
+  ceil-rounded (`1985.71875 → 1986`, `808.75 → 809`, `970.5 → 971`; exact `3000`
+  stayed `3000`). In a `657×500` scroll container with `scrollbar-width: thin` and a
+  `2000px` content stage, scale 1.5 gave `clientWidth 647`, `clientHeight 490`,
+  `scrollWidth 971`, `scrollHeight 3000`, max `scrollTop 2510`, max `scrollLeft 324`.
+  At the real reader size `1333.8125×657`, scale 1.5 gave `scrollWidth 1986`,
+  `scrollHeight 3000`, `clientWidth 1324`, `clientHeight 647`, max `scrollTop 2353`,
+  max `scrollLeft 662` (headless Edge thin scrollbars consumed 10 px per axis). Max
+  scroll is therefore `ceil(scaledHeight) - clientHeight` (not
+  `(logicalHeight - viewportHeight) * scale`), and horizontal overflow appears in
+  scrolled mode at scales > 1 because the scaled stage width exceeds the unscaled
+  content box. `scrollbar-gutter: stable` held child `width: 100%` at `390px` for both
+  short and tall content, while `auto` jumped `400px → 390px` when the vertical
+  scrollbar appeared. **Adjustment for Task 3:** `#readLogicalViewport()` reads
+  `getBoundingClientRect()` (`400px` border box), but the scroll container's content
+  box is `clientWidth` (`390px`); setting `#scaleStage.style.width` to the rect width
+  would create a 10 px horizontal overflow at 100% in scrolled mode. Use
+  `clientWidth`/`clientHeight` (or subtract the gutter) for logical scrolled bounds
+  and check WebKitGTK's scrollbar width.
+- **Paged edges:** `#container` uses `overflow: clip`; assigning `scrollTop = 500` was
+  inert (`scrollTop 0`) while `scrollHeight` still reported `2000`, so Paged panning
+  needs the explicit pan layer and controls. Layered composition matched exactly:
+  `scale(1.5)` on the scale stage, `translate3d(-100px,-50px,0)` on the pan stage
+  (local units) and `translate3d(-500px,0,0)` on the view element placed a local
+  `(100,100) 50×20` marker at visual `x -750, y 75, 75×30`, matching
+  `((local + panLocal + viewLocal) * scale)`. Thus the pan layer must translate in
+  local units (`-panX/scale`) so visual pan equals `panX`; pan bounds are
+  `viewport * (scale - 1)` (`666.906 × 328.5` at 150%, `1333.8125 × 657` at 200% for
+  the 1404×801 layout) and must be clamped or blank clipped area shows. Page
+  `translate3d`/transition stays logical and scales visually under the stage.
+
+### RTL, vertical, and double-spread (verified on fixture variants)
+
+- **RTL horizontal** (`page-progression-direction="rtl"`, `dir="rtl"`): `book.dir=rtl`,
+  renderer `dir=rtl`, Paged `scrollProp=scrollLeft`, `sideProp=width`,
+  `size 1333.8125`, `viewSize 6669.0625`, `start 1333.8125`, `end 2667.625`,
+  `page 1`, `pages 5`; frame visual rect `x -2632.53125, y 72, 4001.4375×657`; first
+  paragraph local rect `x 3369.1875, y 62.734, 576.953×83.594`; `next()` moved to
+  `start 2667.625, page 2` and `prev()` returned to `start 1333.8125, page 1`
+  (`atStart true`). Scrolled RTL kept `scrollProp=scrollTop`, `sideProp=height`,
+  `scrollLeft` stayed 0 at both extremes, `scrollTop` ranged `0..2079`
+  (`scrollHeight 2880`, `clientHeight 801`), and `start` was `0` at top; offsets are
+  positive page offsets in Paged and vertical scroll in scrolled flow.
+- **Vertical-rl** (`writing-mode: vertical-rl`, default direction ltr): computed
+  `bodyWritingMode=vertical-rl`, `bodyDirection=ltr`, renderer `dir=ltr`; Paged
+  `scrollProp=scrollTop`, `sideProp=height`, `size 657` (container `799.984×657`),
+  `viewSize 3942`, `start 657`, `end 1314`, `page 1`, `pages 6`, frame rect
+  `x 302, y 72, 799.984×2628`, first paragraph local `x 653.672, y 17.281,
+  83.594×605.328`; `next()` → `start 1314, page 2`. Scrolled vertical used
+  `scrollProp=scrollLeft`, `sideProp=width`, `size 1404`, `viewSize 2879.5`,
+  `scrollWidth 2880`, `clientWidth 1404`, `clientHeight 791`, initial
+  `scrollLeft -79`; setting `-99999` clamped at `-1475`, setting `+99999` gave `1` in
+  this probe (negative vertical-rl scroll offsets and the measuring of `start` via
+  `abs(scrollLeft)` must be preserved; a small positive clamp was observed at the
+  other extreme). Axis helpers must continue to use `scrollProp`/`sideProp` rather
+  than assuming LTR horizontal.
+- **Double-spread:** the 1404×801 Paged layout is a double-spread page: document
+  `column-width` was `596px`, document width `1333.81px` (two columns per page), and
+  `viewSize 6669.0625 = 5 × size` for `pages 5`. `max-column-count-portrait` stays 1
+  for portrait/mobile single-column. The stage must treat a spread as one page/pan
+  unit; scaling it must not change the column count.
+
+### Empty, zero-size, and failed-section outliers (pre-patch baseline)
+
+Probed against the real paginator runtime (no runtime patches):
+- 0×0 host, no sections/view: `size 0`; `viewSize`, `pages`, and `atEnd` throw
+  `Cannot read properties of undefined (reading 'element')`; `page` is non-finite
+  (serialized `null`); `getContents()` returns `[]`; `next()` resolves. After
+  `flow=scrolled`, `size` read `96` on that 0×0 host (internal grid/measurement
+  artifact); `viewSize`/`pages`/`atEnd` still threw.
+- Failed section load (`load()` rejects): `goTo()` resolves, warns with the rejection
+  and `Failed to load section 0`, leaves `getContents().length === 0`, and the same
+  `viewSize`/`pages`/`atEnd` getters throw; no page content is left behind.
+- 0×0 host with a valid section: `goTo()` resolves and loads 1 document (`size 0`,
+  `viewSize 14`), but `start`/`end`/`page`/`pages` are NaN/Infinity (JSON `null`).
+- A zero-size transformed stage (`scale(2)`, `width/height:100%` in 0×0 host) produced
+  a finite all-zero rect and zero scroll extents.
+The Task 3 finite guards (`finitePositive` fallbacks, safe `viewSize` division,
+finite relocate fraction/range) must make every getter finite in these states and
+recover once a valid section loads.
+
+### Pen/Eraser and iframe touch/pointer cancellation (verified in Chromium)
+
+With the Pen/Eraser panel active, both `document.documentElement` and `body` computed
+`touch-action: none` and `user-select: none`; the engine writes both inline with
+`!important` (and restores the previous values). Pen pointer events inside the scaled
+iframe use local base `clientX/Y` and visual `screenX/Y` (example above), pointer
+capture works, and drawn overlay SVG paths live inside the view element with base-space
+`stroke-width` (medium stroke `3`, visually `4.5` at 150% under the ancestor scale).
+The current eraser threshold is `strokeWidth/2 + DEFAULT_ERASER_TOLERANCE` in base
+pixels (`1.5 + 4 = 5.5` base px with stroke width 3): measured at 100%, a base
+offset of `5px` erased and `6px` did not; at 150% a visual offset of `7–8px`
+(`4.67–5.33` base) erased and `10px` (`6.67` base) did not, i.e. the current screen
+tolerance grows from `5.5px` to about `8.25px` at 150%. Task 2's division by
+`viewScale` restores a constant screen eraser tolerance (with the scaled stroke half-
+width accounted for separately).
+
+A two-finger touch sequence while Pen was active (primary touch down/move, then a
+second touch pointerdown with `isPrimary: false`, move, then lifts) produced no
+`pointercancel` in headless Chromium: the second pointerdown was ignored by the
+current handler and the primary finger's stroke was still committed (overlay path
+count increased and the Ink tab count rose by one). The design's "second finger
+cancels unfinished gesture with no committed ink" therefore needs explicit
+controller logic; do not rely on WebView-emitted `pointercancel`. Chromium/Android
+WebView and WebKitGTK can differ in `pointercancel`/gesture heuristics around iframe
+`touch-action: none`, and Android hardware/emulator pen/touch verification remains a
+pre-release gate.
+
+### Concrete changes needed before committing runtime patches
+
+1. Build the static scale/pan stage in the paginator shadow DOM from construction;
+   never reparent a loaded iframe. Update `#createView()` section replacement to use
+   the pan stage (not `#container`), preserving `#view.element` and overlay SVG.
+2. Keep logical measurements off transformed rects: `size` from unscaled container
+   geometry; `viewSize` (and any `getBoundingClientRect`-derived viewport/content
+   sizes used for pages/scroll bounds) divided by `viewScale`; in scrolled flow use
+   `clientWidth`/`clientHeight` or explicitly account for the scrollbar gutter so the
+   stage does not overflow at 100%. Expect ceil-rounded `scrollWidth/scrollHeight` and
+   clamp through browser extents (`scrollHeight - clientHeight`) or finite math.
+3. Convert every local-rect-to-visual consumer once through the frame visual origin
+   and scale before positioning: selection action/dictionary popovers
+   (`useReaderAnnotationsAndDictionary.ts`), selection synthetic fallbacks and
+   postMessage rects (`foliate-selection.ts`), annotation activation fallback
+   (`foliate-engine.ts`), and footnote popover (`view.js`). Use base-space
+   coordinates for ink overlay/hit testing/eraser tolerance and stored anchors.
+4. Keep page translation logical under the scale stage; keep pan in its own layer
+   (`-panX/scale` local translate), clamp to `viewport * (scale - 1)`, and provide
+   Paged scrollbars because `overflow: clip` makes native `scrollLeft/Top` inert.
+   Preserve Paged/scroll direction axes from `scrollProp`/`sideProp` (RTL horizontal,
+   vertical-rl negative `scrollLeft` in Scroll).
+5. Add explicit second-pointer cancellation (no committed ink) to the shared gesture
+   controller and suppress double-tap for Pen/Eraser; do not depend on browser
+   `pointercancel`. Verify the same two-finger/pen/touch trace on WebKitGTK and Android
+   before release; those platforms and the Tauri WebView2 host were not measured here.

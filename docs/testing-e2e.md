@@ -208,3 +208,70 @@ checks stalled and healthy screenshot responses. Existing UI and screenshot
 assertions remain the regression coverage.
 
 The isolated compositor follows [GNOME’s headless GTK testing setup](https://gnome.pages.gitlab.gnome.org/pygobject/guide/testing.html).
+
+## Geometric zoom real-WebView baseline (2026-12-16)
+
+This is the Task 0 post-warm-up perf/resource baseline for the reflow geometric
+Layout Zoom plan, recorded alongside the coordinate findings in `docs/reader.md`.
+
+### Verified host and method
+
+- **Verified:** Windows 11 build 26300, Intel Core i5-11300H (4 cores / 8 threads),
+  15.8 GB RAM, Node v24.15.0, Microsoft Edge 138.0.3351.95 headless
+  (`HeadlessChrome/138.0.0.0`, `Edg/138.0.0.0`; ANGLE/Intel Iris Xe D3D11, DPR 1).
+  Installed WebView2 Runtime is also 138.0.3351.95. The real Theorem Vite app
+  (`pnpm dev`, browser mode) was opened in Edge through CDP; a fixture EPUB was
+  imported through the UI and opened in the reader (3 chapters, 30 paragraphs/chapter,
+  marker paragraph, image; 1404×801 app viewport, 1440×900 host window).
+- **Not verified / host limitations:** the Tauri WebView2 shell itself (no prebuilt
+  Rust target or Windows WebDriver wiring in this repo; Rust workspace build not
+  attempted for this spike), Linux WebKitGTK (E2E host), and Android device/emulator.
+  These must be measured before release; the Linux E2E harness and Android emulator
+  are the required follow-up hosts. No fabricated values for them are included.
+
+The current runtime has no geometric stage yet, so the probe applied the planned
+geometric transform to the paginator host (`transform: translate(-panX,-panY)
+scale(s)` with `transform-origin: 0 0; will-change: transform`) without reparenting
+the iframe. This is a pre-patch baseline; note the pre-patch paginator measures
+transformed `getBoundingClientRect()` values, so flow-switch cycles include that
+measurement artifact and are not identical to the planned unscaled-container runtime.
+
+### Sampling protocol
+
+1. Open the fixture book in Edge headless, wait ~4 s for fonts, layers, and caches to
+   settle.
+2. Idle frame baseline: 1 s of `requestAnimationFrame` deltas (`61` frames).
+3. **Warm-up (discarded):** 4 cycles of zoom/pan + flow switching.
+4. Clear samples; measure **10 stable-interval cycles** (~7.27 s, 436 frames). Each
+   cycle: rAF-driven ping-pong pan at 150% for 180 ms and at 200% for 180 ms, then
+   toggle paginator `flow` scrolled → paginated (120 ms each), restoring 100% between
+   phases. Long tasks observed with `PerformanceObserver('longtask')`; heap via CDP
+   `Runtime.getHeapUsage` and `performance.memory`; DOM/listeners via CDP
+   `Memory.getDOMCounters` (plus pierced `DOM.getDocument` nodes and targeted
+   `DOMDebugger.getEventListeners`); compositor layers via `LayerTree`.
+5. Judge sustained monotonic trend and long frames, not first/last samples or
+   warm-up growth.
+
+### Measured values (Windows Edge 138 headless, pre-patch)
+
+| Metric | Baseline / measured values |
+|---|---|
+| Idle rAF baseline | 61 frames; median `16.7 ms`, p95 `16.9 ms`, max `16.9 ms` (60 Hz headless) |
+| Measured frame time (10 cycles) | 436 frames / `7266.6 ms`; median `16.7 ms`, p95 `16.8 ms`, p99 `16.9 ms`, max `17.0 ms`; `0` frames > `33.4 ms`, `0` > `50 ms`, `0` > `100 ms`; `0` long tasks |
+| Heap (`Runtime.getHeapUsage`, post-warm-up start → end) | used `36,346,536 → 37,709,720 B` (`34.7 → 36.0 MiB`); total `52,854,784 → 63,340,544 B`; per-cycle used `36.48–48.12 MB` sawtooth (no monotonic growth) |
+| `performance.memory.usedJSHeapSize` | per-cycle `78.77–90.41 MB` (window-isolate measure; includes the app/iframe heap; separate from CDP `Runtime.getHeapUsage`) |
+| DOM counters (`Memory.getDOMCounters`) | nodes start `949` → cycles `965..1013` → end `957`; documents `6`; main document elements `588` every cycle; iframe elements `41` every cycle; pierced DOM nodes `795` at start and `795` at end |
+| Listeners | targeted (`mainWindow/mainDocument/renderer`): `16/6/9` at start and end; `Memory.getDOMCounters.jsEventListeners`: `350` start → per-cycle sawtooth `383..902` (periodic ramp/reset) → `383` end |
+| Compositor layers (`LayerTree`) | `15` at start, every cycle, and end; a separate scale probe counted `15` at identity, `16` with `scale(1.5)`/`scale(2)` + `will-change: transform`, and `15` again after restoring identity |
+
+The listener-counter sawtooth (not monotonic; start/end equal) should be re-checked
+against the planned runtime without the pre-patch flow/render churn; treat it as an
+observation to monitor, not as proof of listener cleanliness. The frame budget on
+this host/fixture is well below a 33.4 ms long-frame threshold (p95 ~16.8 ms,
+matching the 60 Hz idle baseline); no sustained monotonic heap, DOM, node, or layer
+growth was seen over 10 measured cycles after warm-up. This is a small fixture and
+headless Chromium, not a GPU/WebKitGTK/Android or large-book claim: repeat the same
+protocol on Linux WebKitGTK E2E, Android hardware/emulator, and Tauri WebView2 with
+the larger library/long-chapter fixture before release, and record p95 frame time,
+long-frame counts, memory, DOM/listener/layer counts, and first-half vs second-half
+trends.
