@@ -669,6 +669,71 @@ describe("Foliate paginator geometric view scale", () => {
         }
     });
 
+    it("shows paged pan scrollbars only while zoomed and wheel deltas pan the stage", async () => {
+        const paginator = createOpenPaginator([
+            { load: async () => "about:blank" },
+        ]);
+        try {
+            const { frame } = await loadSection(paginator, 0);
+            const { container } = stageElements(frame);
+            const barX = container.querySelector("#pan-scrollbar-x") as HTMLElement;
+            const barY = container.querySelector("#pan-scrollbar-y") as HTMLElement;
+            expect(barX).not.toBeNull();
+            expect(barY).not.toBeNull();
+            expect(barX.hidden).toBe(true);
+            expect(barY.hidden).toBe(true);
+            mockContainerGeometry(container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+            });
+
+            paginator.setAttribute("view-scale", "1.5");
+            expect(barX.hidden).toBe(false);
+            expect(barY.hidden).toBe(false);
+            expect(paginator.panScrollbarState).toEqual({ overflowX: 200, overflowY: 300 });
+
+            const starts: Event[] = [];
+            paginator.addEventListener("stage-transform-start", (e: Event) => starts.push(e));
+            const event = new WheelEvent("wheel", {
+                deltaX: 10,
+                deltaY: 30,
+                bubbles: true,
+                cancelable: true,
+            });
+            container.dispatchEvent(event);
+            expect(event.defaultPrevented).toBe(true);
+            expect(paginator.getStagePan()).toEqual({ x: 10, y: 30 });
+            expect(starts).toHaveLength(1);
+            expect(starts[0].bubbles).toBe(true);
+            expect(starts[0].composed).toBe(true);
+
+            paginator.setAttribute("flow", "scrolled");
+            expect(barX.hidden).toBe(true);
+            expect(barY.hidden).toBe(true);
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("clamps/resets pan and exposes finite paged scrollbar overflow state", () => {
+        const paginator = createPaginator();
+        try {
+            paginator.setAttribute("view-scale", "1.5");
+            paginator.setStagePan(99999, 99999);
+            expect(paginator.stageMetrics.panX).toBeLessThanOrEqual(paginator.stageMetrics.maxPanX);
+            expect(paginator.stageMetrics.panY).toBeLessThanOrEqual(paginator.stageMetrics.maxPanY);
+            paginator.resetStagePan();
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+            expect(typeof paginator.panScrollbarState).toBe("object");
+            expect(Number.isFinite(paginator.panScrollbarState.overflowX)).toBe(true);
+            expect(Number.isFinite(paginator.panScrollbarState.overflowY)).toBe(true);
+        } finally {
+            paginator.destroy?.();
+        }
+    });
+
     it("dispatches safe relocate for element and range anchors with zero scrolled viewSize", async () => {
         const paginator = createOpenPaginator([
             { load: async () => "about:blank" },

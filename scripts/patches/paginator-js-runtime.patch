@@ -440,16 +440,18 @@
          'max-inline-size', 'max-block-size', 'max-column-count',
      ]
      #root = this.attachShadow({ mode: 'closed' })
-@@ -431,6 +470,8 @@
+@@ -431,6 +470,10 @@
      #top
      #background
      #container
 +    #scaleStage
 +    #panStage
++    #panBarX
++    #panBarY
      #header
      #footer
      #view
-@@ -438,9 +479,9 @@
+@@ -438,9 +481,9 @@
      #rtl = false
      #margin = 0
      #index = -1
@@ -461,7 +463,7 @@
      #styles
      #styleMap = new WeakMap()
      #mediaQuery = matchMedia('(prefers-color-scheme: dark)')
-@@ -449,6 +490,13 @@
+@@ -449,6 +492,13 @@
      #touchState
      #touchScrolled
      #lastVisibleRange
@@ -475,7 +477,7 @@
      constructor() {
          super()
          this.#root.innerHTML = `<style>
-@@ -499,19 +547,63 @@
+@@ -499,19 +549,78 @@
                  }
              }
          }
@@ -532,6 +534,21 @@
 +            height: 100%;
 +            transform-origin: 0 0;
 +        }
++        #pan-scrollbar-x, #pan-scrollbar-y {
++            position: absolute;
++            z-index: 4;
++            pointer-events: auto;
++            touch-action: none;
++        }
++        #pan-scrollbar-x { left: 0; right: 0; bottom: 0; height: 5px; }
++        #pan-scrollbar-y { top: 0; bottom: 0; right: 0; width: 5px; }
++        #pan-scrollbar-x[hidden], #pan-scrollbar-y[hidden] { display: none; }
++        #pan-scrollbar-x .pan-thumb, #pan-scrollbar-y .pan-thumb {
++            background: color-mix(in srgb, currentColor 30%, transparent);
++            border-radius: 9999px;
++        }
++        #pan-scrollbar-x .pan-thumb { height: 100%; }
++        #pan-scrollbar-y .pan-thumb { width: 100%; }
 +        :host([flow="scrolled"]) #container {
 +            scrollbar-gutter: stable;
 +        }
@@ -541,28 +558,33 @@
          }
          #header {
              grid-column: 3 / 4;
-@@ -544,7 +636,7 @@
+@@ -544,7 +653,7 @@
          <div id="top">
              <div id="background" part="filter"></div>
              <div id="header"></div>
 -            <div id="container"></div>
-+            <div id="container"><div id="scale-stage"><div id="pan-stage"></div></div></div>
++            <div id="container"><div id="scale-stage"><div id="pan-stage"></div></div><div id="pan-scrollbar-x" hidden><div class="pan-thumb"></div></div><div id="pan-scrollbar-y" hidden><div class="pan-thumb"></div></div></div>
              <div id="footer"></div>
          </div>
          `
-@@ -552,8 +644,11 @@
+@@ -552,8 +661,16 @@
          this.#top = this.#root.getElementById('top')
          this.#background = this.#root.getElementById('background')
          this.#container = this.#root.getElementById('container')
 +        this.#scaleStage = this.#root.getElementById('scale-stage')
 +        this.#panStage = this.#root.getElementById('pan-stage')
++        this.#panBarX = this.#root.getElementById('pan-scrollbar-x')
++        this.#panBarY = this.#root.getElementById('pan-scrollbar-y')
++        this.#bindPanScrollbar(this.#panBarX, 'x')
++        this.#bindPanScrollbar(this.#panBarY, 'y')
++        this.#container.addEventListener('wheel', this.#onWheel.bind(this), { passive: false })
          this.#header = this.#root.getElementById('header')
          this.#footer = this.#root.getElementById('footer')
 +        this.#applyViewScale()
  
          this.#observer.observe(this.#container)
          this.#container.addEventListener('scroll', () => this.dispatchEvent(new Event('scroll')))
-@@ -568,7 +663,9 @@
+@@ -568,7 +685,9 @@
          this.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
          this.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)
          this.addEventListener('touchend', this.#onTouchEnd.bind(this))
@@ -573,7 +595,7 @@
              doc.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
              doc.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)
              doc.addEventListener('touchend', this.#onTouchEnd.bind(this))
-@@ -583,40 +680,66 @@
+@@ -583,40 +702,66 @@
                  else setSelectionTo(this.#anchor, -1)
              }
          })
@@ -662,7 +684,7 @@
          })
  
          this.#mediaQueryListener = () => {
-@@ -637,10 +760,13 @@
+@@ -637,10 +782,13 @@
                  this.#top.style.setProperty('--_' + name, value)
                  break
              case 'max-inline-size':
@@ -677,7 +699,7 @@
          }
      }
      open(book) {
-@@ -650,29 +776,62 @@
+@@ -650,29 +798,62 @@
              if (detail.type !== 'text/css') return
              const w = innerWidth
              const h = innerHeight
@@ -753,7 +775,7 @@
          return this.#view
      }
      #beforeRender({ vertical, rtl, background }) {
-@@ -680,42 +839,28 @@
+@@ -680,42 +861,28 @@
          this.#rtl = rtl
          this.#top.classList.toggle('vertical', vertical)
  
@@ -809,7 +831,7 @@
              this.setAttribute('dir', vertical ? 'rtl' : 'ltr')
              this.#top.style.padding = '0'
              const columnWidth = maxInlineSize
-@@ -725,15 +870,15 @@
+@@ -725,15 +892,15 @@
              this.#header.replaceChildren()
              this.#footer.replaceChildren()
  
@@ -829,7 +851,7 @@
              : divisor
          const marginalStyle = {
              gridTemplateColumns: `repeat(${marginalDivisor}, 1fr)`,
-@@ -749,10 +894,31 @@
+@@ -749,10 +916,31 @@
          this.#header.replaceChildren(...heads)
          this.#footer.replaceChildren(...feet)
  
@@ -862,7 +884,7 @@
          this.#view.render(this.#beforeRender({
              vertical: this.#vertical,
              rtl: this.#rtl,
-@@ -773,33 +939,174 @@
+@@ -773,33 +961,245 @@
              : scrolled ? 'height' : 'width'
      }
      get size() {
@@ -979,6 +1001,7 @@
 +            this.#scaleStage.style.willChange = 'transform'
 +        }
 +        this.#refreshStageBounds()
++        this.#updatePanScrollbars()
 +    }
 +    #clampStagePan() {
 +        const { maxPanX, maxPanY } = this.stageMetrics
@@ -990,6 +1013,75 @@
 +                ? `translate3d(${-this.#panX / scale}px, ${-this.#panY / scale}px, 0)`
 +                : ''
 +        }
++        this.#updatePanScrollbars()
++    }
++    #updatePanScrollbars() {
++        if (!this.#panBarX || !this.#panBarY) return
++        const metrics = this.stageMetrics
++        const showX = !this.scrolled && metrics.scale > 1 && metrics.maxPanX > 0
++        const showY = !this.scrolled && metrics.scale > 1 && metrics.maxPanY > 0
++        this.#panBarX.hidden = !showX
++        this.#panBarY.hidden = !showY
++        if (showX) {
++            const client = Math.max(1, this.#container.clientWidth)
++            const thumb = Math.max(24, client * (client / (client + metrics.maxPanX)))
++            const track = Math.max(1, client - thumb)
++            const ratio = metrics.maxPanX > 0 ? metrics.panX / metrics.maxPanX : 0
++            this.#panBarX.firstElementChild.style.width = `${thumb}px`
++            this.#panBarX.firstElementChild.style.transform = `translateX(${ratio * track}px)`
++        }
++        if (showY) {
++            const client = Math.max(1, this.#container.clientHeight)
++            const thumb = Math.max(24, client * (client / (client + metrics.maxPanY)))
++            const track = Math.max(1, client - thumb)
++            const ratio = metrics.maxPanY > 0 ? metrics.panY / metrics.maxPanY : 0
++            this.#panBarY.firstElementChild.style.height = `${thumb}px`
++            this.#panBarY.firstElementChild.style.transform = `translateY(${ratio * track}px)`
++        }
++    }
++    #bindPanScrollbar(bar, axis) {
++        if (!bar) return
++        let drag = null
++        bar.addEventListener('pointerdown', e => {
++            const metrics = this.stageMetrics
++            const max = axis === 'x' ? metrics.maxPanX : metrics.maxPanY
++            const span = axis === 'x' ? bar.clientWidth : bar.clientHeight
++            const thumb = axis === 'x' ? bar.firstElementChild.offsetWidth : bar.firstElementChild.offsetHeight
++            drag = { pointerId: e.pointerId, start: axis === 'x' ? metrics.panX : metrics.panY, max, track: Math.max(1, span - thumb) }
++            bar.setPointerCapture?.(e.pointerId)
++            e.preventDefault()
++            e.stopPropagation()
++        })
++        bar.addEventListener('pointermove', e => {
++            if (!drag || e.pointerId !== drag.pointerId || drag.max <= 0) return
++            const delta = axis === 'x' ? e.movementX : e.movementY
++            const next = drag.start + (delta / drag.track) * drag.max
++            if (axis === 'x') this.setStagePan(next, this.#panY)
++            else this.setStagePan(this.#panX, next)
++        })
++        const end = e => {
++            if (drag && (e?.pointerId == null || e.pointerId === drag.pointerId)) drag = null
++        }
++        bar.addEventListener('pointerup', end)
++        bar.addEventListener('pointercancel', end)
++    }
++    #onWheel(e) {
++        if (this.scrolled || this.#viewScale <= 1) return
++        const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 800 : 1
++        const dx = finiteNumber(e.deltaX, 0) * unit
++        const dy = finiteNumber(e.deltaY, 0) * unit
++        if (!dx && !dy) return
++        if (this.stageMetrics.maxPanX <= 0 && this.stageMetrics.maxPanY <= 0) return
++        e.preventDefault()
++        this.dispatchEvent(new CustomEvent('stage-transform-start', {
++            bubbles: true,
++            composed: true,
++        }))
++        this.scrollStageBy(dx, dy)
++    }
++    get panScrollbarState() {
++        const { maxPanX, maxPanY } = this.stageMetrics
++        return { overflowX: maxPanX, overflowY: maxPanY }
 +    }
 +    setStagePan(panX, panY) {
 +        this.#panX = finiteNumber(panX, 0)
@@ -1019,6 +1111,7 @@
 +                ? `translate3d(0, ${-safeOffset}px, 0)`
 +                : `translate3d(${-safeOffset}px, 0, 0)`
 +        }
++        this.#updatePanScrollbars()
 +        this.dispatchEvent(new Event('scroll'))
      }
      scrollBy(dx, dy) {
@@ -1048,7 +1141,7 @@
      }
      snap(vx, vy) {
          const velocity = this.#vertical ? vy : vx
-@@ -814,55 +1121,162 @@
+@@ -814,55 +1214,162 @@
  
          this.#scrollToPage(page, 'snap').then(() => {
              const dir = page <= 0 ? -1 : page >= pages - 1 ? 1 : null
@@ -1227,7 +1320,7 @@
      #getRectMapper() {
          if (this.scrolled) {
              const size = this.viewSize
-@@ -881,95 +1295,157 @@
+@@ -881,95 +1388,158 @@
                  : f => f
      }
      async #scrollToRect(rect, reason) {
@@ -1298,6 +1391,7 @@
      }
      async #scrollToPage(page, reason, smooth) {
 -        const offset = this.size * (this.#rtl ? -page : page)
++        if (reason === 'page' || reason === 'snap') this.resetStagePan()
 +        const safePage = finiteNumber(page, 1)
 +        const offset = this.size * (this.#rtl ? -safePage : safePage)
          return this.#scrollTo(offset, reason, smooth)
@@ -1427,7 +1521,7 @@
          this.#index = index
          const hasFocus = this.#view?.document?.hasFocus()
          if (src) {
-@@ -979,6 +1455,18 @@
+@@ -979,6 +1549,18 @@
                      const $styleBefore = doc.createElement('style')
                      doc.head.prepend($styleBefore)
                      const $style = doc.createElement('style')
@@ -1446,7 +1540,7 @@
                      doc.head.append($style)
                      this.#styleMap.set(doc, [$styleBefore, $style])
                  }
-@@ -994,14 +1482,27 @@
+@@ -994,14 +1576,27 @@
              }))
              this.#view = view
          }
@@ -1476,7 +1570,7 @@
          if (index === this.#index) await this.#display({ index, anchor, select })
          else {
              const oldIndex = this.#index
-@@ -1015,7 +1516,7 @@
+@@ -1015,7 +1610,7 @@
                  .catch(e => {
                      console.warn(e)
                      console.warn(new Error(`Failed to load section ${index}`))
@@ -1485,7 +1579,7 @@
                  }))
          }
      }
-@@ -1060,14 +1561,24 @@
+@@ -1060,14 +1655,24 @@
      async #turnPage(dir, distance) {
          if (this.#locked) return
          this.#locked = true
@@ -1518,7 +1612,7 @@
      }
      prev(distance) {
          return this.#turnPage(-1, distance)
-@@ -1108,21 +1619,22 @@
+@@ -1108,21 +1713,22 @@
              $style.textContent = style
          } else $style.textContent = styles
  

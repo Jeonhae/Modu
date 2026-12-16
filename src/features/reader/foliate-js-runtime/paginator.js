@@ -472,6 +472,8 @@ export class Paginator extends HTMLElement {
     #container
     #scaleStage
     #panStage
+    #panBarX
+    #panBarY
     #header
     #footer
     #view
@@ -598,6 +600,21 @@ export class Paginator extends HTMLElement {
             height: 100%;
             transform-origin: 0 0;
         }
+        #pan-scrollbar-x, #pan-scrollbar-y {
+            position: absolute;
+            z-index: 4;
+            pointer-events: auto;
+            touch-action: none;
+        }
+        #pan-scrollbar-x { left: 0; right: 0; bottom: 0; height: 5px; }
+        #pan-scrollbar-y { top: 0; bottom: 0; right: 0; width: 5px; }
+        #pan-scrollbar-x[hidden], #pan-scrollbar-y[hidden] { display: none; }
+        #pan-scrollbar-x .pan-thumb, #pan-scrollbar-y .pan-thumb {
+            background: color-mix(in srgb, currentColor 30%, transparent);
+            border-radius: 9999px;
+        }
+        #pan-scrollbar-x .pan-thumb { height: 100%; }
+        #pan-scrollbar-y .pan-thumb { width: 100%; }
         :host([flow="scrolled"]) #container {
             scrollbar-gutter: stable;
         }
@@ -636,7 +653,7 @@ export class Paginator extends HTMLElement {
         <div id="top">
             <div id="background" part="filter"></div>
             <div id="header"></div>
-            <div id="container"><div id="scale-stage"><div id="pan-stage"></div></div></div>
+            <div id="container"><div id="scale-stage"><div id="pan-stage"></div></div><div id="pan-scrollbar-x" hidden><div class="pan-thumb"></div></div><div id="pan-scrollbar-y" hidden><div class="pan-thumb"></div></div></div>
             <div id="footer"></div>
         </div>
         `
@@ -646,6 +663,11 @@ export class Paginator extends HTMLElement {
         this.#container = this.#root.getElementById('container')
         this.#scaleStage = this.#root.getElementById('scale-stage')
         this.#panStage = this.#root.getElementById('pan-stage')
+        this.#panBarX = this.#root.getElementById('pan-scrollbar-x')
+        this.#panBarY = this.#root.getElementById('pan-scrollbar-y')
+        this.#bindPanScrollbar(this.#panBarX, 'x')
+        this.#bindPanScrollbar(this.#panBarY, 'y')
+        this.#container.addEventListener('wheel', this.#onWheel.bind(this), { passive: false })
         this.#header = this.#root.getElementById('header')
         this.#footer = this.#root.getElementById('footer')
         this.#applyViewScale()
@@ -1047,6 +1069,7 @@ export class Paginator extends HTMLElement {
             this.#scaleStage.style.willChange = 'transform'
         }
         this.#refreshStageBounds()
+        this.#updatePanScrollbars()
     }
     #clampStagePan() {
         const { maxPanX, maxPanY } = this.stageMetrics
@@ -1058,6 +1081,75 @@ export class Paginator extends HTMLElement {
                 ? `translate3d(${-this.#panX / scale}px, ${-this.#panY / scale}px, 0)`
                 : ''
         }
+        this.#updatePanScrollbars()
+    }
+    #updatePanScrollbars() {
+        if (!this.#panBarX || !this.#panBarY) return
+        const metrics = this.stageMetrics
+        const showX = !this.scrolled && metrics.scale > 1 && metrics.maxPanX > 0
+        const showY = !this.scrolled && metrics.scale > 1 && metrics.maxPanY > 0
+        this.#panBarX.hidden = !showX
+        this.#panBarY.hidden = !showY
+        if (showX) {
+            const client = Math.max(1, this.#container.clientWidth)
+            const thumb = Math.max(24, client * (client / (client + metrics.maxPanX)))
+            const track = Math.max(1, client - thumb)
+            const ratio = metrics.maxPanX > 0 ? metrics.panX / metrics.maxPanX : 0
+            this.#panBarX.firstElementChild.style.width = `${thumb}px`
+            this.#panBarX.firstElementChild.style.transform = `translateX(${ratio * track}px)`
+        }
+        if (showY) {
+            const client = Math.max(1, this.#container.clientHeight)
+            const thumb = Math.max(24, client * (client / (client + metrics.maxPanY)))
+            const track = Math.max(1, client - thumb)
+            const ratio = metrics.maxPanY > 0 ? metrics.panY / metrics.maxPanY : 0
+            this.#panBarY.firstElementChild.style.height = `${thumb}px`
+            this.#panBarY.firstElementChild.style.transform = `translateY(${ratio * track}px)`
+        }
+    }
+    #bindPanScrollbar(bar, axis) {
+        if (!bar) return
+        let drag = null
+        bar.addEventListener('pointerdown', e => {
+            const metrics = this.stageMetrics
+            const max = axis === 'x' ? metrics.maxPanX : metrics.maxPanY
+            const span = axis === 'x' ? bar.clientWidth : bar.clientHeight
+            const thumb = axis === 'x' ? bar.firstElementChild.offsetWidth : bar.firstElementChild.offsetHeight
+            drag = { pointerId: e.pointerId, start: axis === 'x' ? metrics.panX : metrics.panY, max, track: Math.max(1, span - thumb) }
+            bar.setPointerCapture?.(e.pointerId)
+            e.preventDefault()
+            e.stopPropagation()
+        })
+        bar.addEventListener('pointermove', e => {
+            if (!drag || e.pointerId !== drag.pointerId || drag.max <= 0) return
+            const delta = axis === 'x' ? e.movementX : e.movementY
+            const next = drag.start + (delta / drag.track) * drag.max
+            if (axis === 'x') this.setStagePan(next, this.#panY)
+            else this.setStagePan(this.#panX, next)
+        })
+        const end = e => {
+            if (drag && (e?.pointerId == null || e.pointerId === drag.pointerId)) drag = null
+        }
+        bar.addEventListener('pointerup', end)
+        bar.addEventListener('pointercancel', end)
+    }
+    #onWheel(e) {
+        if (this.scrolled || this.#viewScale <= 1) return
+        const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 800 : 1
+        const dx = finiteNumber(e.deltaX, 0) * unit
+        const dy = finiteNumber(e.deltaY, 0) * unit
+        if (!dx && !dy) return
+        if (this.stageMetrics.maxPanX <= 0 && this.stageMetrics.maxPanY <= 0) return
+        e.preventDefault()
+        this.dispatchEvent(new CustomEvent('stage-transform-start', {
+            bubbles: true,
+            composed: true,
+        }))
+        this.scrollStageBy(dx, dy)
+    }
+    get panScrollbarState() {
+        const { maxPanX, maxPanY } = this.stageMetrics
+        return { overflowX: maxPanX, overflowY: maxPanY }
     }
     setStagePan(panX, panY) {
         this.#panX = finiteNumber(panX, 0)
@@ -1087,6 +1179,7 @@ export class Paginator extends HTMLElement {
                 ? `translate3d(0, ${-safeOffset}px, 0)`
                 : `translate3d(${-safeOffset}px, 0, 0)`
         }
+        this.#updatePanScrollbars()
         this.dispatchEvent(new Event('scroll'))
     }
     scrollBy(dx, dy) {
@@ -1347,6 +1440,7 @@ export class Paginator extends HTMLElement {
         }
     }
     async #scrollToPage(page, reason, smooth) {
+        if (reason === 'page' || reason === 'snap') this.resetStagePan()
         const safePage = finiteNumber(page, 1)
         const offset = this.size * (this.#rtl ? -safePage : safePage)
         return this.#scrollTo(offset, reason, smooth)
