@@ -625,10 +625,10 @@ test("scrolled EPUB Zoom 150% matches font size 27 at Zoom 100%", async () => {
     const originalInk = JSON.parse(JSON.stringify(originalStored[0].ink));
 
     await increaseZoomSteps(5); // 100% -> 150%
-    const zoomSignature = await waitForStablePage("Zoom 150% scroll layout");
     const zoomBounds = await waitForAnalysis((state) => (
         state.ink && state.ink.width > baselineInk.width * 1.18 ? state.ink : null
     ), "zoomed equivalence ink width");
+    const zoomSignature = await waitForStablePage("Zoom 150% scroll layout after ink redraw");
     const zoomStored = await waitForStoredReflowInk(zoomEquivTitle, 1, "zoom equivalence ink after zooming");
     assertReflowV2(zoomStored[0]);
     assert.deepEqual(zoomStored[0].ink, originalInk);
@@ -655,10 +655,10 @@ test("scrolled EPUB Zoom 150% matches font size 27 at Zoom 100%", async () => {
     const originalFontInk = JSON.parse(JSON.stringify(fontOriginalStored[0].ink));
 
     await increaseFontSize(9); // 18px -> 27px
-    const fontSignature = await waitForStablePage("font size 27 scroll layout");
     const fontBounds = await waitForAnalysis((state) => (
         state.ink && state.ink.width > baselineFontInk.width * 1.18 ? state.ink : null
     ), "font-equivalent ink width");
+    const fontSignature = await waitForStablePage("font size 27 scroll layout after ink redraw");
     const fontStored = await waitForStoredReflowInk(fontEquivTitle, 1, "font equivalence ink after increasing size");
     assertReflowV2(fontStored[0]);
     assert.deepEqual(fontStored[0].ink, originalFontInk);
