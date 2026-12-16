@@ -209,7 +209,15 @@ assertions remain the regression coverage.
 
 The isolated compositor follows [GNOME’s headless GTK testing setup](https://gnome.pages.gitlab.gnome.org/pygobject/guide/testing.html).
 
-## Geometric zoom real-WebView baseline (2026-12-16)
+## Geometric zoom Chromium/Edge browser-mode pre-patch baseline (2026-12-16)
+
+> **Status: Task 0 real-WebView acceptance is NOT completed.** The Windows Tauri
+> WebView2 shell was not launched and the Linux WebKitGTK spike was not run; Android
+> was not tested. Those remain release-blocking follow-ups before locking runtime
+> patches and before release. This section records only a Microsoft Edge 138 headless
+> browser-mode pre-patch baseline on a small fixture; it is not a substitute for
+> WebView2, WebKitGTK, or Android measurements. No fabricated values for them are
+> included.
 
 This is the Task 0 post-warm-up perf/resource baseline for the reflow geometric
 Layout Zoom plan, recorded alongside the coordinate findings in `docs/reader.md`.
@@ -219,59 +227,187 @@ Layout Zoom plan, recorded alongside the coordinate findings in `docs/reader.md`
 - **Verified:** Windows 11 build 26300, Intel Core i5-11300H (4 cores / 8 threads),
   15.8 GB RAM, Node v24.15.0, Microsoft Edge 138.0.3351.95 headless
   (`HeadlessChrome/138.0.0.0`, `Edg/138.0.0.0`; ANGLE/Intel Iris Xe D3D11, DPR 1).
-  Installed WebView2 Runtime is also 138.0.3351.95. The real Theorem Vite app
-  (`pnpm dev`, browser mode) was opened in Edge through CDP; a fixture EPUB was
-  imported through the UI and opened in the reader (3 chapters, 30 paragraphs/chapter,
-  marker paragraph, image; 1404×801 app viewport, 1440×900 host window).
+  Installed WebView2 Runtime is also 138.0.3351.95. **The Tauri/WebView2 app was NOT
+  launched.** The real Theorem Vite app (`pnpm dev`, browser mode) was opened in Edge
+  through CDP; a fixture EPUB was imported through the UI and opened in the reader
+  (shape in the reproduction recipe below; 1404×801 app viewport, 1440×900 host
+  window).
 - **Not verified / host limitations:** the Tauri WebView2 shell itself (no prebuilt
   Rust target or Windows WebDriver wiring in this repo; Rust workspace build not
   attempted for this spike), Linux WebKitGTK (E2E host), and Android device/emulator.
-  These must be measured before release; the Linux E2E harness and Android emulator
-  are the required follow-up hosts. No fabricated values for them are included.
+  The Linux WebKitGTK spike, Linux E2E harness, Android emulator, and Tauri WebView2
+  host are release-blocking follow-ups; no fabricated values for them are included.
 
 The current runtime has no geometric stage yet, so the probe applied the planned
 geometric transform to the paginator host (`transform: translate(-panX,-panY)
 scale(s)` with `transform-origin: 0 0; will-change: transform`) without reparenting
-the iframe. This is a pre-patch baseline; note the pre-patch paginator measures
+the iframe. This is a pre-patch baseline; the pre-patch paginator measures
 transformed `getBoundingClientRect()` values, so flow-switch cycles include that
 measurement artifact and are not identical to the planned unscaled-container runtime.
 
-### Sampling protocol
+### Reproduction recipe (browser-mode probe; repeat on WebView2/WebKitGTK/Android)
+
+The ad-hoc CDP probe scripts were run from a temporary directory and are not
+committed (this is a docs-only task). The exact recipe below is enough to repeat the
+measurements on another host; source hooks are in `e2e/lib/fixtures.mjs` and the
+reader's public `foliate-view.renderer` API.
+
+Fixture (committed generator `e2e/lib/fixtures.mjs`, `makeEpub`):
+
+```bash
+node --input-type=module -e '
+import { makeEpub } from "./e2e/lib/fixtures.mjs";
+makeEpub("/tmp/probe.epub", {
+  title: "Zoom Probe", author: "Spike", chapters: 3, paragraphsPerChapter: 30,
+  marker: "Marker sentence for the zoom probe.", image: { afterParagraphs: 2 },
+});
+'
+```
+
+RTL/vertical variants for `docs/reader.md`: unzip that EPUB and in
+`OEBPS/content.opf` replace `<spine>` with
+`<spine page-progression-direction="rtl">`, and in `OEBPS/ch1.xhtml`/`OEBPS/ch2.xhtml`
+add `dir="rtl"` to the opening `<html ...>`; for vertical, insert
+`<style>html, body { writing-mode: vertical-rl; }</style>` before `</head>` in both
+chapter files. Rezip the entries.
+
+Start the web app with `pnpm dev --port 1420 --strictPort`, then launch Edge 138:
+
+```bash
+msedge.exe --headless=new --remote-debugging-port=9333 \
+  --user-data-dir=<temp-profile> --window-size=1440,900 --no-first-run \
+  --no-default-browser-check --disable-extensions --disable-background-networking \
+  --enable-precise-memory-info --remote-allow-origins=* about:blank
+```
+
+Using Node v24's global `fetch`/`WebSocket`, fetch
+`http://127.0.0.1:9333/json/list`, connect the `type === "page"` target, enable
+`Page`, `Runtime`, `Log`, `Performance`, and `LayerTree`, and navigate to
+`http://localhost:1420/`. UI route/selector recipe (ARIA/text only; no test ids):
+
+1. Click `button` with `innerText.trim() === "Skip setup"`; wait for `"Import Books"`.
+2. Dismiss the announcement button whose `aria-label` includes `"Dismiss
+   announcement"` if present; call `Page.setInterceptFileChooserDialog({enabled:
+   true})`, then click `"Import Books"`, wait for `Page.fileChooserOpened`, and call
+   `DOM.setFileInputFiles({files:[epubPath], backendNodeId})`.
+3. Wait for a `button` whose `aria-label`/innerText includes `"Open Zoom Probe"` and
+   click it; wait until
+   `document.querySelector('foliate-view').renderer.getContents()[0].doc.body.innerText`
+   is non-empty.
+4. Reader hooks: `renderer = document.querySelector('foliate-view').renderer`;
+   `doc = renderer.getContents()[0].doc`; `frame =
+   doc.defaultView.frameElement` (reaches the iframe inside the closed shadow tree);
+   `frame.parentElement` is the view element containing the overlay SVG;
+   `frame.parentElement.parentElement` is `#container`; annotation panel is
+   `document.querySelector('[data-reader-annotation-panel]')`, with tool buttons
+   `aria-label` `"Pen"`/`"Eraser"`.
+
+Transform injection for the probe (no reparenting of the loaded iframe):
+
+```js
+const r = document.querySelector("foliate-view").renderer;
+r.style.transformOrigin = "0 0";
+r.style.transform = "scale(1.5)";          // or translate(-panX,-panY) scale(s) for perf cycles
+r.style.willChange = "transform";
+// identity: r.style.transform = ""; r.style.willChange = "";
+```
+
+Pointer/selection/pen probes use CDP `Input.dispatchMouseEvent` (visual viewport
+`x/y`; double-click = `mousePressed`/`mouseReleased` clickCount 1 then clickCount 2;
+`pointerType: "pen"` for pen, `Input.dispatchTouchEvent` for touch) and record
+iframe events with `doc.defaultView.addEventListener(type, fn, true)` (window capture
+runs before app document capture handlers that stop propagation). Overlay ink paths
+are read via `frame.parentElement.querySelectorAll('[data-ink-layer] path')`.
+Screenshot clips use `Emulation.setDeviceMetricsOverride({width:1440,height:900,
+deviceScaleFactor:1,mobile:false})` then `Page.captureScreenshot({format:"png",
+clip:{x,y,width,height,scale:1}})` around the marker Range rect after 550 ms settle.
+CSS scroll/gutter probes create a fixed host in the same app document and read
+`clientWidth/clientHeight`, `scrollWidth/scrollHeight`, `scrollTop/scrollLeft`, and
+`getBoundingClientRect()` before/after scaling the child stage.
+
+### Sampling protocol and per-cycle timing
 
 1. Open the fixture book in Edge headless, wait ~4 s for fonts, layers, and caches to
    settle.
 2. Idle frame baseline: 1 s of `requestAnimationFrame` deltas (`61` frames).
 3. **Warm-up (discarded):** 4 cycles of zoom/pan + flow switching.
-4. Clear samples; measure **10 stable-interval cycles** (~7.27 s, 436 frames). Each
-   cycle: rAF-driven ping-pong pan at 150% for 180 ms and at 200% for 180 ms, then
-   toggle paginator `flow` scrolled → paginated (120 ms each), restoring 100% between
-   phases. Long tasks observed with `PerformanceObserver('longtask')`; heap via CDP
-   `Runtime.getHeapUsage` and `performance.memory`; DOM/listeners via CDP
-   `Memory.getDOMCounters` (plus pierced `DOM.getDocument` nodes and targeted
-   `DOMDebugger.getEventListeners`); compositor layers via `LayerTree`.
-5. Judge sustained monotonic trend and long frames, not first/last samples or
-   warm-up growth.
+4. Clear samples; measure **10 stable-interval cycles** (~7.27 s, 436 frames).
+   Each cycle has two phases:
+   - `zoomPanCycle`: rAF-driven ping-pong pan at 150% for 180 ms (pan `0 → max → 0`
+     with `max = viewport * (scale - 1)`), then at 200% for 180 ms, then reset to
+     100%.
+   - `flowSwitchCycle`: set 150%, `renderer.setAttribute("flow", "scrolled")`, wait
+     120 ms, `renderer.setAttribute("flow", "paginated")`, wait 120 ms, reset to 100%.
+   Nominal waits are `600 ms`/cycle; Node waited `80 ms` before sampling and issued
+   three CDP metric calls per cycle (`Runtime.getHeapUsage`,
+   `Memory.getDOMCounters`, and one page eval for element counts), giving observed
+   `7266.6 ms / 10 = 726.7 ms` per cycle. Frame time was collected continuously with
+   rAF timestamp deltas during the measurement window; long tasks via
+   `PerformanceObserver("longtask")`; heap via CDP `Runtime.getHeapUsage` and
+   `performance.memory`; DOM/listeners via CDP `Memory.getDOMCounters`, a pierced
+   `DOM.getDocument`, and targeted `DOMDebugger.getEventListeners`; compositor layers
+   via `LayerTree`.
+5. Judge sustained trend and long frames, not first/last samples or warm-up growth.
 
-### Measured values (Windows Edge 138 headless, pre-patch)
+### Measured values (one run; Windows Edge 138 headless, pre-patch)
 
 | Metric | Baseline / measured values |
 |---|---|
 | Idle rAF baseline | 61 frames; median `16.7 ms`, p95 `16.9 ms`, max `16.9 ms` (60 Hz headless) |
-| Measured frame time (10 cycles) | 436 frames / `7266.6 ms`; median `16.7 ms`, p95 `16.8 ms`, p99 `16.9 ms`, max `17.0 ms`; `0` frames > `33.4 ms`, `0` > `50 ms`, `0` > `100 ms`; `0` long tasks |
-| Heap (`Runtime.getHeapUsage`, post-warm-up start → end) | used `36,346,536 → 37,709,720 B` (`34.7 → 36.0 MiB`); total `52,854,784 → 63,340,544 B`; per-cycle used `36.48–48.12 MB` sawtooth (no monotonic growth) |
-| `performance.memory.usedJSHeapSize` | per-cycle `78.77–90.41 MB` (window-isolate measure; includes the app/iframe heap; separate from CDP `Runtime.getHeapUsage`) |
+| Measured frame time (aggregate over 10 cycles; per-cycle frame timestamps not retained) | 436 frames / `7266.6 ms`; median `16.7 ms`, p95 `16.8 ms`, p99 `16.9 ms`, max `17.0 ms`; `0` frames > `33.4 ms`, `0` > `50 ms`, `0` > `100 ms`; `0` long tasks |
+| Heap (`Runtime.getHeapUsage`, post-warm-up start → end) | used `36,346,536 → 37,709,720 B` (`34.66 → 35.96 MiB`); total `52,854,784 → 63,340,544 B` (`50.41 → 60.41 MiB`); per-cycle used `36,480,848–48,119,552 B` (`34.79–45.89 MiB`) |
+| `performance.memory.usedJSHeapSize` | per-cycle `78,771,402–90,408,707 B` (`75.12–86.22 MiB`; window-isolate measure; includes the app/iframe heap; separate from CDP `Runtime.getHeapUsage`) |
 | DOM counters (`Memory.getDOMCounters`) | nodes start `949` → cycles `965..1013` → end `957`; documents `6`; main document elements `588` every cycle; iframe elements `41` every cycle; pierced DOM nodes `795` at start and `795` at end |
-| Listeners | targeted (`mainWindow/mainDocument/renderer`): `16/6/9` at start and end; `Memory.getDOMCounters.jsEventListeners`: `350` start → per-cycle sawtooth `383..902` (periodic ramp/reset) → `383` end |
+| Listeners | targeted (`mainWindow/mainDocument/renderer`): `16/6/9` at start and end; aggregate `Memory.getDOMCounters.jsEventListeners`: `350` start → per-cycle sawtooth `383..902` (periodic ramp/reset) → `383` end (`+33`) |
 | Compositor layers (`LayerTree`) | `15` at start, every cycle, and end; a separate scale probe counted `15` at identity, `16` with `scale(1.5)`/`scale(2)` + `will-change: transform`, and `15` again after restoring identity |
 
-The listener-counter sawtooth (not monotonic; start/end equal) should be re-checked
-against the planned runtime without the pre-patch flow/render churn; treat it as an
-observation to monitor, not as proof of listener cleanliness. The frame budget on
-this host/fixture is well below a 33.4 ms long-frame threshold (p95 ~16.8 ms,
-matching the 60 Hz idle baseline); no sustained monotonic heap, DOM, node, or layer
-growth was seen over 10 measured cycles after warm-up. This is a small fixture and
-headless Chromium, not a GPU/WebKitGTK/Android or large-book claim: repeat the same
-protocol on Linux WebKitGTK E2E, Android hardware/emulator, and Tauri WebView2 with
-the larger library/long-chapter fixture before release, and record p95 frame time,
-long-frame counts, memory, DOM/listener/layer counts, and first-half vs second-half
-trends.
+Per-cycle samples (cycles 0–9; all in bytes except counts):
+
+| Cycle | Heap used (`Runtime.getHeapUsage`) | `performance.memory` | DOM nodes | `jsEventListeners` | Layers |
+|---:|---:|---:|---:|---:|---:|
+| 0 | 40,151,448 | 82,451,762 | 965 | 443 | 15 |
+| 1 | 38,636,404 | 80,926,958 | 981 | 565 | 15 |
+| 2 | 36,480,848 | 78,771,402 | 997 | 687 | 15 |
+| 3 | 41,381,036 | 83,671,600 | 1,013 | 809 | 15 |
+| 4 | 38,482,192 | 80,772,491 | 957 | 414 | 15 |
+| 5 | 43,297,352 | 85,586,507 | 973 | 536 | 15 |
+| 6 | 48,119,552 | 90,408,707 | 989 | 658 | 15 |
+| 7 | 39,467,912 | 81,757,067 | 1,005 | 780 | 15 |
+| 8 | 44,156,092 | 86,445,247 | 1,021 | 902 | 15 |
+| 9 | 37,707,268 | 79,993,887 | 957 | 383 | 15 |
+
+First-half (cycles 0–4) vs second-half (cycles 5–9) averages: heap
+`39,026,385.6` vs `42,549,635.2 B` (`37.22` vs `40.58 MiB`, peak cycle 6, end back
+to `35.96 MiB`); DOM nodes `982.6` vs `989.0` (range `957..1021`, end `957` vs start
+`949`); aggregate `jsEventListeners` `583.6` vs `651.8` (range `383..902`, end `383`
+vs start `350`); layers `15` in every sample. Main/iframe element counts were
+constant (`588`/`41`) in every cycle, and pierced DOM nodes were `795` at both
+start and end.
+
+Definitions: **pierced DOM nodes** = recursive count of nodes returned by CDP
+`DOM.getDocument({depth:-1, pierce:true})`, walking `children`, `shadowRoots`, and
+`contentDocument` (includes closed shadow DOM and iframe documents); it is not the
+same population as `Memory.getDOMCounters.nodes` (`949`/`957`), which counts all
+nodes/contexts differently. **Main/iframe elements** =
+`document.querySelectorAll('*').length` and current iframe
+`doc.querySelectorAll('*').length`. **Targeted listeners** =
+`DOMDebugger.getEventListeners` count on main `window`, main `document`, and the
+renderer element; aggregate `jsEventListeners` is CDP
+`Memory.getDOMCounters.jsEventListeners`.
+
+**Trend conclusion (softened to the sample size).** Over 10 measured cycles there was
+no start-to-end growth in pierced DOM nodes (`795 → 795`), layers (`15 → 15`),
+main/iframe element counts (`588/41`), or targeted listener counts (`16/6/9`), and
+heap ended near its start (`34.66 → 35.96 MiB`). However, heap, CDP node counts, and
+aggregate `jsEventListeners` oscillated and peaked mid-window (first-half vs
+second-half averages above; aggregate listeners ended `+33` and sawtoothed
+`383..902`), so this run does **not** establish leak-free or zero-growth sustained
+behavior. The listener sawtooth and mid-window peaks are unexplained and observed to
+monitor; re-run against the planned runtime without the pre-patch flow/render churn,
+over more cycles and with a larger book. On this host/fixture/first run the frame
+budget was below a `33.4 ms` long-frame threshold (p95 `16.8 ms`, matching the
+`60 Hz` idle baseline `16.9 ms`); that is not a WebKitGTK/WebView2/Android or
+long-chapter performance claim. Repeat this protocol on Linux WebKitGTK E2E, Android
+hardware/emulator, and Tauri WebView2 before release and record per-cycle p95/max
+frame time, long-frame counts, memory, DOM/listener/layer counts, and first-half vs
+second-half trends.

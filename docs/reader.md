@@ -189,26 +189,46 @@ The frontend (`ImmersionPlayer.ts`) coordinates platform TTS, desktop Supertonic
 
 RSVP rapid-serial-visual-reading overlay with optimal-recognition-point highlighting, adjustable WPM, and auto-advance across sections.
 
-## Reflow geometric zoom WebView spike (2026-12-16)
+## Reflow geometric zoom engine spike (Chromium/Edge browser-mode, 2026-12-16)
 
-This records the Task 0 real-engine probe for the geometric Layout Zoom design. The
+> **Task 0 real-WebView acceptance is NOT complete.** The Windows Tauri WebView2
+> shell spike was not launched and the Linux WebKitGTK spike was not run. Both
+> remain release-blocking follow-ups before locking runtime patches and before
+> release (see "Unverified platform matrix" below). This section records only a
+> Microsoft Edge 138 headless browser-mode probe (same Chromium/Blink build as the
+> installed WebView2 Runtime 138.0.3351.95) and same-engine synthetic CSS probes;
+> it does not claim WebView2, WebKitGTK, or Android were tested.
+
+This records the Task 0 engine probe for the geometric Layout Zoom design. The
 geometry is the contract the paginator, overlays, input, and ink code must obey; the
-platform baseline values live in `docs/testing-e2e.md`.
+platform baseline values live in `docs/testing-e2e.md`, including the exact
+fixture/Edge/CDP reproduction recipe.
 
-**Verified host and method.** Windows 11 (10.0.26300), Node v24.15.0, Microsoft Edge
+**What was actually run.** Windows 11 (10.0.26300), Node v24.15.0, Microsoft Edge
 138.0.3351.95 headless (`HeadlessChrome/138.0.0.0`, `Edg/138.0.0.0`,
 ANGLE/Intel Iris Xe D3D11, DPR 1). The installed WebView2 Runtime is also
-138.0.3351.95 (same Chromium build), but the Tauri shell itself was not launched: this
-worktree had no prebuilt Rust target, Windows WebDriver/`msedgedriver` is not wired in
-this repo, and building the Rust workspace was outside this spike. Measurements used
-the real Theorem Vite dev app (`pnpm dev`, browser mode) in Edge via CDP, importing a
-real fixture EPUB through the UI (3 chapters, 30 paragraphs/chapter, marker paragraph,
-image figure). Scale was applied as `transform: scale(s); transform-origin: 0 0;
-will-change: transform` on the paginator host (`foliate-view.renderer`) so the loaded
-iframe was not reparented. CSS scroll/gutter/transform probes ran in the same engine on
-synthetic DOM. **Unverified here:** Linux WebKitGTK, Android WebView/device, the Tauri
-WebView2 shell/chrome, touch hardware, and installed WebView2 runtime specifics; run
-the same checklist on those hosts before locking runtime patches and before release.
+138.0.3351.95 (same Chromium build), **but the Tauri/WebView2 app was NOT launched**:
+this worktree had no prebuilt Rust target, Windows WebDriver/`msedgedriver` is not
+wired in this repo, and building the Rust workspace was outside this spike.
+Measurements used the real Theorem Vite dev app (`pnpm dev`, browser mode) in Edge
+via CDP, importing a real fixture EPUB through the UI (3 chapters, 30
+paragraphs/chapter, marker paragraph, image figure; exact fixture recipe in
+`docs/testing-e2e.md`). Scale was applied as `transform: scale(s); transform-origin:
+0 0; will-change: transform` on the paginator host (`foliate-view.renderer`) so the
+loaded iframe was not reparented. CSS scroll/gutter/transform probes ran in the same
+engine on synthetic DOM.
+
+### Unverified platform matrix (Task 0 acceptance gaps)
+
+| Target | Status in this spike |
+|---|---|
+| Windows Tauri WebView2 shell | **NOT completed / release-blocking follow-up** — Tauri app not launched; only Edge 138 browser-mode (same Chromium build) and synthetic probes ran |
+| Linux WebKitGTK spike / E2E host | **NOT completed / release-blocking follow-up** — not run on this Windows host; requires the Linux WebKitGTK/WebDriver host |
+| Android hardware/emulator | **NOT run / pre-release gate** — unavailable here; Pen/Eraser two-finger cancel, touch-action, scrollbar width, and long-chapter performance must be checked on device |
+| Touch/pen hardware | Not tested; only CDP synthetic mouse/pen/touch events in headless Chromium |
+| Footnote popover interaction | Not exercised; shared mixed-space path confirmed by code inspection only |
+| In-flight transform/animation crispness | Not measured; screenshots were settled-scale only |
+| Real scrollbar width/gutter in WebView2/WebKitGTK | Not measured; headless Edge reported 10px thin scrollbars and behavior may differ |
 
 ### Two spaces and engine-reported coordinates (verified in Chromium)
 
@@ -244,13 +264,21 @@ The probe matched `frameVisual.left/top/width/height` to the base frame rect sca
 
 Pointer events delivered inside the iframe use iframe-local base coordinates for
 `clientX/clientY` (and `pageX/pageY`, `offsetX/offsetY`), while `screenX/screenY` are
-visual viewport coordinates. At 150% a mouse `pointerdown` at visual
-`(88.6015625, 202.21875)` in a frame at `left 35.09375, top 72` reported
-`clientX 35.671875, clientY 86.8125` (`(visual - frameOrigin) / 1.5`) and
-`screenX 88.6015625, screenY 202.21875`; the derived `mousedown` rounded to
-`clientX 35, clientY 86`. A pen `pointerdown` at visual `(142.6505, 438)` in a frame at
-`left 52.640625, top 108` reported local `(60.0066, 220)` with the same screen values.
-Touch `pointerdown` likewise reported local `(80.01, 300)`. The common helper must
+visual viewport coordinates. In the renderer-host transform capture at 150%
+(`frameElement` visual rect `x 52.640625, y 108, 6002.15625 × 985.5`), a mouse
+`pointerdown` at the center of the marker's first word (visual point
+`(151.9796113, 221.6015625)`) reported `clientX 66.2259521484375, clientY
+75.734375`, `screenX 151.9796142578125, screenY 221.6015625`, `offsetX
+31.1322021484375, offsetY 14` (relative to the paragraph line box at local `left
+35.09375, top 61.734375`). That matches `(screenX - frameOrigin.left) / 1.5 =
+66.22599` and `(screenY - frameOrigin.top) / 1.5 = 75.734375` within Chromium
+coordinate rounding; the derived `mousedown`, `mouseup`, and `click` rounded to
+`clientX 66, clientY 75, screenX 151, screenY 221`. A pen `pointerdown` at visual
+`(142.6505, 438)` in the same 150% frame origin reported local `(60.0066, 220)` with
+matching screen coordinates, and touch `pointerdown` likewise reported local
+`(80.01, 300)` in the same frame/scale. All examples in this section use the same
+renderer-host 150% frame rect; do not mix them with the separate wrapper-stage capture
+whose stage origin was the container origin `(35.09375, 72)`. The common helper must
 therefore treat iframe event `clientX/Y` and `Range`/element rects as base, and
 `screenX/Y` as visual, never mixing them with unscaled frame origins.
 
@@ -261,16 +289,21 @@ paginator styles reset (column width became `auto`, iframe width became its defa
 `4001px`), and the old document state was lost. The scale/pan stage must exist in the
 paginator's shadow DOM from construction, before any view/iframe is appended, and
 `#createView()` must remove/append the view element through the pan stage. The current
-`#createView()` removes/appends `this.#container` directly (paginator.js:781/787); once
-a wrapper is introduced, that path throws or drops the wrapper on section changes.
+`#createView()` in `src/features/reader/foliate-js-runtime/paginator.js`
+removes/appends `this.#container` directly; once a wrapper is introduced, that path
+throws or drops the wrapper on section changes.
 
 ### Selection and dictionary popover alignment (verified)
 
 Pre-patch `resolvePickerPosition` in
 `src/features/reader/hooks/useReaderAnnotationsAndDictionary.ts` adds iframe-local
 `Range` rects to the visual `frameElement` origin without scaling the local offsets or
-`width`/`height`. Measured on the same fifth word `rang` (local rect
-`x 303.375, y 109.53125, 41.765625 × 26`):
+`width`/`height`. Measured on the same fifth word `rang`. The target word `Range`
+snapshot before the double-click was local `x 303.375, y 109.53125, 37.734375 × 26`;
+the post-selection `Range` snapshot selected `"rang "` including its trailing space
+(local `x 303.375, y 109.53125, 41.765625 × 26`). Both snapshots share the same local
+left/top; the `4.03125px` width difference is the trailing space, and the selection
+visual rect and popup deltas below use the post-selection snapshot:
 
 | Scale | Selection visual rect | Action popup rect (`248×214`) | `popupCenterX - selCenterX` | `popupTop - selBottom` |
 |---|---|---|---|---|
@@ -284,11 +317,13 @@ Dictionary popup at 150% used the same stored position (`left 216.898, top 257.5
 for the word in this probe; the action menu's `Define` opened the dictionary view with
 that same anchor. The popover must convert local rects once through the visual frame
 origin and scale (including `width`, `height`, and popup `height` inputs). The same
-mixed-space sum exists in the `foliate-selection.ts` synthetic-event fallback
+mixed-space sum exists in the
+`src/features/reader/engines/foliate-selection.ts` synthetic-event fallback
 (`iframeRect.left/top + local point`, no scale), the injected selection script's
 `rect` postMessage (local rect consumed against visual frame origin), the
-`foliate-engine.ts` `show-annotation` synthetic click fallback
-(`frameRect.left/top + rect.left/top`), and the `view.js` footnote postMessage
+`src/features/reader/engines/foliate-engine.ts` `show-annotation` synthetic click
+fallback (`frameRect.left/top + rect.left/top`), and the
+`src/features/reader/foliate-js-runtime/view.js` footnote postMessage
 (`frameRect.top/left + rect.top/left`). The three latter paths were confirmed by code
 inspection; footnote popover interaction was not exercised in this probe.
 
@@ -419,7 +454,8 @@ pre-release gate.
 ### Concrete changes needed before committing runtime patches
 
 1. Build the static scale/pan stage in the paginator shadow DOM from construction;
-   never reparent a loaded iframe. Update `#createView()` section replacement to use
+   never reparent a loaded iframe. Update `#createView()` in
+   `src/features/reader/foliate-js-runtime/paginator.js` so section replacement uses
    the pan stage (not `#container`), preserving `#view.element` and overlay SVG.
 2. Keep logical measurements off transformed rects: `size` from unscaled container
    geometry; `viewSize` (and any `getBoundingClientRect`-derived viewport/content
@@ -429,9 +465,11 @@ pre-release gate.
    clamp through browser extents (`scrollHeight - clientHeight`) or finite math.
 3. Convert every local-rect-to-visual consumer once through the frame visual origin
    and scale before positioning: selection action/dictionary popovers
-   (`useReaderAnnotationsAndDictionary.ts`), selection synthetic fallbacks and
-   postMessage rects (`foliate-selection.ts`), annotation activation fallback
-   (`foliate-engine.ts`), and footnote popover (`view.js`). Use base-space
+   (`src/features/reader/hooks/useReaderAnnotationsAndDictionary.ts`), selection
+   synthetic fallbacks and postMessage rects
+   (`src/features/reader/engines/foliate-selection.ts`), annotation activation fallback
+   (`src/features/reader/engines/foliate-engine.ts`), and footnote popover
+   (`src/features/reader/foliate-js-runtime/view.js`). Use base-space
    coordinates for ink overlay/hit testing/eraser tolerance and stored anchors.
 4. Keep page translation logical under the scale stage; keep pan in its own layer
    (`-panX/scale` local translate), clamp to `viewport * (scale - 1)`, and provide
