@@ -28,20 +28,23 @@ Reflowable version 2 ink SHALL use explicit anchor kinds: `text` with `dxEm`/`dy
 - **WHEN** a version 1 reflow section anchor is generated or resolved
 - **THEN** it continues using the legacy root/body viewport box and clamps `fx`/`fy` to 0..1 so existing v1 section fallback ink does not move after upgrade
 
-### Requirement: Text strokes follow font size and zoom changes
-Text-anchored reflow ink SHALL resolve `dxEm`/`dyEm` against the anchored element's current computed font size, with a finite document or engine fallback when computed style is unavailable.
+### Requirement: Text ink follows font size and geometric Zoom
+Text-anchored reflow ink SHALL resolve `dxEm`/`dyEm` against the anchored element's current
+computed font size, with a finite document or engine fallback when computed style is unavailable.
+Geometric Layout Zoom SHALL NOT alter base anchor coordinates or trigger anchor resolution;
+on-screen glyphs and ink SHALL scale together through the shared stage transform.
 
 #### Scenario: Font size change scales text ink
 - **WHEN** a user draws a text-anchored stroke at font size 18 and then changes the font size to 36
 - **THEN** each point's offset from its anchored glyph scales by approximately two and the stroke keeps its shape and relative placement
 
-#### Scenario: Reader zoom change scales text ink
-- **WHEN** a user draws a text-anchored stroke and then changes reader zoom
-- **THEN** each point's offset from its anchored glyph scales with the effective content scale
+#### Scenario: Zoom change preserves anchors and scales text ink visually
+- **WHEN** a user draws a text-anchored stroke at 100% Zoom and then changes Layout Zoom to 150%
+- **THEN** each stored and resolved base offset from its anchored glyph stays unchanged, and on-screen glyph geometry, ink geometry, and ink width scale together by 1.5x without shape deformation
 
 #### Scenario: Computed font-size fallback
 - **WHEN** the anchored element's computed font size is unavailable or non-positive
-- **THEN** resolution falls back to the document root or engine content scale and still produces finite scaled points
+- **THEN** resolution falls back to the document root or engine base content scale and still produces finite scaled points
 
 ### Requirement: Line-height and vertical origin stability
 Text vertical anchors SHALL use a browser-verified glyph-relative origin, such as a baseline/em box or a leading-compensated origin, so line-height or leading changes do not shift ink away from its anchored glyphs.
@@ -55,7 +58,7 @@ Text vertical anchors SHALL use a browser-verified glyph-relative origin, such a
 - **THEN** real-browser measurements of range/glyph geometry across font-size and line-height changes confirm the chosen origin before regression tests lock it in
 
 ### Requirement: Text block, media box, and content-flow geometry follow layout
-Text block anchors SHALL resolve against the block's computed font size and origin, media/box anchors SHALL resolve against current box dimensions, and section anchors SHALL resolve against the current content-flow box.
+Text block anchors SHALL resolve against the block's computed font size and origin, media/box anchors SHALL resolve against current box dimensions, and section anchors SHALL resolve against the current content-flow box. Geometric Layout Zoom SHALL NOT change those base layout boxes or trigger anchor re-resolution.
 
 #### Scenario: Text block rewrap scales with font
 - **WHEN** a stroke falls back to a text block and the paragraph wraps to more lines after a font-size or window-width change
@@ -66,42 +69,62 @@ Text block anchors SHALL resolve against the block's computed font size and orig
 - **THEN** box points are recomputed from the current block box using their stored `fx`/`fy` fractions
 
 #### Scenario: Reflow and pagination relocate strokes
-- **WHEN** font size, zoom, line-height, window size, flow, or content layout changes cause text to wrap or repaginate
+- **WHEN** font size, line-height, window size, flow, or content layout changes cause text to wrap or repaginate
 - **THEN** loaded reflow strokes are re-resolved against fresh DOM geometry and redrawn with updated positions and sizes
 
 #### Scenario: Section fallback follows content flow
 - **WHEN** a section without text or content blocks changes layout or pagination
 - **THEN** its section-anchored strokes move and scale with the current content-flow box instead of staying at the old page position
 
-### Requirement: Reflow stroke width and geometry scaling contract
-Reflow stroke width SHALL scale with the reader's global content scale (`effectiveFontSize / 18`, where `effectiveFontSize = fontSize * zoom`). Geometry uses anchored element/box scale; reflow Zoom SHALL behave like an equivalent font-size change, scaling the measure cap with effective font size. When actual column width can scale with the measure cap, inherited text geometry and width scale together; viewport-constrained paged or scroll layouts may rewrap. Fixed-pixel publisher elements keep global width scaling as a documented boundary.
+#### Scenario: Zoom preserves content-flow boxes and stroke geometry
+- **WHEN** only Layout Zoom changes for a visible reflow section
+- **THEN** text block, media box, and content-flow base geometry stay unchanged and strokes are not re-resolved or redrawn while the stage transform scales them visually
 
-#### Scenario: Width and path scale together for inherited text
-- **WHEN** font size or Zoom changes in a layout where actual column width can scale with the measure cap for a visible stroke anchored to normal reader-inherited text
-- **THEN** rendered stroke width and path geometry update together using the same effective content scale, without double-scaling
+### Requirement: Reflow ink width and geometry under geometric Zoom
+Reflow ink geometry SHALL resolve in base content coordinates and reflow stroke width SHALL scale
+with base font-size content (`fontSize / 18`) in overlay CSS pixels. Geometric Layout Zoom SHALL
+scale the shared reading stage, including paths and widths, once by `zoomPercent / 100`; paths and
+widths SHALL NOT be scaled separately by Zoom. Fixed-pixel publisher elements keep path geometry
+tied to actual element size while base width follows the font-size scale.
+
+#### Scenario: Width and path share font-size scale before stage zoom
+- **WHEN** font size changes for a visible stroke anchored to normal reader-inherited text at any Layout Zoom
+- **THEN** base stroke width and anchored path geometry update together using the same font-size content scale without double-scaling
 
 #### Scenario: Fixed-pixel publisher text boundary
-- **WHEN** `forcePublisherStyles` leaves an anchored element at a fixed pixel font size while the reader scale changes
-- **THEN** path geometry stays anchored to the element's actual size and stroke width follows the documented global reader content scale
+- **WHEN** `forcePublisherStyles` leaves an anchored element at a fixed pixel font size while font size or Zoom changes
+- **THEN** base path geometry stays anchored to the element's actual size, base stroke width follows the font-size scale, and the stage transform scales path and width together once
 
-#### Scenario: Zoom matches equivalent font-size ink behavior
-- **WHEN** the user changes Layout Zoom for a visible reflow stroke in any flow or viewport
-- **THEN** resolved stroke geometry and width match an equivalent font-size change, including reflow line wraps in viewport-constrained paged layouts, without a Zoom-only deformation
+#### Scenario: Zoom preserves ink shape at the 140%-150% boundary
+- **WHEN** the user changes Layout Zoom from 140% to 150% or to any other value for a visible reflow stroke
+- **THEN** no reflow rewrap or anchor resolution occurs, the stroke keeps the same shape and position relative to its glyphs, and path geometry and width scale together with the text by the exact zoom ratio
 
-#### Scenario: Settings-driven Zoom redraws against settled layout
-- **WHEN** the user changes Zoom through reader settings
-- **THEN** the stroke is resolved after effective typography and measure cap are applied and is redrawn once without stale geometry
+#### Scenario: Zoom intentionally differs from equivalent font-size reflow
+- **WHEN** the user compares font size 18 at 150% Zoom with font size 27 at 100% Zoom for a visible reflow stroke
+- **THEN** the 150% configuration keeps the 18px base line breaks, pagination, and anchor geometry while magnifying text, ink paths, and widths together by 1.5x, instead of reflowing like the 27px configuration
+
+#### Scenario: Settings-driven Zoom transforms settled ink without redraw
+- **WHEN** the user changes Layout Zoom through reader settings
+- **THEN** no anchor re-resolution or stroke redraw occurs; already-settled text and ink receive the final stage transform in the same frame without stale geometry
 
 ### Requirement: Coalesced reflow redraw and bounded measurement
-A font-size, zoom, or style change SHALL resolve each visible reflow section once against settled layout geometry and reuse computed font-size/box measurements within a resolution pass.
+A font-size or style change SHALL resolve each visible reflow section once against settled layout geometry and reuse computed font-size/box measurements within a resolution pass. Layout Zoom changes SHALL NOT resolve anchors; rapid Zoom updates SHALL coalesce to the final stage transform and scroll extent without reflow or duplicate redraws. Zoom-only and page-pan updates SHALL NOT invalidate resolved ink caches or emit reading-location updates.
 
 #### Scenario: Rapid style changes coalesce redraws
-- **WHEN** the user drags the font-size or zoom control through several values
-- **THEN** visible sections are not resolved twice by redundant immediate and animation-frame render paths for the same change, and the final layout settles on fresh geometry
+- **WHEN** the user drags the font-size control through several values or rapidly changes layout styles while Zoom is not 100%
+- **THEN** visible sections resolve once against the final settled layout, and the unchanged stage transform applies to the redrawn strokes
 
 #### Scenario: Dense stroke measurement stays bounded
-- **WHEN** a visible section contains a dense stroke at the 1024-point cap or multiple strokes sharing anchors
+- **WHEN** a visible section contains a dense stroke at the 1024-point cap or multiple strokes sharing anchors and a font-size or layout change occurs
 - **THEN** computed font-size and box measurements are reused within the resolution pass rather than queried redundantly per point
+
+#### Scenario: Rapid Zoom changes coalesce without anchor resolution
+- **WHEN** the user drags the Layout Zoom control through several values
+- **THEN** anchor resolution is not invoked, and the stage transform and viewport extents settle on the final Zoom value without duplicate redraw paths
+
+#### Scenario: Zoom-only and page-pan updates preserve resolved ink caches
+- **WHEN** visible v2 strokes and lastLocation are resolved and the user changes Layout Zoom only or pans within the current page
+- **THEN** InkAnchorCache, resolved point lists, and lastLocation are not invalidated, no relocate/location update is emitted, and no redraw occurs; only base-layout changes or explicit navigation invalidate or update them
 
 ### Requirement: New reflow strokes use version 2 only
 All newly committed reflow ink SHALL be written as version 2. Version 1 reflow ink SHALL remain readable legacy data and test fixtures only, rendered with its original pixel semantics and never silently rewritten.
@@ -126,11 +149,17 @@ The reader SHALL render supported v1 page/reflow and v2 reflow ink, preserve unk
 - **THEN** each record is retained with its original payload and deletion/restoration rules remain unchanged
 
 ### Requirement: Version 2 reflow ink feature parity
-Version 2 reflow ink SHALL work with erasing, Ink-tab navigation and deletion, Undo/Redo, page navigation, and section-return rendering using the resolved scaled geometry.
+Version 2 reflow ink SHALL work with erasing (including screen-constant eraser tolerance under
+Zoom), Ink-tab navigation and deletion, Undo/Redo, page navigation, and section-return rendering
+using resolved base geometry under the shared stage transform.
 
 #### Scenario: Eraser hits scaled v2 strokes
 - **WHEN** the user erases a v2 stroke after a font-size, zoom, line-height, or reflow change
-- **THEN** hit-testing uses the currently resolved scaled points and whole-stroke deletion behaves as with v1 ink
+- **THEN** hit-testing uses the currently resolved base geometry and view-scale conversion, whole-stroke deletion behaves as with v1 ink, and the intended stroke is removed where it appears
+
+#### Scenario: Eraser tolerance stays constant on screen under Zoom
+- **WHEN** the user erases at 100% and at 200% Zoom with the same pointer offset from a stroke edge
+- **THEN** base eraser tolerance is divided by the active view scale so the visual hit tolerance remains the same on screen while rendered stroke width scales with the stage
 
 #### Scenario: Ink tab and history work with v2
 - **WHEN** the user jumps to, deletes, or undoes/redoes a v2 ink entry after layout changes

@@ -61,9 +61,11 @@ contract.
 
 **Stage and settings ownership:** The reflow paginator owns a static stage in its shadow DOM
 (`#container > #scale-stage > #pan-stage > view element`) created before any iframe is appended.
-`FoliateEngine` sets `view-scale` on the renderer from `getViewScale()` (`zoom_level` clamped by
-flow: 100-200% paged, 50-200% scroll, normalized to four decimals); at 100% `#scale-stage` clears
-both transform and `will-change`, and reflow CSS/inline root font-size uses only base `fontSize`.
+`FoliateEngine` sets `view-scale` on the renderer from `getViewScale()` (`zoom_level` normalized
+to four decimals). The reader UI/effective settings range is 100-200% paged and 50-200% scroll
+(`reader-page-helpers.ts`), while the engine's own guard clamps `zoom_level` to 0.2-4.0 (minimum
+1.0 in paged mode) before normalization; at 100% `#scale-stage` clears both transform and
+`will-change`, and reflow CSS/inline root font-size uses only base `fontSize`.
 Generated reflow CSS never emits `--reader-zoom`; only fixed-layout CSS keeps
 `calc(fontSize * var(--reader-zoom, 1))` and the fixed-layout `zoom` attribute. `Reader.tsx`
 resolves effective settings (article forced scroll, mobile single-column, flow-clamped Zoom) and

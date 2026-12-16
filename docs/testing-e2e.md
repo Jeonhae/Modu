@@ -429,7 +429,10 @@ annotations through the app's SQLite IPC commands. Its reflow Zoom scenarios cov
 - **Saved non-100% Zoom reopen:** a paged book saved at 150% reopens on page 3 with the
   stage rendered at 1.5× (frame-height ratio against the 100% baseline); a TOC jump to
   Chapter 2 and back keeps the 150% scale and zoom slider value. A scroll book saved at
-  50% in Chapter 2 reopens at 50% (frame-width ratio 0.5×) showing Chapter 2.
+  50% in Chapter 2 reopens at 50% (frame-width ratio 0.5×) showing Chapter 2. Scaled
+  stage geometry is measured through the public `foliate-view` renderer
+  (`renderer.getContents()` → `doc.defaultView.frameElement.getBoundingClientRect()`),
+  not by piercing closed shadow roots.
 - **View-only keyboard pan:** at 150% paged Zoom, `Shift+ArrowRight` moves the visible
   ink left by more than 60 px while the page counter and all stored ink payloads remain
   unchanged.
@@ -534,7 +537,7 @@ screenshots/logcat/artifact paths for failures.
    with vertical scrolling and no horizontal scrollbar, and 150% scroll reaches the
    right/bottom edges and last line.
 3. **Touch gestures:** two-finger pinch zooms around the gesture midpoint; double-tap
-   toggles 100% <-> previous non-100% anchored at the tapped point; Pen/Eraser suppress
+   toggles 100% <-> 130% anchored at the tapped point; Pen/Eraser suppress
    double-tap zoom; single-pointer draws/erases at the visually indicated location;
    two-finger pan/pinch works while Pen/Eraser is active; a second finger cancels an
    unfinished stroke/preview with no committed ink; touch gestures inside the iframe

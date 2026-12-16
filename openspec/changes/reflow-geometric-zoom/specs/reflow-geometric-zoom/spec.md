@@ -184,7 +184,7 @@ applied to the stage exactly once.
 
 #### Scenario: Double-tap zoom anchors at the tapped point
 - **WHEN** the user double-taps a text location in a reflow reader
-- **THEN** the tapped content point stays under the tap position while Zoom toggles between 100% and the previous non-default Zoom, subject to bounds and existing clamping
+- **THEN** the tapped content point stays under the tap position while Zoom toggles between 100% and 130%, subject to bounds and existing clamping
 
 #### Scenario: Flow clamp transforms the stage once
 - **WHEN** a scroll reader at 50% Zoom switches to paged mode and the existing minimum Zoom clamp applies 100%

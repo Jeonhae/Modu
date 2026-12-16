@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { Keys, Sandbox } from "../lib/app.mjs";
+import { Keys, Sandbox, sleep } from "../lib/app.mjs";
 import { makeEpub } from "../lib/fixtures.mjs";
 import { backToLibrary, importBooks, launchFresh, nextPage, openBook, readerPage } from "../lib/flows.mjs";
 
@@ -289,17 +289,42 @@ async function layoutZoomValue() {
     return value;
 }
 
+async function readerFrameRect() {
+    return app.session.execute(`
+        for (const view of document.querySelectorAll('foliate-view')) {
+            const renderer = view.renderer;
+            if (!renderer || typeof renderer.getContents !== 'function') continue;
+            for (const content of renderer.getContents() || []) {
+                try {
+                    const rect = content?.doc?.defaultView?.frameElement?.getBoundingClientRect?.();
+                    if (rect && rect.width > 0 && rect.height > 0) {
+                        return {
+                            x: rect.x,
+                            y: rect.y,
+                            left: rect.left,
+                            top: rect.top,
+                            width: rect.width,
+                            height: rect.height,
+                        };
+                    }
+                } catch {
+                    // Ignore a section whose iframe is being replaced.
+                }
+            }
+        }
+        return null;
+    `);
+}
+
 async function currentFrameRect() {
-    const frames = await app.bookFrames();
-    const frame = frames.find((entry) => entry.width > 0 && entry.height > 0);
-    assert.ok(frame, `expected a visible book frame, got ${JSON.stringify(frames)}`);
+    const frame = await readerFrameRect();
+    assert.ok(frame, `expected a visible book frame, got ${JSON.stringify(frame)}`);
     return frame;
 }
 
 async function waitForFrameDimension(dimension, baseline, expectedScale, what) {
     return app.waitFor(async () => {
-        const frames = await app.bookFrames();
-        const frame = frames.find((entry) => entry.width > 0 && entry.height > 0);
+        const frame = await readerFrameRect();
         if (!frame) return null;
         const ratio = frame[dimension] / baseline[dimension];
         if (!Number.isFinite(ratio) || Math.abs(ratio - expectedScale) > Math.max(0.08, expectedScale * 0.1)) {
@@ -514,6 +539,17 @@ async function waitForStoredReflowInk(bookTitle, count, what) {
         const found = await storedReflowInk(bookTitle);
         return found.length >= count ? found : null;
     }, { timeout: 10000, what });
+}
+
+async function storedBookProgress(bookTitle) {
+    const books = (await app.invoke("sqlite_load_all_books")).map((value) => JSON.parse(value));
+    const book = books.find((entry) => entry.title === bookTitle);
+    assert.ok(book, `book ${bookTitle} should exist in SQLite`);
+    return {
+        progress: book.progress,
+        currentLocation: book.currentLocation,
+        pageProgress: book.pageProgress,
+    };
 }
 
 function assertReflowV2(annotation, { kinds } = {}) {
@@ -764,8 +800,7 @@ test("reopening a paged book at saved 150% Zoom restores its page and keeps scal
     await app.waitFor(async () => {
         const page = await readerPage(app);
         if (!page || page.page !== savedPage.page) return null;
-        const frames = await app.bookFrames();
-        const frame = frames.find((entry) => entry.width > 0 && entry.height > 0);
+        const frame = await readerFrameRect();
         if (!frame) return null;
         return Math.abs(frame.height / baseline.height - 1.5) <= 0.15 ? { page, frame } : null;
     }, { timeout: 15000, what: "reopened paged book at its saved 150% page" });
@@ -791,8 +826,7 @@ test("reopening a scroll book at saved 50% Zoom restores its chapter at scale", 
     const baseline = await currentFrameRect();
 
     await decreaseZoomSteps(5); // 100% -> 50%
-    const at50 = await waitForFrameDimension("width", baseline, 0.5, "scroll stage at 50%");
-    assert.ok(at50.width > 0);
+    await waitForFrameDimension("width", baseline, 0.5, "scroll stage at 50%");
     await jumpToChapter("Chapter 2");
     await waitForFrameDimension("width", baseline, 0.5, "scroll stage at 50% after chapter jump");
 
@@ -820,6 +854,10 @@ test("paged Shift+Arrow pans zoomed ink without changing the page", async () => 
         state.ink && state.ink.width > before.width * 1.35 ? state.ink : null
     ), "ink at 150% before keyboard pan");
     const pageBefore = await readerPage(app);
+    // Wait past the reader's 1200 ms progress-save debounce so any earlier
+    // location write has landed before recording the baseline.
+    await sleep(1300);
+    const progressBefore = await storedBookProgress(title);
 
     await pressShiftArrow(Keys.Right);
     const panned = await waitForAnalysis((state) => (
@@ -835,6 +873,14 @@ test("paged Shift+Arrow pans zoomed ink without changing the page", async () => 
         "view-only keyboard pan must not re-anchor stored ink",
     );
     assert.ok(panned.width > 40, `panned ink should remain visible: ${JSON.stringify(panned)}`);
+    // Wait past the debounce again to catch any stray relocate from panning.
+    await sleep(1500);
+    const progressAfter = await storedBookProgress(title);
+    assert.deepEqual(
+        progressAfter,
+        progressBefore,
+        "view-only keyboard pan must not change saved reading location or progress",
+    );
     await resetReaderSettings();
 });
 
