@@ -39,6 +39,8 @@ interface CachedBlock {
     element: Element;
     rect: Box;
     area: number;
+    /** Computed lazily, only when distance and area tie exactly. */
+    depth?: number;
 }
 
 function isFiniteNumber(value: unknown): value is number {
@@ -279,6 +281,23 @@ function blockRectFor(element: Element, cache?: ReflowV2MeasurementCache | null)
     return measureElementRect(element);
 }
 
+function elementDepth(element: Element): number {
+    let depth = 0;
+    let current: Element | null = element;
+    while (current && depth < 256) {
+        depth += 1;
+        current = current.parentElement ?? null;
+    }
+    return depth;
+}
+
+function candidateDepth(candidate: CachedBlock): number {
+    if (candidate.depth === undefined) {
+        candidate.depth = elementDepth(candidate.element);
+    }
+    return candidate.depth;
+}
+
 function findV2BlockAtPoint(doc: Document, point: InkAnchorPoint, cache?: ReflowV2MeasurementCache | null): CachedBlock | null {
     for (const element of elementsAtPoint(doc, point.x, point.y)) {
         if (!isV2BlockElement(element)) continue;
@@ -294,7 +313,18 @@ function findV2BlockAtPoint(doc: Document, point: InkAnchorPoint, cache?: Reflow
         const dx = point.x < r.left ? r.left - point.x : point.x > r.left + r.width ? point.x - (r.left + r.width) : 0;
         const dy = point.y < r.top ? r.top - point.y : point.y > r.top + r.height ? point.y - (r.top + r.height) : 0;
         const distance = dx * dx + dy * dy;
-        if (distance < bestDistance || (distance === bestDistance && best && candidate.area < best.area)) {
+        let better = !best || distance < bestDistance;
+        if (!better && best && distance === bestDistance) {
+            if (candidate.area < best.area) {
+                better = true;
+            } else if (
+                candidate.area === best.area
+                && candidateDepth(candidate) > candidateDepth(best)
+            ) {
+                better = true;
+            }
+        }
+        if (better) {
             best = candidate;
             bestDistance = distance;
         }

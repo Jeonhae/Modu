@@ -319,6 +319,24 @@ describe("reflow ink v2", () => {
     expect(contentFlowBoxForDocument(document, cache)).toEqual({ left: 10, top: 20, width: 400, height: 300 });
   });
 
+  it("prefers the deeper nested block when nearest candidates share distance and area", () => {
+    document.body.innerHTML = "<div id='outer'><div id='inner'>Hello</div></div>";
+    const outer = document.getElementById("outer")!;
+    const inner = document.getElementById("inner")!;
+    mockRect(outer, rect(0, 0, 200, 100));
+    mockRect(inner, rect(0, 0, 200, 100));
+    (document as unknown as { elementsFromPoint: unknown }).elementsFromPoint = () => [];
+    (document as unknown as { caretPositionFromPoint: unknown }).caretPositionFromPoint = () => null;
+    vi.spyOn(window, "getComputedStyle").mockImplementation((element: Element) => ({
+      fontSize: element === inner ? "36px" : "18px",
+    } as CSSStyleDeclaration));
+    const view = {
+      getCFI: (_index: number, range: Range) => `cfi-${(range.startContainer as Element).id}`,
+    };
+    const anchor = createReflowV2PointAnchor(document, view, 0, { x: 50, y: 30 });
+    expect(anchor).toEqual({ kind: "block", locator: "cfi-inner", dxEm: 1.38889, dyEm: 0.83333 });
+  });
+
   it("classifies other media tags as box anchors and figure as a block anchor", () => {
     document.body.innerHTML = "<video id='clip'></video>";
     const video = document.getElementById("clip")!;
