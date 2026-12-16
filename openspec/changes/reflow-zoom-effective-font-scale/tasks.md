@@ -15,13 +15,13 @@
 ## 3. Authoritative settings application and coalesced settled redraw
 
 - [x] 3.1 Make `handleExternalStyleChange` the authoritative runtime settings application path (including `layout`/theme/flow/zoom/font/measure synchronization) and narrow `ReaderViewport` runtime-effect duplicates so Zoom and font-size changes use one application path; verify settings-driven Zoom, font-size, layout, and flow updates with engine tests that no paginator render uses the previous font size.
-- [x] 3.2 Cover initial open with non-default `fontSize`/Zoom in paged and scroll flows, and scroll 50% → paged 100% minimum-Zoom clamping, asserting effective typography/measure cap and ink resolution use the clamped/current values exactly once; verify with targeted engine/render tests.
+- [x] 3.2 Cover initial open with non-default `fontSize`/Zoom in paged and scroll flows, and scroll 50% → paged 100% minimum-Zoom clamping, asserting effective typography/measure cap and ink resolution use the clamped/current values exactly once; verify with targeted engine/render tests (`tests/reader-initial-typography.test.ts` exercises real `FoliateEngine.open` with mocked foliate view for paged 24px/150% → 36px/1440px and scroll 18px/150% → 27px/1080px plus first v2 ink geometry/width).
 - [x] 3.3 Ensure settings-driven Zoom and font-size changes converge on one coalesced ink resolution against settled layout, including rapid slider changes and pagination compensation; verify with engine/renderer tests counting final resolution/redraw behavior and asserting no stale-font geometry remains.
 
 ## 4. Documentation and real-browser E2E coverage
 
 - [x] 4.1 Update `docs/reader.md`, `docs/annotations.md`, `docs/modules.md`, `docs/user/reading.md`, `docs/user/highlights-and-notes.md`, and `CHANGELOG.md` to document canonical terms (`effectiveFontSize`, `measureCap`, `columnWidth`), Layout Zoom/Size relationship, width/measure contract, viewport-constrained paged/scroll reflow limitation, unchanged fixed-layout/v1 compatibility, and no migration; keep existing Type → Size and Layout → Zoom labels/ranges/persisted fields unchanged and only clarify their shared scale in docs; verify links/content accuracy and no drifting test counts.
-- [x] 4.2 Update `e2e/specs/reflow-ink-scaling.test.mjs` for the scaled measure cap while keeping paged/scrolled font-size, Zoom, line-height, resize, media box, and page-turn expectations aligned; add a scroll-mode equivalence check comparing Zoom 150% at font size 18 with font size 27 at Zoom 100% (resolved font size, reading measure/column width, rendered ink bounds, and stored v2 geometry), keeping paged constrained-viewport equivalence in Vitest; verify with `node --check`, E2E helper/list checks, and `pnpm e2e reflow-ink-scaling` where the native harness is supported (record any Windows-host limitation).
+- [x] 4.2 Update `e2e/specs/reflow-ink-scaling.test.mjs` for the scaled measure cap while keeping paged/scrolled font-size, Zoom, line-height, resize, media box, and page-turn expectations aligned; add a scroll-mode equivalence check comparing Zoom 150% at font size 18 with font size 27 at Zoom 100% using rendered ink bounds (width/left/top within tolerance), settled layout signature equality, and stored v2 ink geometry equality (computed font size and measure cap are asserted in Vitest, not through the closed-shadow iframe in E2E), keeping paged constrained-viewport equivalence in Vitest; verify with `node --check`, E2E helper/list checks, and `pnpm e2e reflow-ink-scaling` where the native harness is supported (record any Windows-host limitation).
 
 ## 5. Integration verification
 
@@ -30,7 +30,7 @@
 
 ### Verification notes (2026-12-16)
 
-- Passed on Windows: `pnpm typecheck`; targeted suites (6 files, 84 tests); `pnpm check:design`; full `pnpm test` (256 files, 2465 tests); `pnpm build` (startup JS 654 kB within the 700 kB budget); `node --check e2e/specs/reflow-ink-scaling.test.mjs`; `node --test e2e/lib/specs.test.mjs e2e/lib/webdriver.test.mjs` (8 tests); `pnpm e2e reflow-ink-scaling --list`; `openspec validate reflow-zoom-effective-font-scale --strict`.
+- Passed on Windows: `pnpm typecheck`; targeted ink/typography suites (9 files, 117 tests, including initial-open `FoliateEngine.open` paged/scroll coverage and effective-settings `updateReaderSettings` integration); `pnpm check:design`; full `pnpm test` (257 files, 2469 tests); `pnpm build` (startup JS 654 kB within the 700 kB budget); `node --check e2e/specs/reflow-ink-scaling.test.mjs`; `node --test e2e/lib/specs.test.mjs e2e/lib/webdriver.test.mjs` (8 tests); `pnpm e2e reflow-ink-scaling --list`; `openspec validate reflow-zoom-effective-font-scale --strict` (valid; prints the expected archive info warning that `reflow-ink-anchoring` requires the `reflow-ink-scale-normalization` prerequisite first).
 - Native E2E `pnpm e2e reflow-ink-scaling` was not run on Windows; it requires a supported Linux host with WebKitGTK/WebDriver/tauri-driver (tracked in Workflow follow-up).
 - `pnpm foliate:check` is unavailable on this Windows host because `bash` resolves to WSL with no installed Linux distribution. `git diff --name-only 309b273a..HEAD` confirms no changes under `src/features/reader/foliate-js/` or `src/features/reader/foliate-js-runtime/`.
 
@@ -38,3 +38,4 @@
 
 - Run the native Tauri/WebKit E2E scenario on a supported Linux host before release/tagging and record the result.
 - Archive the change after review and maintainer approval, then verify archived specs match implementation behavior.
+- The `reflow-ink-anchoring` delta in this change requires the prerequisite `reflow-ink-scale-normalization` change to be archived/synced first; `openspec validate` may print an archive info warning about this prerequisite. Archive workflow must handle the prerequisite before archiving this change.
