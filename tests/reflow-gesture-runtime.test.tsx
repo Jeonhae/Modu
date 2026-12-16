@@ -569,6 +569,159 @@ describe("reflow paginator gesture runtime", () => {
         }
     });
 
+    it("uses iframe-local client coordinates for tap and pinch focal points with nonzero frame offsets and scale", async () => {
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame, doc } = await loadSection(paginator, 0);
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 3000, 900);
+            Object.defineProperty(frame, "getBoundingClientRect", {
+                configurable: true,
+                value: () => new DOMRect(40, 20, 300, 150),
+            });
+            paginator.setAttribute("view-scale", "1.5");
+            paginator.resetStagePan();
+            const frames = installFrameQueue();
+            const requests: any[] = [];
+            paginator.addEventListener("view-zoom-request", (e: any) => requests.push(e.detail));
+
+            // screenX/Y deliberately differ from iframe-local clientX/Y.
+            const left = { clientX: 100, clientY: 100, screenX: 700, screenY: 500 };
+            const right = { clientX: 200, clientY: 100, screenX: 900, screenY: 620 };
+            dispatchTouch(doc.body, "touchstart", [left, right]);
+            dispatchTouch(doc.body, "touchmove", [
+                { clientX: 50, clientY: 100, screenX: 620, screenY: 500 },
+                { clientX: 250, clientY: 100, screenX: 980, screenY: 620 },
+            ]);
+            frames.step();
+            expect(requests).toHaveLength(1);
+            expect(requests[0]).toMatchObject({
+                zoomPercent: 300,
+                focalX: 40 + 150 * 1.5,
+                focalY: 20 + 100 * 1.5,
+            });
+            dispatchTouch(doc.body, "touchend", [], [right]);
+            paginator.setAttribute("view-scale", "3");
+            expect(paginator.getStagePan().x).toBeCloseTo(265, 5);
+            expect(paginator.getStagePan().y).toBeCloseTo(170, 5);
+
+            // Double-tap focal uses the same iframe-local client mapping.
+            paginator.setAttribute("view-scale", "1");
+            paginator.resetStagePan();
+            requests.length = 0;
+            frames.clear();
+            const tap = { clientX: 150, clientY: 100, screenX: 900, screenY: 700 };
+            dispatchTouch(doc.body, "touchstart", [tap]);
+            dispatchTouch(doc.body, "touchend", [], [tap]);
+            dispatchTouch(doc.body, "touchstart", [tap]);
+            dispatchTouch(doc.body, "touchend", [], [tap]);
+            expect(requests).toHaveLength(1);
+            expect(requests[0]).toMatchObject({
+                zoomPercent: 130,
+                focalX: 40 + 150,
+                focalY: 20 + 100,
+            });
+            paginator.setAttribute("view-scale", "1.3");
+            expect(paginator.getStagePan().x).toBeCloseTo(57, 5);
+            expect(paginator.getStagePan().y).toBeCloseTo(36, 5);
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("does not emit or arm focal for pure two-finger translation and clears canceled pinch focal", async () => {
+        const frames = installFrameQueue();
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame, doc } = await loadSection(paginator, 0);
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 3000, 900);
+            paginator.setAttribute("view-scale", "1.5");
+            paginator.setStagePan(80, 90);
+            const requests: any[] = [];
+            paginator.addEventListener("view-zoom-request", (e: any) => requests.push(e.detail));
+
+            dispatchTouch(doc.body, "touchstart", [touch(100, 100), touch(200, 100)]);
+            const move = dispatchTouch(doc.body, "touchmove", [touch(120, 110), touch(220, 110)]);
+            expect(move.defaultPrevented).toBe(true);
+            frames.step();
+            expect(requests).toEqual([]);
+            expect(paginator.getStagePan()).toEqual({ x: 50, y: 75 });
+            dispatchTouch(doc.body, "touchend", [], [touch(120, 110)]);
+            frames.step();
+            expect(requests).toEqual([]);
+
+            // Subsequent scale change must not apply a stale pinch focal point.
+            paginator.setAttribute("view-scale", "2");
+            expect(paginator.getStagePan()).toEqual({ x: 50, y: 75 });
+
+            // A pinch queued then canceled must also discard its pending focal.
+            paginator.setAttribute("view-scale", "1.5");
+            paginator.setStagePan(80, 90);
+            dispatchTouch(doc.body, "touchstart", [touch(100, 100), touch(200, 100)]);
+            dispatchTouch(doc.body, "touchmove", [touch(50, 100), touch(250, 100)]);
+            dispatchTouch(doc.body, "touchcancel", [], []);
+            frames.step();
+            expect(requests).toEqual([]);
+            paginator.setAttribute("view-scale", "2");
+            expect(paginator.getStagePan()).toEqual({ x: 80, y: 90 });
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("uses existing page-turn behavior for mouse/pen selection drags stopped at the pan boundary", async () => {
+        for (const pointerType of ["mouse", "pen"] as const) {
+            const frames = installFrameQueue();
+            const paginator = createOpenPaginator([
+                { load: async () => "about:blank" },
+                { load: async () => "about:blank" },
+            ]);
+            try {
+                const { frame, doc } = await loadSection(paginator, 0);
+                const { container, viewElement } = stageElements(frame);
+                mockContainerGeometry(container, 400, 600);
+                mockViewGeometry(viewElement, 3000, 900);
+                await paginator.scrollToAnchor(0);
+                doc.body.innerHTML = "<p>Boundary selection</p>";
+                paginator.setAttribute("view-scale", "1.5");
+                paginator.setStagePan(200, 300);
+                selectParagraph(doc);
+                frames.clear();
+                const nextSpy = vi.spyOn(paginator, "next").mockResolvedValue(undefined);
+                const prevSpy = vi.spyOn(paginator, "prev").mockResolvedValue(undefined);
+                vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+                try {
+                    const pointerId = pointerType === "mouse" ? 11 : 12;
+                    dispatchPointer(doc.body, "pointerdown", {
+                        clientX: 300,
+                        clientY: 400,
+                        pointerId,
+                        pointerType,
+                    });
+                    dispatchPointer(doc.body, "pointermove", {
+                        clientX: 500,
+                        clientY: 700,
+                        pointerId,
+                        pointerType,
+                    });
+                    doc.dispatchEvent(new Event("selectionchange"));
+                    expect(frames.pending()).toBeGreaterThan(0);
+                    frames.step();
+                    dispatchPointer(doc.body, "pointerup", { pointerId, pointerType });
+                    vi.advanceTimersByTime(650);
+                    expect(nextSpy.mock.calls.length + prevSpy.mock.calls.length).toBeGreaterThan(0);
+                } finally {
+                    vi.useRealTimers();
+                }
+            } finally {
+                destroyPaginator(paginator);
+            }
+        }
+    });
+
     it("keeps keyboard Shift selection working after touch and pointer selection", async () => {
         const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
         try {

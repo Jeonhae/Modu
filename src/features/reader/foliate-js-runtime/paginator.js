@@ -232,8 +232,8 @@ const readTouchCoordinate = (preferred, fallback) => {
     return 0
 }
 const getTouchPoint = touch => ({
-    x: readTouchCoordinate(touch?.screenX, touch?.clientX),
-    y: readTouchCoordinate(touch?.screenY, touch?.clientY),
+    x: readTouchCoordinate(touch?.clientX, touch?.screenX),
+    y: readTouchCoordinate(touch?.clientY, touch?.screenY),
 })
 const touchList = event => Array.from(event?.touches ?? [])
 const changedTouchList = event => Array.from(event?.changedTouches ?? [])
@@ -251,6 +251,7 @@ const TAP_DURATION_THRESHOLD = 280
 const SELECTION_AUTO_PAN_STEP = 24
 const SELECTION_AUTO_PAN_EDGE = 32
 const PINCH_ZOOM_MAX_AGE_MS = 1000
+const PINCH_DISTANCE_EPSILON = 0.5
 
 class View {
     #observer = new ResizeObserver(() => this.expand())
@@ -1582,6 +1583,11 @@ export class Paginator extends HTMLElement {
     }
     #emitZoomRequest(zoomPercent, focal = null) {
         if (typeof zoomPercent !== 'number' || !Number.isFinite(zoomPercent)) return
+        const currentPercent = Math.round(finitePositive(this.#viewScale, 1) * 100)
+        if (Math.round(zoomPercent) === currentPercent) {
+            this.#pendingFocal = null
+            return
+        }
         const hasFocal = focal
             && typeof focal.x === 'number' && Number.isFinite(focal.x)
             && typeof focal.y === 'number' && Number.isFinite(focal.y)
@@ -1733,10 +1739,13 @@ export class Paginator extends HTMLElement {
     }
     #startPinch(touches, sourceDoc = null) {
         this.#lastTap = null
+        this.#pendingFocal = null
         const mid = this.#midPoint(touches)
+        const startDistance = this.#gestureDistance(touches)
         this.#gesture = {
             kind: 'pinch',
-            startDistance: this.#gestureDistance(touches),
+            startDistance,
+            lastDistance: startDistance,
             startScale: finitePositive(this.#viewScale, 1),
             sourceDoc,
             lastMidRaw: mid,
@@ -1748,8 +1757,28 @@ export class Paginator extends HTMLElement {
         this.#touchScrolled = false
         this.#notifyGestureStart(this.#gesture)
     }
+    #clearPinchZoom(gesture) {
+        if (!gesture || gesture.kind !== 'pinch') return
+        if (gesture.zoomFrame != null) {
+            try {
+                cancelAnimationFrame?.(gesture.zoomFrame)
+            } catch { /* ignore frame cancellation */ }
+            gesture.zoomFrame = null
+        }
+        gesture.pendingZoom = null
+    }
     #schedulePinchZoomRequest(gesture, zoomPercent, focal) {
         if (!gesture || typeof zoomPercent !== 'number' || !Number.isFinite(zoomPercent)) return
+        const currentPercent = Math.round(finitePositive(this.#viewScale, 1) * 100)
+        if (Math.round(zoomPercent) === currentPercent) {
+            this.#clearPinchZoom(gesture)
+            this.#pendingFocal = null
+            return
+        }
+        if (gesture.pendingZoom && gesture.pendingZoom.zoomPercent === zoomPercent) {
+            gesture.pendingZoom.focal = focal
+            return
+        }
         gesture.pendingZoom = { zoomPercent, focal }
         if (gesture.zoomFrame != null) return
         gesture.zoomFrame = requestAnimationFrame(() => {
@@ -1762,29 +1791,29 @@ export class Paginator extends HTMLElement {
         })
     }
     #cancelPinchZoom(gesture) {
-        if (!gesture || gesture.kind !== 'pinch') return
-        if (gesture.zoomFrame != null) {
-            try {
-                cancelAnimationFrame?.(gesture.zoomFrame)
-            } catch { /* ignore frame cancellation */ }
-            gesture.zoomFrame = null
-        }
-        gesture.pendingZoom = null
+        this.#clearPinchZoom(gesture)
     }
     #flushPinchZoom(gesture) {
         if (!gesture || gesture.kind !== 'pinch') return
+        const pending = gesture.pendingZoom
         if (gesture.zoomFrame != null) {
             try {
                 cancelAnimationFrame?.(gesture.zoomFrame)
             } catch { /* ignore frame cancellation */ }
             gesture.zoomFrame = null
         }
-        const pending = gesture.pendingZoom
         gesture.pendingZoom = null
-        if (pending) this.#emitZoomRequest(pending.zoomPercent, pending.focal)
+        if (!pending) return
+        const currentPercent = Math.round(finitePositive(this.#viewScale, 1) * 100)
+        if (Math.round(pending.zoomPercent) === currentPercent) {
+            this.#pendingFocal = null
+            return
+        }
+        this.#emitZoomRequest(pending.zoomPercent, pending.focal)
     }
     #cancelActiveGesture() {
         this.#cancelPinchZoom(this.#gesture)
+        this.#pendingFocal = null
         this.#gesture = null
         this.#touchScrolled = false
     }
@@ -1818,6 +1847,7 @@ export class Paginator extends HTMLElement {
     #onTouchStart(e) {
         const touches = touchList(e).length > 0 ? touchList(e) : changedTouchList(e)
         const sourceDoc = this.#eventSourceDoc(e)
+        if (touches.length === 1) this.#pendingFocal = null
         if (touches.length >= 2) {
             this.#startPinch(touches, sourceDoc)
             e.preventDefault?.()
@@ -1876,8 +1906,12 @@ export class Paginator extends HTMLElement {
             const distance = this.#gestureDistance(touches)
             if (!(gesture.startDistance > 0)) {
                 gesture.startDistance = distance
+                gesture.lastDistance = distance
                 gesture.startScale = finitePositive(this.#viewScale, 1)
-            } else if (distance > 0) {
+            } else if (distance > 0
+                && Math.abs(distance - finiteNumber(gesture.lastDistance, gesture.startDistance))
+                    > PINCH_DISTANCE_EPSILON) {
+                gesture.lastDistance = distance
                 const nextPercent = Math.round(
                     gesture.startScale * (distance / gesture.startDistance) * 100)
                 this.#schedulePinchZoomRequest(gesture, nextPercent, midVisual)
