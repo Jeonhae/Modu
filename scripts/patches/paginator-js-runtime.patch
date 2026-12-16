@@ -908,7 +908,7 @@
          this.#view.render(this.#beforeRender({
              vertical: this.#vertical,
              rtl: this.#rtl,
-@@ -773,33 +959,609 @@
+@@ -773,33 +959,616 @@
              : scrolled ? 'height' : 'width'
      }
      get size() {
@@ -1017,6 +1017,9 @@
 +        const scale = finitePositive(parseFloat(this.getAttribute('view-scale')), 1)
 +        const previousScale = finitePositive(this.#viewScale, 1)
 +        const scaleChanged = scale !== previousScale
++        // Gesture zoom requests already announce their transform start (pinch
++        // on first move, double-tap before requesting the zoom change).
++        const gestureZoom = Boolean(this.#pendingFocal) || this.#gesture?.kind === 'pinch'
 +        this.#viewScale = scale
 +        if (!this.#scaleStage) return
 +        if (scale === 1) {
@@ -1027,6 +1030,7 @@
 +            this.#scaleStage.style.willChange = 'transform'
 +        }
 +        this.#refreshStageBounds()
++        if (scaleChanged && !gestureZoom) this.#notifyStageTransformStart()
 +        const pending = this.#pendingFocal
 +        this.#pendingFocal = null
 +        if (pending && scaleChanged) this.#applyPendingFocal(pending, scale)
@@ -1256,7 +1260,7 @@
 +                this.#notifyStageTransformStart()
 +            }
 +            const before = this.stageMetrics
-+            this.scrollStageBy(delta.dx, delta.dy)
++            this.scrollStageBy(delta.dx, delta.dy, false)
 +            const after = this.stageMetrics
 +            if (after.panX === before.panX && after.panY === before.panY) {
 +                if (pointerType !== 'touch') pageTurnIfAllowed(sel)
@@ -1402,6 +1406,7 @@
 +                max: geometry.overflow,
 +                track: geometry.track,
 +            }
++            this.#notifyStageTransformStart()
 +            try { bar.setPointerCapture?.(e.pointerId) } catch { /* pointer may be inactive */ }
 +            e.preventDefault()
 +            e.stopPropagation()
@@ -1439,7 +1444,6 @@
 +        if (!dx && !dy) return
 +        if (this.stageMetrics.maxPanX <= 0 && this.stageMetrics.maxPanY <= 0) return
 +        e.preventDefault()
-+        this.#notifyStageTransformStart()
 +        this.scrollStageBy(dx, dy)
 +    }
 +    get panScrollbarState() {
@@ -1452,12 +1456,15 @@
 +        this.#clampStagePan()
 +    }
 +    resetStagePan() { this.setStagePan(0, 0) }
-+    scrollStageBy(dx, dy) {
++    scrollStageBy(dx, dy, notifyStart = true) {
++        const safeDx = finiteNumber(dx, 0)
++        const safeDy = finiteNumber(dy, 0)
++        if (notifyStart && (safeDx || safeDy)) this.#notifyStageTransformStart()
 +        if (this.scrolled) {
-+            this.#scrollScrolledBy(finiteNumber(dx, 0), finiteNumber(dy, 0))
++            this.#scrollScrolledBy(safeDx, safeDy)
 +            return
 +        }
-+        this.setStagePan(this.#panX + finiteNumber(dx, 0), this.#panY + finiteNumber(dy, 0))
++        this.setStagePan(this.#panX + safeDx, this.#panY + safeDy)
 +    }
 +    #scrollScrolledBy(dx, dy) {
 +        const container = this.#container
@@ -1529,7 +1536,7 @@
      }
      snap(vx, vy) {
          const velocity = this.#vertical ? vy : vx
-@@ -814,55 +1576,629 @@
+@@ -814,55 +1583,629 @@
  
          this.#scrollToPage(page, 'snap').then(() => {
              const dir = page <= 0 ? -1 : page >= pages - 1 ? 1 : null
@@ -1804,7 +1811,7 @@
 +        const requestedY = -dy
 +        const beforeX = metrics.panX
 +        const beforeY = metrics.panY
-+        this.scrollStageBy(requestedX, requestedY)
++        this.scrollStageBy(requestedX, requestedY, false)
 +        const after = this.stageMetrics
 +        const appliedX = after.panX - beforeX
 +        const appliedY = after.panY - beforeY
@@ -1887,7 +1894,7 @@
 +            if (panDx || panDy) {
 +                this.#notifyGestureStart(gesture)
 +                if (this.scrolled) this.#scrollScrolledBy(-panDx, -panDy)
-+                else this.scrollStageBy(-panDx, -panDy)
++                else this.scrollStageBy(-panDx, -panDy, false)
 +            }
 +            const distance = this.#gestureDistance(touches)
 +            if (!(gesture.startDistance > 0)) {
@@ -2189,7 +2196,7 @@
      #getRectMapper() {
          if (this.scrolled) {
              const size = this.viewSize
-@@ -880,96 +2216,192 @@
+@@ -880,96 +2223,192 @@
                  ? ({ top, bottom }) => ({ left: top, right: bottom })
                  : f => f
      }
@@ -2211,7 +2218,7 @@
 +        const maxPage = Math.max(1, this.pages > 2 ? this.pages - 2 : 1)
 +        const targetPage = Math.max(1, Math.min(rawPage, maxPage))
 +        await this.#scrollToPage(targetPage, reason, undefined, !preservePan)
-+        if (this.#viewScale > 1) {
++        if (this.#viewScale > 1 && !preservePan) {
 +            const metrics = this.stageMetrics
 +            const scale = finitePositive(this.#viewScale, 1)
 +            const pageSize = finitePositive(this.size, 1)
@@ -2427,7 +2434,7 @@
          this.#index = index
          const hasFocus = this.#view?.document?.hasFocus()
          if (src) {
-@@ -979,6 +2411,18 @@
+@@ -979,6 +2418,18 @@
                      const $styleBefore = doc.createElement('style')
                      doc.head.prepend($styleBefore)
                      const $style = doc.createElement('style')
@@ -2446,7 +2453,7 @@
                      doc.head.append($style)
                      this.#styleMap.set(doc, [$styleBefore, $style])
                  }
-@@ -994,15 +2438,35 @@
+@@ -994,15 +2445,35 @@
              }))
              this.#view = view
          }
@@ -2486,7 +2493,7 @@
          else {
              const oldIndex = this.#index
              const onLoad = detail => {
-@@ -1011,18 +2475,26 @@
+@@ -1011,18 +2482,26 @@
                  this.dispatchEvent(new CustomEvent('load', { detail }))
              }
              await this.#display(Promise.resolve(this.sections[index].load())
@@ -2516,7 +2523,7 @@
      }
      #scrollPrev(distance) {
          if (!this.#view) return true
-@@ -1060,14 +2532,24 @@
+@@ -1060,14 +2539,24 @@
      async #turnPage(dir, distance) {
          if (this.#locked) return
          this.#locked = true
@@ -2549,7 +2556,7 @@
      }
      prev(distance) {
          return this.#turnPage(-1, distance)
-@@ -1108,21 +2590,32 @@
+@@ -1108,21 +2597,32 @@
              $style.textContent = style
          } else $style.textContent = styles
  

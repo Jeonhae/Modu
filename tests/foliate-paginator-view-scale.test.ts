@@ -1183,6 +1183,8 @@ describe("Foliate paginator geometric view scale", () => {
             expect(starts).toHaveLength(0);
 
             paginator.setAttribute("view-scale", "1.5");
+            expect(starts).toHaveLength(1);
+            starts.length = 0;
             const ctrlWheel = new WheelEvent("wheel", {
                 deltaX: 10,
                 deltaY: 20,
@@ -1223,7 +1225,7 @@ describe("Foliate paginator geometric view scale", () => {
         }
     });
 
-    it("resets paged pan for fraction, numeric, element, and function anchor navigation", async () => {
+    it("resets stale paged pan for anchor navigation and reveals element targets", async () => {
         const paginator = createOpenPaginator([
             { load: async () => "about:blank" },
         ]);
@@ -1368,6 +1370,161 @@ describe("Foliate paginator geometric view scale", () => {
         } finally {
             destroyPaginator(rtl);
             destroyPaginator(vertical);
+        }
+    });
+
+    it("preserves user pan on internal preservePan re-anchors and recenters explicit navigation", async () => {
+        const paginator = createOpenPaginator([
+            { load: async () => "about:blank" },
+        ]);
+        try {
+            const { frame, doc } = await loadSection(paginator, 0);
+            const { viewElement, container } = stageElements(frame);
+            mockContainerGeometry(container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+            });
+            mockViewGeometry(viewElement, 3000, 900);
+            paginator.setAttribute("view-scale", "1.5");
+            const anchor = doc.createElement("span");
+            anchor.textContent = "target";
+            doc.body.appendChild(anchor);
+            Object.defineProperty(anchor, "getClientRects", {
+                configurable: true,
+                value: () => [new DOMRect(700, 500, 20, 20)],
+            });
+
+            await paginator.scrollToAnchor(anchor);
+            expect(paginator.getStagePan()).toEqual({ x: 200, y: 300 });
+            paginator.setStagePan(20, 30);
+
+            // render() re-anchors the current element with preservePan=true;
+            // it must not discard the user's paged pan.
+            paginator.render();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(paginator.getStagePan()).toEqual({ x: 20, y: 30 });
+
+            await paginator.scrollToAnchor(anchor);
+            expect(paginator.getStagePan()).toEqual({ x: 200, y: 300 });
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("announces stage transform start on zoom changes, keyboard pan, and scrollbar drag start", async () => {
+        const paginator = createOpenPaginator([
+            { load: async () => "about:blank" },
+        ]);
+        try {
+            const { frame } = await loadSection(paginator, 0);
+            const { viewElement, container } = stageElements(frame);
+            mockContainerGeometry(container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+            });
+            mockViewGeometry(viewElement, 3000, 900);
+            const barX = container.querySelector("#pan-scrollbar-x") as HTMLElement;
+            Object.defineProperty(barX, "clientWidth", { configurable: true, value: 400 });
+            const starts: Event[] = [];
+            paginator.addEventListener("stage-transform-start", (e: Event) => starts.push(e));
+
+            paginator.setAttribute("view-scale", "1.5");
+            expect(starts).toHaveLength(1);
+            expect(starts[0].bubbles).toBe(true);
+            expect(starts[0].composed).toBe(true);
+            starts.length = 0;
+
+            // Engine keyboard panning calls scrollStageBy; each pan action
+            // announces once before moving.
+            paginator.scrollStageBy(12, 18);
+            expect(paginator.getStagePan()).toEqual({ x: 12, y: 18 });
+            expect(starts).toHaveLength(1);
+            starts.length = 0;
+
+            const dispatchPointer = (
+                type: string,
+                props: Record<string, unknown>,
+            ) => {
+                const event = new Event(type, { bubbles: true, cancelable: true });
+                for (const [key, value] of Object.entries(props)) {
+                    Object.defineProperty(event, key, { configurable: true, value });
+                }
+                barX.dispatchEvent(event);
+                return event;
+            };
+            dispatchPointer("pointerdown", { pointerId: 4, clientX: 100, clientY: 10 });
+            expect(starts).toHaveLength(1);
+            dispatchPointer("pointermove", { pointerId: 4, clientX: 150, clientY: 10 });
+            dispatchPointer("pointermove", { pointerId: 4, clientX: 200, clientY: 10 });
+            expect(starts).toHaveLength(1);
+            expect(paginator.getStagePan().x).toBeGreaterThan(12);
+            dispatchPointer("pointerup", { pointerId: 4, clientX: 200, clientY: 10 });
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("keeps RTL target pan unclamped inside bounds and leaves scale-1 navigation unchanged", async () => {
+        const rtl = createOpenPaginator([
+            { load: async () => "about:blank" },
+        ]);
+        const base = createOpenPaginator([
+            { load: async () => "about:blank" },
+        ]);
+        try {
+            const rtlLoaded = await loadSection(rtl, 0, {
+                beforeLoad: (doc) => {
+                    doc.body.dir = "rtl";
+                },
+            });
+            const rtlRefs = stageElements(rtlLoaded.frame);
+            mockContainerGeometry(rtlRefs.container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+            });
+            mockViewGeometry(rtlRefs.viewElement, 3000, 900);
+            rtl.setAttribute("view-scale", "1.5");
+            const rtlAnchor = rtlLoaded.doc.createElement("span");
+            rtlAnchor.textContent = "unclamped rtl target";
+            rtlLoaded.doc.body.appendChild(rtlAnchor);
+            Object.defineProperty(rtlAnchor, "getClientRects", {
+                configurable: true,
+                // mapped.left = 2000 - 600 = 1400; page 2 starts at 1200.
+                value: () => [new DOMRect(580, 300, 20, 20)],
+            });
+            await rtl.scrollToAnchor(rtlAnchor);
+            expect(rtl.page).toBe(2);
+            expect(rtl.getStagePan()).toEqual({ x: 100, y: 150 });
+
+            const baseLoaded = await loadSection(base, 0);
+            const baseRefs = stageElements(baseLoaded.frame);
+            mockContainerGeometry(baseRefs.container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+            });
+            mockViewGeometry(baseRefs.viewElement, 2000, 600);
+            const baseAnchor = baseLoaded.doc.createElement("span");
+            baseAnchor.textContent = "scale one target";
+            baseLoaded.doc.body.appendChild(baseAnchor);
+            Object.defineProperty(baseAnchor, "getClientRects", {
+                configurable: true,
+                value: () => [new DOMRect(700, 100, 20, 20)],
+            });
+            await base.scrollToAnchor(baseAnchor);
+            expect(base.page).toBe(2);
+            expect(base.getStagePan()).toEqual({ x: 0, y: 0 });
+            expect(baseRefs.viewElement.style.transform).toBe("translate3d(-800px, 0, 0)");
+        } finally {
+            destroyPaginator(rtl);
+            destroyPaginator(base);
         }
     });
 

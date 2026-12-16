@@ -1059,6 +1059,9 @@ export class Paginator extends HTMLElement {
         const scale = finitePositive(parseFloat(this.getAttribute('view-scale')), 1)
         const previousScale = finitePositive(this.#viewScale, 1)
         const scaleChanged = scale !== previousScale
+        // Gesture zoom requests already announce their transform start (pinch
+        // on first move, double-tap before requesting the zoom change).
+        const gestureZoom = Boolean(this.#pendingFocal) || this.#gesture?.kind === 'pinch'
         this.#viewScale = scale
         if (!this.#scaleStage) return
         if (scale === 1) {
@@ -1069,6 +1072,7 @@ export class Paginator extends HTMLElement {
             this.#scaleStage.style.willChange = 'transform'
         }
         this.#refreshStageBounds()
+        if (scaleChanged && !gestureZoom) this.#notifyStageTransformStart()
         const pending = this.#pendingFocal
         this.#pendingFocal = null
         if (pending && scaleChanged) this.#applyPendingFocal(pending, scale)
@@ -1298,7 +1302,7 @@ export class Paginator extends HTMLElement {
                 this.#notifyStageTransformStart()
             }
             const before = this.stageMetrics
-            this.scrollStageBy(delta.dx, delta.dy)
+            this.scrollStageBy(delta.dx, delta.dy, false)
             const after = this.stageMetrics
             if (after.panX === before.panX && after.panY === before.panY) {
                 if (pointerType !== 'touch') pageTurnIfAllowed(sel)
@@ -1444,6 +1448,7 @@ export class Paginator extends HTMLElement {
                 max: geometry.overflow,
                 track: geometry.track,
             }
+            this.#notifyStageTransformStart()
             try { bar.setPointerCapture?.(e.pointerId) } catch { /* pointer may be inactive */ }
             e.preventDefault()
             e.stopPropagation()
@@ -1481,7 +1486,6 @@ export class Paginator extends HTMLElement {
         if (!dx && !dy) return
         if (this.stageMetrics.maxPanX <= 0 && this.stageMetrics.maxPanY <= 0) return
         e.preventDefault()
-        this.#notifyStageTransformStart()
         this.scrollStageBy(dx, dy)
     }
     get panScrollbarState() {
@@ -1494,12 +1498,15 @@ export class Paginator extends HTMLElement {
         this.#clampStagePan()
     }
     resetStagePan() { this.setStagePan(0, 0) }
-    scrollStageBy(dx, dy) {
+    scrollStageBy(dx, dy, notifyStart = true) {
+        const safeDx = finiteNumber(dx, 0)
+        const safeDy = finiteNumber(dy, 0)
+        if (notifyStart && (safeDx || safeDy)) this.#notifyStageTransformStart()
         if (this.scrolled) {
-            this.#scrollScrolledBy(finiteNumber(dx, 0), finiteNumber(dy, 0))
+            this.#scrollScrolledBy(safeDx, safeDy)
             return
         }
-        this.setStagePan(this.#panX + finiteNumber(dx, 0), this.#panY + finiteNumber(dy, 0))
+        this.setStagePan(this.#panX + safeDx, this.#panY + safeDy)
     }
     #scrollScrolledBy(dx, dy) {
         const container = this.#container
@@ -1843,7 +1850,7 @@ export class Paginator extends HTMLElement {
         const requestedY = -dy
         const beforeX = metrics.panX
         const beforeY = metrics.panY
-        this.scrollStageBy(requestedX, requestedY)
+        this.scrollStageBy(requestedX, requestedY, false)
         const after = this.stageMetrics
         const appliedX = after.panX - beforeX
         const appliedY = after.panY - beforeY
@@ -1920,7 +1927,7 @@ export class Paginator extends HTMLElement {
             if (panDx || panDy) {
                 this.#notifyGestureStart(gesture)
                 if (this.scrolled) this.#scrollScrolledBy(-panDx, -panDy)
-                else this.scrollStageBy(-panDx, -panDy)
+                else this.scrollStageBy(-panDx, -panDy, false)
             }
             const distance = this.#gestureDistance(touches)
             if (!(gesture.startDistance > 0)) {
@@ -2230,7 +2237,7 @@ export class Paginator extends HTMLElement {
         const maxPage = Math.max(1, this.pages > 2 ? this.pages - 2 : 1)
         const targetPage = Math.max(1, Math.min(rawPage, maxPage))
         await this.#scrollToPage(targetPage, reason, undefined, !preservePan)
-        if (this.#viewScale > 1) {
+        if (this.#viewScale > 1 && !preservePan) {
             const metrics = this.stageMetrics
             const scale = finitePositive(this.#viewScale, 1)
             const pageSize = finitePositive(this.size, 1)

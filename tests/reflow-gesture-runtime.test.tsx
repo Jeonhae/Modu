@@ -508,6 +508,8 @@ describe("reflow paginator gesture runtime", () => {
 
             // At non-100% zoom the manual two-axis pan still owns the gesture.
             paginator.setAttribute("view-scale", "1.5");
+            expect(starts).toHaveLength(1);
+            starts.length = 0;
             dispatchTouch(doc.body, "touchstart", [touch(200, 100)]);
             const zoomedMove = dispatchTouch(doc.body, "touchmove", [touch(180, 100)]);
             expect(zoomedMove.defaultPrevented).toBe(true);

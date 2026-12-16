@@ -1358,6 +1358,12 @@ export class FoliateEngine {
                 scrollLeft?: number;
                 scrollTop?: number;
             };
+            if (typeof (container as unknown as EventTarget).dispatchEvent === 'function') {
+                container.dispatchEvent(new CustomEvent('stage-transform-start', {
+                    bubbles: true,
+                    composed: true,
+                }));
+            }
             try {
                 if (typeof container.scrollBy === 'function') {
                     container.scrollBy(safeDx, safeDy);
