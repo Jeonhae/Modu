@@ -2,8 +2,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Annotation, ReaderSettings } from "../src/core/types";
 import { applyReaderStyles, getCurrentReaderSettings } from "../src/core/lib/design-tokens";
+import { useSettingsStore } from "../src/core/store";
 import { inkRenderScale } from "../src/features/reader/engines/foliate-ink-core";
 import { FoliateEngine } from "../src/features/reader/engines/foliate-engine";
+import { resolveEffectiveReaderSettings } from "../src/features/reader/lib/reader-effective-settings";
 import { resolveEffectiveReaderFontSize } from "../src/features/reader/lib/reader-typography";
 
 const baseSettings: ReaderSettings = {
@@ -266,14 +268,16 @@ describe("effective reader typography engine integration", () => {
             doc.documentElement.style.setProperty("transform-origin", "0 0");
             doc.documentElement.style.setProperty("width", "100%");
             doc.documentElement.style.setProperty("zoom", "1.5");
+            doc.documentElement.style.setProperty("font-size", "14px");
+            doc.documentElement.style.setProperty("--reader-zoom", "1.25");
         };
         const expectFixedStylesRemovedWithoutReflowWrites = () => {
             expect(doc.documentElement.style.getPropertyValue("transform")).toBe("");
             expect(doc.documentElement.style.getPropertyValue("transform-origin")).toBe("");
             expect(doc.documentElement.style.getPropertyValue("width")).toBe("");
             expect(doc.documentElement.style.getPropertyValue("zoom")).toBe("");
-            expect(doc.documentElement.style.getPropertyValue("font-size")).toBe("");
-            expect(doc.documentElement.style.getPropertyValue("--reader-zoom")).toBe("");
+            expect(doc.documentElement.style.getPropertyValue("font-size")).toBe("14px");
+            expect(doc.documentElement.style.getPropertyValue("--reader-zoom")).toBe("1.25");
         };
         try {
             prepopulateFixedZoomStyles();
@@ -383,6 +387,106 @@ describe("effective reader typography engine integration", () => {
             expect(renderer.setAttribute).toHaveBeenCalledWith("max-inline-size", "720px");
         } finally {
             engine.destroy();
+        }
+    });
+
+    it("resolves effective settings for article, mobile, zoom clamping, and PDF contexts", () => {
+        const raw: ReaderSettings = {
+            ...baseSettings,
+            flow: "paged",
+            layout: "auto",
+            fontSize: 18,
+            zoom: 50,
+        };
+        expect(resolveEffectiveReaderSettings(raw, {
+            isPdfFormat: false,
+            isArticle: true,
+            isMobileViewport: false,
+        })).toMatchObject({ flow: "scroll", layout: "auto", zoom: 50 });
+
+        expect(resolveEffectiveReaderSettings(raw, {
+            isPdfFormat: false,
+            isArticle: false,
+            isMobileViewport: true,
+        })).toMatchObject({ flow: "paged", layout: "single", zoom: 100 });
+
+        expect(resolveEffectiveReaderSettings(raw, {
+            isPdfFormat: false,
+            isArticle: true,
+            isMobileViewport: true,
+        })).toMatchObject({ flow: "scroll", layout: "single", zoom: 50 });
+
+        const untouched = resolveEffectiveReaderSettings(
+            { ...baseSettings, flow: "paged", layout: "auto", zoom: 50 },
+            { isPdfFormat: true, isArticle: true, isMobileViewport: true },
+        );
+        expect(untouched).toEqual({ ...baseSettings, flow: "paged", layout: "auto", zoom: 50 });
+    });
+
+    it("applies effective settings synchronously through updateReaderSettings while persisting raw values", async () => {
+        const originalState = useSettingsStore.getState();
+        const originalSettings = getCurrentReaderSettings();
+        const rawSettings: ReaderSettings = {
+            ...baseSettings,
+            flow: "paged",
+            layout: "auto",
+            fontSize: 18,
+            zoom: 100,
+        };
+        useSettingsStore.setState({
+            settings: { ...originalState.settings, readerSettings: rawSettings },
+        });
+        applyReaderStyles(rawSettings);
+
+        const doc = document.implementation.createHTMLDocument("section");
+        const setAttribute = vi.fn();
+        const renderer = {
+            getContents: () => [{ index: 0, doc, overlayer: null }],
+            setAttribute,
+            removeAttribute: vi.fn(),
+            setStyles: vi.fn(),
+            render: vi.fn(),
+            size: 100,
+            pages: 1,
+            viewSize: 100,
+        };
+        const view = Object.assign(new EventTarget(), {
+            renderer,
+            style: { setProperty: vi.fn() },
+        });
+        const engine = new FoliateEngine({});
+        Object.assign(engine as object, { view, book: {} });
+        try {
+            await engine.init(document.createElement("div"));
+            applyReaderStyles(rawSettings);
+            setAttribute.mockClear();
+            renderer.render.mockClear();
+
+            const nextRaw: ReaderSettings = { ...rawSettings, fontSize: 24 };
+            const effective = resolveEffectiveReaderSettings(nextRaw, {
+                isPdfFormat: false,
+                isArticle: true,
+                isMobileViewport: true,
+            });
+            useSettingsStore.getState().updateReaderSettings({ fontSize: 24 }, effective);
+
+            expect(useSettingsStore.getState().settings.readerSettings).toMatchObject({
+                flow: "paged",
+                layout: "auto",
+                fontSize: 24,
+                zoom: 100,
+            });
+            const setAttributeNames = setAttribute.mock.calls.map(([name]) => name);
+            expect(setAttributeNames).toContain("flow");
+            expect(setAttribute).toHaveBeenCalledWith("flow", "scrolled");
+            expect(setAttribute).not.toHaveBeenCalledWith("flow", "paginated");
+            expect(setAttribute).toHaveBeenCalledWith("max-column-count", "1");
+            expect(setAttribute).not.toHaveBeenCalledWith("max-column-count", "2");
+            expect(doc.documentElement.style.getPropertyValue("font-size")).toBe("24px");
+        } finally {
+            engine.destroy();
+            useSettingsStore.setState(originalState);
+            applyReaderStyles(originalSettings ?? baseSettings);
         }
     });
 

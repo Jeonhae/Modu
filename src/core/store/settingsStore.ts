@@ -144,7 +144,7 @@ interface SettingsStore extends NavigationVisibility {
     settingsLastModifiedAt: string;
 
     updateSettings: (updates: Partial<AppSettings>) => void;
-    updateReaderSettings: (updates: Partial<ReaderSettings>) => void;
+    updateReaderSettings: (updates: Partial<ReaderSettings>, effectiveSettings?: ReaderSettings) => void;
     updateVocabularySettings: (updates: Partial<VocabularySettings>) => void;
     updateTtsSettings: (updates: Partial<TtsSettings>) => void;
     updateStats: (updates: Partial<ReadingStats>) => void;
@@ -181,10 +181,10 @@ export const useSettingsStore = create<SettingsStore>()(
                 scheduleMutationSync();
             },
 
-            updateReaderSettings: (updates) => {
+            updateReaderSettings: (updates, effectiveSettings) => {
                 const newSettings = { ...get().settings.readerSettings, ...updates };
 
-                applyReaderStyles(newSettings);
+                applyReaderStyles(effectiveSettings ?? newSettings);
 
                 set((state) => ({
                     settings: {

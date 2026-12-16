@@ -62,8 +62,12 @@ layouts Zoom behaves like an equivalent font-size change and may rewrap text. Fi
 CBZ/CBR formats keep their independent CSS/zoom behavior, while pre-paginated EPUB remains on the
 documented reflow path. `handleExternalStyleChange()` is the authoritative runtime settings
 application path; generated reflow CSS and inline section typography must not multiply
-`--reader-zoom` twice. `ReaderViewport` mirrors the effective layout/flow props (including mobile
-single-column and article scroll overrides) back to the engine after settings updates.
+`--reader-zoom` twice. `Reader.tsx` resolves effective settings (article forced scroll, mobile
+single-column, flow-clamped Zoom) and passes them synchronously through
+`updateReaderSettings(updates, effectiveSettings)` so `applyReaderStyles`/`handleExternalStyleChange`
+never apply raw persisted flow/layout before the effective overrides; the store still persists the
+raw settings. `ReaderViewport` mirrors the effective layout/flow props back to the engine after
+settings updates as an idempotent fallback for responsive/article state changes.
 
 ## Theorem Lens (Footnote & Citation Peek Portals)
 

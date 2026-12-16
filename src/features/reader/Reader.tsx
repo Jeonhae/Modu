@@ -95,6 +95,7 @@ import {
     resolveAndroidBackAction,
 } from "./lib/annotation-panel";
 import { normalizePdfAnnotation } from "./lib/annotation-normalize";
+import { resolveEffectiveReaderSettings } from "./lib/reader-effective-settings";
 import {
     clampReaderZoomByFlow,
     DEFAULT_PDF_ZOOM,
@@ -147,7 +148,7 @@ const BookReaderPage = memo(function BookReaderPage() {
             speedReadEnabled: state.settings.speedReadEnabled,
         }))
     );
-    const updateReaderSettings = useSettingsStore((state) => state.updateReaderSettings);
+    const persistReaderSettings = useSettingsStore((state) => state.updateReaderSettings);
     const updateTtsSettings = useSettingsStore((state) => state.updateTtsSettings);
     const readerZoomRef = useRef(settings.readerSettings.zoom);
     const readerRef = useRef<ReaderViewportHandle>(null);
@@ -448,34 +449,25 @@ const BookReaderPage = memo(function BookReaderPage() {
         [annotationController.activeTool, isPdfFormat],
     );
 
-    const effectiveReaderSettings = useMemo<ReaderSettingsState>(() => {
-        if (isPdfFormat) {
-            return settings.readerSettings;
-        }
-
-        const isArticle = !currentBookId && !!currentArticle;
-        const baseFlow = isArticle ? 'scroll' : settings.readerSettings.flow;
-        const effectiveLayout = isMobileViewport ? 'single' : settings.readerSettings.layout;
-        const effectiveZoom = clampReaderZoomByFlow(
-            settings.readerSettings.zoom,
-            baseFlow,
-        );
-
-        if (
-            baseFlow !== settings.readerSettings.flow
-            || effectiveLayout !== settings.readerSettings.layout
-            || effectiveZoom !== settings.readerSettings.zoom
-        ) {
-            return {
-                ...settings.readerSettings,
-                flow: baseFlow,
-                layout: effectiveLayout,
-                zoom: effectiveZoom,
-            };
-        }
-
-        return settings.readerSettings;
-    }, [isMobileViewport, isPdfFormat, currentBookId, currentArticle, settings.readerSettings]);
+    const isArticle = !currentBookId && !!currentArticle;
+    const effectiveReaderSettings = useMemo<ReaderSettingsState>(
+        () => resolveEffectiveReaderSettings(settings.readerSettings, {
+            isPdfFormat,
+            isArticle,
+            isMobileViewport,
+        }),
+        [isMobileViewport, isPdfFormat, isArticle, settings.readerSettings],
+    );
+    const updateReaderSettings = useCallback((updates: Partial<ReaderSettingsState>) => {
+        const currentRaw = useSettingsStore.getState().settings.readerSettings;
+        const nextRaw = { ...currentRaw, ...updates };
+        const effective = resolveEffectiveReaderSettings(nextRaw, {
+            isPdfFormat,
+            isArticle,
+            isMobileViewport,
+        });
+        persistReaderSettings(updates, effective);
+    }, [isPdfFormat, isArticle, isMobileViewport, persistReaderSettings]);
 
     useEffect(() => {
         if (isPdfFormat || settings.readerSettings.flow !== 'paged') {
