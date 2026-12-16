@@ -721,4 +721,126 @@ describe("base reader typography engine integration", () => {
             engine.destroy();
         }
     });
+
+    it("updates fixed-layout zoom attribute on zoom-only settings changes", async () => {
+        const engine = new FoliateEngine({});
+        const doc = document.implementation.createHTMLDocument("section");
+        const attributes = new Map<string, string>();
+        const setAttribute = vi.fn((name: string, value: string) => {
+            attributes.set(name, value);
+        });
+        const removeAttribute = vi.fn((name: string) => {
+            attributes.delete(name);
+        });
+        const renderer = {
+            getContents: () => [{ index: 0, doc, overlayer: null }],
+            setAttribute,
+            removeAttribute,
+            setStyles: vi.fn(),
+            render: vi.fn(),
+            size: 100,
+            pages: 1,
+            viewSize: 100,
+        };
+        const view = Object.assign(new EventTarget(), {
+            renderer,
+            style: { setProperty: vi.fn() },
+        });
+        Object.assign(engine as object, {
+            view,
+            book: {},
+            format: "pdf",
+            isFixedLayoutFormat: true,
+        });
+        await engine.init(document.createElement("div"));
+        try {
+            applyReaderStyles({ ...baseSettings, zoom: 100 });
+            expect(attributes.get("zoom")).toBe("fit-page");
+
+            applyReaderStyles({ ...baseSettings, zoom: 150 });
+            expect(attributes.get("zoom")).toBe("1.5");
+
+            applyReaderStyles({ ...baseSettings, zoom: 100 });
+            expect(attributes.get("zoom")).toBe("fit-page");
+        } finally {
+            engine.destroy();
+        }
+    });
+
+    it("syncs a base layout change from applyTheme back through external style changes", async () => {
+        const frames: FrameRequestCallback[] = [];
+        vi.stubGlobal("requestAnimationFrame", vi.fn((callback: FrameRequestCallback) => {
+            frames.push(callback);
+            return frames.length;
+        }));
+        vi.stubGlobal("cancelAnimationFrame", vi.fn());
+        const engine = new FoliateEngine({});
+        const doc = document.implementation.createHTMLDocument("section");
+        const attributes = new Map<string, string>();
+        const renderer = {
+            getContents: () => [{ index: 0, doc, overlayer: null }],
+            setAttribute: vi.fn((name: string, value: string) => {
+                attributes.set(name, value);
+            }),
+            removeAttribute: vi.fn((name: string) => {
+                attributes.delete(name);
+            }),
+            setStyles: vi.fn(),
+            render: vi.fn(),
+            size: 100,
+            pages: 1,
+            viewSize: 100,
+        };
+        const view = Object.assign(new EventTarget(), {
+            renderer,
+            style: { setProperty: vi.fn() },
+        });
+        Object.assign(engine as object, { view, book: {}, layout: "auto" });
+        await engine.init(document.createElement("div"));
+        try {
+            applyReaderStyles({ ...baseSettings, layout: "auto" });
+            expect(attributes.get("max-column-count")).toBe("2");
+
+            engine.applyTheme({ layout: "single" });
+            expect(frames.length).toBeGreaterThan(0);
+            frames.splice(0).forEach((callback) => callback(0));
+            expect(attributes.get("max-column-count")).toBe("1");
+
+            applyReaderStyles({ ...baseSettings, layout: "auto" });
+            expect(attributes.get("max-column-count")).toBe("2");
+        } finally {
+            engine.destroy();
+        }
+    });
+
+    it("treats enableAnimations as a base style change", async () => {
+        const engine = new FoliateEngine({});
+        const doc = document.implementation.createHTMLDocument("section");
+        const renderer = {
+            getContents: () => [{ index: 0, doc, overlayer: null }],
+            setAttribute: vi.fn(),
+            removeAttribute: vi.fn(),
+            setStyles: vi.fn(),
+            render: vi.fn(),
+            size: 100,
+            pages: 1,
+            viewSize: 100,
+        };
+        const view = Object.assign(new EventTarget(), {
+            renderer,
+            style: { setProperty: vi.fn() },
+        });
+        Object.assign(engine as object, { view, book: {} });
+        await engine.init(document.createElement("div"));
+        try {
+            applyReaderStyles({ ...baseSettings, enableAnimations: false });
+            expect(renderer.removeAttribute).toHaveBeenCalledWith("animated");
+            renderer.setAttribute.mockClear();
+
+            applyReaderStyles({ ...baseSettings, enableAnimations: true });
+            expect(renderer.setAttribute).toHaveBeenCalledWith("animated", "");
+        } finally {
+            engine.destroy();
+        }
+    });
 });

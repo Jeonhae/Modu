@@ -109,6 +109,7 @@ function baseStyleKey(
         settings.textAlign,
         settings.hyphenation,
         settings.forcePublisherStyles ?? false,
+        settings.enableAnimations ?? false,
         flow,
         layout,
         theme,
@@ -1050,7 +1051,7 @@ export class FoliateEngine {
         const zoomChanged = this.zoom_level !== previousZoom;
         this._lastBaseStyleKey = nextBaseKey;
 
-        if (baseChanged) {
+        if (baseChanged || (zoomChanged && this.isFixedLayoutFormat)) {
             // Bust the CSS cache so applySettingsAsync always recomputes with new typography/theme.
             this._lastCssSettingsKey = '';
 
@@ -1439,6 +1440,10 @@ export class FoliateEngine {
             }
         }
         if (baseChanged) {
+            const currentSettings = getCurrentReaderSettings();
+            this._lastBaseStyleKey = currentSettings
+                ? baseStyleKey(currentSettings, this.flow, this.layout, this.theme)
+                : '';
             this.applyRendererViewScale();
             this.scheduleSettingsUpdate();
             this.invalidateInkLayout({ refreshNow: false });

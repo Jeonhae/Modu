@@ -521,6 +521,50 @@ describe("FoliateInkInteractionController extracted state", () => {
         expect(interaction.hasActiveGesture()).toBe(false);
         interaction.destroy();
     });
+
+    it("divides reflow eraser hit tolerance by view scale while keeping base stroke width", () => {
+        const cases = [
+            { viewScale: 1, shouldErase: true },
+            { viewScale: 2, shouldErase: false },
+        ];
+        for (const { viewScale, shouldErase } of cases) {
+            const { doc } = makeSectionDoc();
+            const mock = makeOverlayerMock();
+            const contents = [{ index: 0, doc, overlayer: mock.overlayer }];
+            const stroke = makeAnnotation("stroke-1", [
+                { kind: "section", fx: 0.1, fy: 0.5 },
+                { kind: "section", fx: 0.75, fy: 0.5 },
+            ]);
+            const removeLocalStroke = vi.fn(() => stroke);
+            const renderer = {
+                getContents: () => contents,
+                findContent: () => contents[0],
+                getAnchorCache: () => ({ generation: 0, clear: vi.fn() }),
+                addLocalStroke: vi.fn(),
+                removeLocalStroke,
+                getAnnotations: () => [stroke],
+                resolvePointsForAnnotation: () => [{ x: 40, y: 400 }, { x: 300, y: 400 }],
+            };
+            const view = {
+                renderer: { getContents: () => contents },
+                getCFI: vi.fn(() => "block-cfi"),
+            };
+            const onRemove = vi.fn();
+            const interaction = new FoliateInkInteractionController({
+                getView: () => view,
+                getRenderScale: () => 1,
+                getViewScale: () => viewScale,
+                isFixedLayout: () => false,
+            }, renderer as never);
+            interaction.configure({ tool: "eraser", bookId: "book-1", onRemove });
+
+            // Base stroke width is 3px (half = 1.5) and base tolerance is 4px.
+            // A 4.5px offset hits at view scale 1 but misses when tolerance halves at scale 2.
+            dispatchPointer(doc, "pointerdown", { clientX: 50, clientY: 404.5, pointerId: 1 });
+            expect(onRemove.mock.calls.length, `viewScale ${viewScale}`).toBe(shouldErase ? 1 : 0);
+            interaction.destroy();
+        }
+    });
 });
 
 function installAnimationFrames() {
