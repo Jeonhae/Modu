@@ -14,6 +14,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 import { FoliateEngine, type FoliateInkDrawingOptions } from "../src/features/reader/engines/foliate-engine";
 import {
     buildReflowInkAnnotation,
+    buildReflowInkAnnotationV2,
     getInkStrokeStyle,
     INK_PREVIEW_KEY,
 } from "../src/features/reader/engines/foliate-ink-core";
@@ -1090,6 +1091,102 @@ describe("reflowable ink history, RSS and browser behavior", () => {
                 [{ x: 40, y: 160 }, { x: 120, y: 320 }],
                 getHighlightSolidColor("purple"),
                 5,
+            );
+            expect(ipcCalls).toEqual([]);
+        } finally {
+            useLibraryStore.persist.setOptions({
+                storage: originalOptions.storage,
+                partialize: originalOptions.partialize,
+                version: originalOptions.version,
+                migrate: originalOptions.migrate,
+                name: originalOptions.name,
+                onRehydrateStorage: originalOptions.onRehydrateStorage,
+            });
+            useLibraryStore.setState(originalState);
+            stored = null;
+        }
+    });
+
+    it("restores v2 reflow ink from browser persistence after a simulated reload without Tauri calls", async () => {
+        const originalState = useLibraryStore.getState();
+        const originalOptions = useLibraryStore.persist.getOptions();
+        let stored: unknown = null;
+        useLibraryStore.persist.setOptions({
+            storage: {
+                getItem: () => stored as never,
+                setItem: (_name, value) => {
+                    stored = JSON.parse(JSON.stringify(value));
+                },
+                removeItem: () => {
+                    stored = null;
+                },
+            },
+        });
+        try {
+            useLibraryStore.setState({ annotations: [], deletionTombstones: [] });
+            const section = makeSectionDoc({
+                index: 0,
+                html: "<p>Hello reflow world</p><img id='pic'>",
+                paragraphRect: { left: 0, top: 0, width: 300, height: 120 },
+            });
+            const img = section.doc.getElementById("pic")!;
+            mockElementRect(img, { left: 20, top: 100, width: 200, height: 80 });
+            const annotation = buildReflowInkAnnotationV2({
+                bookId: "book-1",
+                sectionIndex: 0,
+                color: "green",
+                widthLevel: 2,
+                points: [
+                    { kind: "block", locator: "epubcfi(/6/2!/4/2)", dxEm: 0.5, dyEm: 1 },
+                    { kind: "box", locator: "epubcfi(/6/2!/4/4)", fx: 0.25, fy: 0.5 },
+                ],
+                id: "persisted-ink-v2",
+                createdAt: new Date(2026, 11, 15, 12, 0, 0),
+            })!;
+            expect(annotation.ink).toMatchObject({
+                version: 2,
+                kind: "reflow",
+                color: "green",
+                widthLevel: 2,
+                sectionIndex: 0,
+            });
+            useLibraryStore.getState().addAnnotation(annotation);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            const persisted = stored as { state: { annotations: Annotation[] } } | null;
+            expect(persisted?.state.annotations.map((entry) => entry.id)).toContain("persisted-ink-v2");
+            const serialized = JSON.parse(JSON.stringify(persisted));
+
+            // Simulate a fresh browser session loading the persisted store.
+            useLibraryStore.setState({ annotations: [], deletionTombstones: [] });
+            stored = serialized;
+            await useLibraryStore.persist.rehydrate();
+            const restored = useLibraryStore.getState().annotations.find(
+                (entry) => entry.id === "persisted-ink-v2",
+            );
+            expect(restored).toBeTruthy();
+            expect(restored?.bookId).toBe("book-1");
+            expect(restored?.location).toBe("epubcfi(/6/2!/4/2)");
+            expect(restored?.ink).toEqual(annotation.ink);
+
+            // Re-render the restored v2 stroke in the engine after reload.
+            const { engine, mock } = makeHarness({
+                section,
+                resolveNavigation: (target: string) => {
+                    if (target === "epubcfi(/6/2!/4/2)") {
+                        return { index: 0, anchor: () => section.paragraph };
+                    }
+                    if (target === "epubcfi(/6/2!/4/4)") {
+                        return { index: 0, anchor: () => img };
+                    }
+                    return undefined;
+                },
+            });
+            await engine.loadAnnotations([restored!]);
+            expect(mock.addInk).toHaveBeenCalledWith(
+                "persisted-ink-v2",
+                [{ x: 9, y: 18 }, { x: 70, y: 140 }],
+                getHighlightSolidColor("green"),
+                3,
             );
             expect(ipcCalls).toEqual([]);
         } finally {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Annotation, InkReflowPayload, InkReflowPayloadV2 } from "../src/core/types";
+import type { Annotation, InkPointAnchorV2, InkReflowPayload, InkReflowPayloadV2 } from "../src/core/types";
 import { getHighlightSolidColor } from "../src/core/lib/design-tokens";
 import { INK_PLACEHOLDER_TEXT } from "../src/core/lib/ink-annotation";
 import {
@@ -555,7 +555,152 @@ function makeBlockRendererHarness(id: string) {
     return harness;
 }
 
+function makeDenseV2Points(count: number, offset = 0): InkPointAnchorV2[] {
+    return Array.from({ length: count }, (_, index) => {
+        const n = index + offset;
+        switch (n % 3) {
+            case 0:
+                return { kind: "block", locator: "block-a", dxEm: (n % 17) * 0.25, dyEm: 1 + (n % 7) * 0.125 };
+            case 1:
+                return { kind: "block", locator: "block-b", dxEm: 1 + (n % 11) * 0.5, dyEm: (n % 5) * 0.5 };
+            default:
+                return { kind: "box", locator: "media", fx: (n % 9) / 8, fy: 0.5 };
+        }
+    });
+}
+
 describe("FoliateInkRenderer v2 cache and refresh coalescing", () => {
+    it("bounds measurements for multiple dense v2 strokes per layout generation and refresh", () => {
+        const { renderer, doc, mock, resolveNavigation } = makeRendererHarness();
+        Object.defineProperty(doc, "defaultView", { configurable: true, value: window });
+        doc.body.innerHTML = "<p id='dense-a'>Alpha</p><p id='dense-b'>Beta</p><img id='dense-media'>";
+        const pA = doc.getElementById("dense-a")!;
+        const pB = doc.getElementById("dense-b")!;
+        const img = doc.getElementById("dense-media")!;
+
+        const rectCounts = new Map<Element, number>();
+        const trackRect = (element: Element, initial: RectInit) => {
+            let current = initial;
+            Object.defineProperty(element, "getBoundingClientRect", {
+                configurable: true,
+                writable: true,
+                value: () => {
+                    rectCounts.set(element, (rectCounts.get(element) ?? 0) + 1);
+                    return domRect(current);
+                },
+            });
+            return (next: RectInit) => {
+                current = next;
+            };
+        };
+        const setPABox = trackRect(pA, { left: 10, top: 20, width: 100, height: 30 });
+        trackRect(pB, { left: 10, top: 60, width: 200, height: 40 });
+        trackRect(img, { left: 20, top: 120, width: 200, height: 100 });
+        const styleCounts = new Map<Element, number>();
+        const getStyle = vi.spyOn(window, "getComputedStyle").mockImplementation((element: Element) => {
+            styleCounts.set(element, (styleCounts.get(element) ?? 0) + 1);
+            return {
+                fontSize: element === pB ? "24px" : "18px",
+                getPropertyValue: () => "",
+            } as unknown as CSSStyleDeclaration;
+        });
+        // Theme color resolution also reads computed style on the document
+        // root; count only the anchored ink elements' measurements.
+        const inkStyleCallCount = () => getStyle.mock.calls.filter(
+            ([element]) => element === pA || element === pB || element === img,
+        ).length;
+        resolveNavigation.mockImplementation((target: string) => {
+            if (target === "block-a") return { index: 0, anchor: () => pA };
+            if (target === "block-b") return { index: 0, anchor: () => pB };
+            if (target === "media") return { index: 0, anchor: () => img };
+            return undefined;
+        });
+
+        const annotations = [0, 1, 2].map((offset) => makeAnnotation(`dense-${offset}`, [], {
+            ink: {
+                version: 2,
+                kind: "reflow",
+                color: "blue",
+                widthLevel: 2,
+                sectionIndex: 0,
+                points: makeDenseV2Points(1024, offset),
+            },
+        }));
+        renderer.loadInkAnnotations(annotations);
+        renderer.renderForSection(0, true);
+
+        expect(mock.addInk).toHaveBeenCalledTimes(3);
+        for (const annotation of annotations) {
+            const stroke = mock.strokes.get(annotation.id);
+            expect(stroke?.points).toHaveLength(1024);
+            expect(stroke?.points.every((point) => Number.isFinite(point.x) && Number.isFinite(point.y))).toBe(true);
+        }
+        expect(mock.strokes.get("dense-0")?.points.slice(0, 3)).toEqual([
+            { x: 10, y: 38 },
+            { x: 46, y: 72 },
+            { x: 70, y: 170 },
+        ]);
+        expect(inkStyleCallCount()).toBe(2);
+        expect(styleCounts.get(pA)).toBe(1);
+        expect(styleCounts.get(pB)).toBe(1);
+        expect(styleCounts.get(img)).toBeUndefined();
+        expect(rectCounts.get(pA)).toBe(1);
+        expect(rectCounts.get(pB)).toBe(1);
+        expect(rectCounts.get(img)).toBe(1);
+
+        // Forced re-render in the same layout generation reuses both the
+        // measurement cache and cached points without redrawing.
+        mock.addInk.mockClear();
+        renderer.renderForSection(0, true);
+        expect(mock.addInk).not.toHaveBeenCalled();
+        expect(inkStyleCallCount()).toBe(2);
+        expect(rectCounts.get(pA)).toBe(1);
+        expect(rectCounts.get(pB)).toBe(1);
+        expect(rectCounts.get(img)).toBe(1);
+
+        // A real invalidation measures each unique element once in the new
+        // generation and redraws changed strokes with fresh geometry.
+        setPABox({ left: 30, top: 40, width: 100, height: 30 });
+        renderer.invalidateLayout({ refreshNow: true, schedule: false });
+        expect(mock.addInk).toHaveBeenCalledTimes(3);
+        expect(mock.strokes.get("dense-0")?.points.slice(0, 3)).toEqual([
+            { x: 30, y: 58 },
+            { x: 46, y: 72 },
+            { x: 70, y: 170 },
+        ]);
+        expect(inkStyleCallCount()).toBe(4);
+        expect(styleCounts.get(pA)).toBe(2);
+        expect(styleCounts.get(pB)).toBe(2);
+        expect(rectCounts.get(pA)).toBe(2);
+        expect(rectCounts.get(pB)).toBe(2);
+        expect(rectCounts.get(img)).toBe(2);
+
+        // Coalesced scheduled refreshes do no work until the single frame runs,
+        // and the frame measures each unique element only once more.
+        const { requestFrame, frames } = installAnimationFrames();
+        mock.addInk.mockClear();
+        renderer.invalidateLayout({ refreshNow: false, schedule: true });
+        renderer.invalidateLayout({ refreshNow: false, schedule: true });
+        expect(requestFrame).toHaveBeenCalledTimes(1);
+        expect(frames.size).toBe(1);
+        expect(inkStyleCallCount()).toBe(4);
+        expect(rectCounts.get(pA)).toBe(2);
+        const frame = Array.from(frames.values())[0];
+        frames.clear();
+        frame(16);
+        expect(inkStyleCallCount()).toBe(6);
+        expect(styleCounts.get(pA)).toBe(3);
+        expect(styleCounts.get(pB)).toBe(3);
+        expect(rectCounts.get(pA)).toBe(3);
+        expect(rectCounts.get(pB)).toBe(3);
+        expect(rectCounts.get(img)).toBe(3);
+        expect(mock.addInk).not.toHaveBeenCalled();
+
+        for (const annotation of annotations) {
+            expect(mock.strokes.get(annotation.id)?.points).toHaveLength(1024);
+        }
+    });
+
     it("reuses computed font size and box measurements within one layout generation", () => {
         const p = document.createElement("p");
         document.body.appendChild(p);

@@ -67,6 +67,55 @@ function makeTextDoc() {
   return { doc: document, p, text, view };
 }
 
+function makeDenseSectionHarness() {
+  document.body.innerHTML = "<p id='dense-a'>Alpha</p><p id='dense-b'>Beta</p><img id='dense-media'>";
+  const pA = document.getElementById("dense-a")!;
+  const pB = document.getElementById("dense-b")!;
+  const img = document.getElementById("dense-media")!;
+  const rectCounts = new Map<Element, number>();
+  const trackRect = (element: Element, value: DOMRect) => {
+    Object.defineProperty(element, "getBoundingClientRect", {
+      configurable: true,
+      writable: true,
+      value: () => {
+        rectCounts.set(element, (rectCounts.get(element) ?? 0) + 1);
+        return value;
+      },
+    });
+  };
+  trackRect(pA, rect(10, 20, 100, 30));
+  trackRect(pB, rect(10, 60, 200, 40));
+  trackRect(img, rect(20, 120, 200, 100));
+  const styleCounts = new Map<Element, number>();
+  const getStyle = vi.spyOn(window, "getComputedStyle").mockImplementation((element: Element) => {
+    styleCounts.set(element, (styleCounts.get(element) ?? 0) + 1);
+    return { fontSize: element === pB ? "24px" : "18px" } as CSSStyleDeclaration;
+  });
+  const view = {
+    resolveNavigation: (target: string) => {
+      if (target === "block-a") return { index: 0, anchor: () => pA };
+      if (target === "block-b") return { index: 0, anchor: () => pB };
+      if (target === "media") return { index: 0, anchor: () => img };
+      return undefined;
+    },
+  };
+  return { doc: document, pA, pB, img, rectCounts, styleCounts, getStyle, view };
+}
+
+function makeDenseAnchors(count: number, offset = 0): InkPointAnchorV2[] {
+  return Array.from({ length: count }, (_, index) => {
+    const n = index + offset;
+    switch (n % 3) {
+      case 0:
+        return { kind: "block", locator: "block-a", dxEm: (n % 17) * 0.25, dyEm: 1 + (n % 7) * 0.125 };
+      case 1:
+        return { kind: "block", locator: "block-b", dxEm: 1 + (n % 11) * 0.5, dyEm: (n % 5) * 0.5 };
+      default:
+        return { kind: "box", locator: "media", fx: (n % 9) / 8, fy: 0.5 };
+    }
+  });
+}
+
 describe("reflow ink v2", () => {
   it("stores text em offsets and scales with computed font size", () => {
     const { doc, p, text, view } = makeTextDoc();
@@ -306,6 +355,69 @@ describe("reflow ink v2", () => {
     expect(resolveReflowV2PointAnchor(anchor, context)).toEqual({ x: 120, y: 240 });
     expect(getStyle).toHaveBeenCalledTimes(2);
     expect(rectReads).toBe(2);
+  });
+
+  it("resolves a dense 1024-point mixed-anchor stroke with measurement calls bounded by unique elements", () => {
+    const { doc, pA, pB, img, rectCounts, styleCounts, getStyle, view } = makeDenseSectionHarness();
+    const cache = new ReflowV2MeasurementCache();
+    const context = { view, doc, sectionIndex: 0, fallbackFontSize: 18, cache };
+    const payload = { points: makeDenseAnchors(1024) };
+
+    const resolved = resolveReflowV2StrokePoints(payload, context);
+    expect(resolved).toHaveLength(1024);
+    expect(resolved.every((point) => Number.isFinite(point.x) && Number.isFinite(point.y))).toBe(true);
+    expect(resolved.slice(0, 3)).toEqual([
+      { x: 10, y: 38 },
+      { x: 46, y: 72 },
+      { x: 70, y: 170 },
+    ]);
+    expect(getStyle).toHaveBeenCalledTimes(2);
+    expect(styleCounts.get(pA)).toBe(1);
+    expect(styleCounts.get(pB)).toBe(1);
+    expect(rectCounts.get(pA)).toBe(1);
+    expect(rectCounts.get(pB)).toBe(1);
+    expect(rectCounts.get(img)).toBe(1);
+    expect(Array.from(rectCounts.values()).reduce((sum, value) => sum + value, 0)).toBe(3);
+
+    // A second pass in the same layout reuses the shared measurement cache.
+    const second = resolveReflowV2StrokePoints({ points: makeDenseAnchors(1024, 5) }, context);
+    expect(second).toHaveLength(1024);
+    expect(second.every((point) => Number.isFinite(point.x) && Number.isFinite(point.y))).toBe(true);
+    expect(getStyle).toHaveBeenCalledTimes(2);
+    expect(rectCounts.get(pA)).toBe(1);
+    expect(rectCounts.get(pB)).toBe(1);
+    expect(rectCounts.get(img)).toBe(1);
+
+    // Clearing the cache rebinds measurements to the new layout generation.
+    cache.clear();
+    expect(resolveReflowV2StrokePoints(payload, context)).toHaveLength(1024);
+    expect(getStyle).toHaveBeenCalledTimes(4);
+    expect(rectCounts.get(pA)).toBe(2);
+    expect(rectCounts.get(pB)).toBe(2);
+    expect(rectCounts.get(img)).toBe(2);
+  });
+
+  it("shares bounded measurements across multiple dense strokes in one resolution pass", () => {
+    const { doc, pA, pB, img, rectCounts, styleCounts, getStyle, view } = makeDenseSectionHarness();
+    const cache = new ReflowV2MeasurementCache();
+    const context = { view, doc, sectionIndex: 0, fallbackFontSize: 18, cache };
+    const strokes: InkReflowPayloadV2[] = [
+      { version: 2, kind: "reflow", color: "blue", widthLevel: 2, sectionIndex: 0, points: makeDenseAnchors(1024, 0) },
+      { version: 2, kind: "reflow", color: "red", widthLevel: 2, sectionIndex: 0, points: makeDenseAnchors(1024, 1) },
+      { version: 2, kind: "reflow", color: "green", widthLevel: 2, sectionIndex: 0, points: makeDenseAnchors(1024, 2) },
+    ];
+
+    for (const stroke of strokes) {
+      const resolved = resolveReflowV2StrokePoints(stroke, context);
+      expect(resolved).toHaveLength(1024);
+      expect(resolved.every((point) => Number.isFinite(point.x) && Number.isFinite(point.y))).toBe(true);
+    }
+    expect(getStyle).toHaveBeenCalledTimes(2);
+    expect(styleCounts.get(pA)).toBe(1);
+    expect(styleCounts.get(pB)).toBe(1);
+    expect(rectCounts.get(pA)).toBe(1);
+    expect(rectCounts.get(pB)).toBe(1);
+    expect(rectCounts.get(img)).toBe(1);
   });
 
   it("caches content-flow boxes until the cache is cleared", () => {

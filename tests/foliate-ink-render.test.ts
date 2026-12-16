@@ -1510,6 +1510,76 @@ describe("FoliateEngine ink rendering", () => {
             [{ x: 109, y: 59 }, { x: 118, y: 68 }], getHighlightSolidColor("blue"), 6);
     });
 
+    it("redraws v2 block ink with fresh scaled geometry when returning to a section without text search", async () => {
+        const doc0 = makeSectionDoc(
+            { left: 0, top: 0, width: 400, height: 800 },
+            "<p id='p0' style='font-size:18px'>First</p>",
+        );
+        const p0 = doc0.getElementById("p0")!;
+        mockElementRect(p0, { left: 10, top: 20, width: 300, height: 120 });
+        const doc1 = makeSectionDoc({ left: 0, top: 0, width: 400, height: 800 }, "<p>Second</p>");
+        const mock0 = makeOverlayerMock();
+        const mock1 = makeOverlayerMock();
+        const resolveNavigation = vi.fn((target: string) => {
+            if (target === "block-0") return { index: 0, anchor: () => p0 };
+            return undefined;
+        });
+        const { engine, view, contents } = makeHarness({
+            sections: [{ index: 0, doc: doc0, overlayer: mock0.overlayer }],
+            resolveNavigation,
+        });
+        (engine as unknown as { setupEventListeners: () => void }).setupEventListeners();
+        vi.spyOn(window, "getComputedStyle").mockImplementation((element: Element) => ({
+            fontSize: (element as HTMLElement).style?.fontSize || "18px",
+            getPropertyValue: () => "",
+        } as unknown as CSSStyleDeclaration));
+
+        const annotation = sectionInk("v2-return", 0, [], {
+            location: "block-0",
+            ink: {
+                version: 2,
+                kind: "reflow",
+                color: "blue",
+                widthLevel: 2,
+                sectionIndex: 0,
+                points: [
+                    { kind: "block", locator: "block-0", dxEm: 1, dyEm: 1 },
+                    { kind: "block", locator: "block-0", dxEm: 2, dyEm: 1 },
+                ],
+            },
+        });
+        await engine.addInkAnnotation(annotation);
+        expect(mock0.addInk).toHaveBeenLastCalledWith(
+            "v2-return",
+            [{ x: 28, y: 38 }, { x: 46, y: 38 }],
+            getHighlightSolidColor("blue"),
+            3,
+        );
+
+        // Leave section 0 for section 1; its document is no longer loaded.
+        contents.splice(0, contents.length, { index: 1, doc: doc1, overlayer: mock1.overlayer });
+        view.dispatchEvent(new CustomEvent("load", { detail: { doc: doc1, index: 1 } }));
+        await nextFrame();
+
+        // Section 0's layout and font change while it is away, then it returns.
+        mockElementRect(p0, { left: 50, top: 60, width: 300, height: 120 });
+        p0.style.fontSize = "36px";
+        mock0.addInk.mockClear();
+        contents.splice(0, contents.length, { index: 0, doc: doc0, overlayer: mock0.overlayer });
+        view.dispatchEvent(new CustomEvent("load", { detail: { doc: doc0, index: 0 } }));
+        await nextFrame();
+        await nextFrame();
+
+        expect(mock0.addInk).toHaveBeenLastCalledWith(
+            "v2-return",
+            [{ x: 86, y: 96 }, { x: 122, y: 96 }],
+            getHighlightSolidColor("blue"),
+            3,
+        );
+        expect(mock1.addInk).not.toHaveBeenCalled();
+        expect(view.search).not.toHaveBeenCalled();
+    });
+
     it("keeps v1 section placement unchanged after a layout refresh", async () => {
         const doc = makeSectionDoc({ left: 0, top: 0, width: 400, height: 800 });
         const mock = makeOverlayerMock();
