@@ -28,9 +28,9 @@ import {
 } from "../src/features/reader/engines/foliate-ink-core";
 import { FoliateEngine } from "../src/features/reader/engines/foliate-engine";
 import { FoliateInkRenderer } from "../src/features/reader/engines/foliate-ink-render-cache";
-import { getHighlightSolidColor } from "../src/core/lib/design-tokens";
+import { applyReaderStyles, getCurrentReaderSettings, getHighlightSolidColor } from "../src/core/lib/design-tokens";
 import { INK_PLACEHOLDER_TEXT, isSupportedInkPayload } from "../src/core/lib/ink-annotation";
-import type { Annotation, InkPointAnchor, InkReflowPayload, InkReflowPayloadV2 } from "../src/core/types";
+import type { Annotation, InkPointAnchor, InkReflowPayload, InkReflowPayloadV2, ReaderSettings } from "../src/core/types";
 
 interface RectInit {
     left: number;
@@ -1592,5 +1592,122 @@ describe("FoliateEngine ink rendering", () => {
         expect(mock.addInk).toHaveBeenLastCalledWith("legacy", [{ x: 200, y: 400 }, { x: 300, y: 400 }], getHighlightSolidColor("blue"), 3);
         engine.refreshInkLayout();
         expect(mock.addInk).toHaveBeenLastCalledWith("legacy", [{ x: 200, y: 400 }, { x: 300, y: 400 }], getHighlightSolidColor("blue"), 3);
+    });
+
+    it("keeps mixed v2 ink geometry and width identical for 27px at 100% Zoom and 18px at 150% Zoom in the same flow", async () => {
+        const baseSettings: ReaderSettings = {
+            theme: "dark",
+            fontFamily: "original",
+            fontSize: 18,
+            lineHeight: 1.6,
+            letterSpacing: 0,
+            paragraphSpacing: 1,
+            textAlign: "left",
+            hyphenation: false,
+            margins: 10,
+            flow: "paged",
+            layout: "auto",
+            brightness: 100,
+            fullscreen: false,
+            pageAnimation: "slide",
+            toolbarAutoHide: false,
+            autoHideDelay: 5,
+            zoom: 100,
+            wordSpacing: 0,
+            forcePublisherStyles: false,
+            prefetchDistance: 1,
+            enableAnimations: false,
+            virtualScrolling: false,
+            inkColor: "blue",
+            inkWidth: 2,
+        };
+        const originalSettings = getCurrentReaderSettings();
+        const expectedPoints = [
+            { x: 113.5, y: 73.25 },
+            { x: 47, y: 53.5 },
+            { x: 130, y: 250 },
+            { x: 110, y: 95 },
+        ];
+        vi.spyOn(window, "getComputedStyle").mockImplementation((element: Element) => {
+            const fontSize = element?.ownerDocument?.documentElement?.style.getPropertyValue("font-size") || "18px";
+            return { fontSize, getPropertyValue: () => "" } as unknown as CSSStyleDeclaration;
+        });
+        Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+            configurable: true,
+            writable: true,
+            value: () => domRect({ left: 100, top: 80, width: 20, height: 30 }),
+        });
+        const renderConfig = async (fontSize: number, zoomPercent: number, flow: ReaderSettings["flow"]) => {
+            const doc = makeSectionDoc(
+                { left: 0, top: 0, width: 400, height: 800 },
+                "<p>Hello</p><img id='pic'>",
+            );
+            const p = doc.querySelector("p")!;
+            const img = doc.querySelector("img")!;
+            const text = p.firstChild as Text;
+            mockElementRect(p, { left: 20, top: 40, width: 300, height: 120 });
+            mockElementRect(img, { left: 30, top: 200, width: 200, height: 100 });
+            const mock = makeOverlayerMock();
+            const resolveNavigation = vi.fn((target: string) => {
+                if (target === "text-cfi") {
+                    return {
+                        index: 0,
+                        anchor: (targetDoc: Document) => {
+                            const range = targetDoc.createRange();
+                            range.setStart(text, 0);
+                            range.setEnd(text, 1);
+                            return range;
+                        },
+                    };
+                }
+                if (target === "block-cfi") return { index: 0, anchor: () => p };
+                if (target === "img-cfi") return { index: 0, anchor: () => img };
+                return null;
+            });
+            const { engine } = makeHarness({
+                sections: [{ index: 0, doc, overlayer: mock.overlayer }],
+                resolveNavigation,
+            });
+            try {
+                await engine.init(document.createElement("div"));
+                applyReaderStyles({ ...baseSettings, fontSize, zoom: zoomPercent, flow });
+                expect(doc.documentElement.style.getPropertyValue("font-size")).toBe("27px");
+                await engine.addInkAnnotation(sectionInk("v2-mixed", 0, [], {
+                    ink: {
+                        version: 2,
+                        kind: "reflow",
+                        color: "blue",
+                        widthLevel: 2,
+                        sectionIndex: 0,
+                        points: [
+                            { kind: "text", cfi: "text-cfi", dxEm: 0.5, dyEm: -0.25 },
+                            { kind: "block", locator: "block-cfi", dxEm: 1, dyEm: 0.5 },
+                            { kind: "box", locator: "img-cfi", fx: 0.5, fy: 0.5 },
+                            { kind: "section", fx: 0.5, fy: 0.5 },
+                        ],
+                    },
+                }));
+                expect(mock.addInk).toHaveBeenCalledTimes(1);
+                return mock.addInk.mock.calls.at(-1);
+            } finally {
+                engine.destroy();
+            }
+        };
+        try {
+            for (const flow of ["paged", "scroll"] as const) {
+                const byFontSize = await renderConfig(27, 100, flow);
+                const byZoom = await renderConfig(18, 150, flow);
+                expect(byFontSize).toBeDefined();
+                expect(byZoom).toEqual(byFontSize);
+                expect(byFontSize).toEqual([
+                    "v2-mixed",
+                    expectedPoints,
+                    getHighlightSolidColor("blue"),
+                    4.5,
+                ]);
+            }
+        } finally {
+            applyReaderStyles(originalSettings ?? baseSettings);
+        }
     });
 });

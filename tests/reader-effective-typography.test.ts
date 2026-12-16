@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ReaderSettings } from "../src/core/types";
-import { applyReaderStyles } from "../src/core/lib/design-tokens";
+import type { Annotation, ReaderSettings } from "../src/core/types";
+import { applyReaderStyles, getCurrentReaderSettings } from "../src/core/lib/design-tokens";
 import { inkRenderScale } from "../src/features/reader/engines/foliate-ink-core";
 import { FoliateEngine } from "../src/features/reader/engines/foliate-engine";
+import { resolveEffectiveReaderFontSize } from "../src/features/reader/lib/reader-typography";
 
 const baseSettings: ReaderSettings = {
     theme: "dark",
@@ -54,10 +55,178 @@ function makeEngine(settings: ReaderSettings) {
     return { engine, doc, renderer, view };
 }
 
+function mixedV2PointsForFont(fontSize: number) {
+    return [
+        { x: 100 + 0.5 * fontSize, y: 80 - 0.25 * fontSize },
+        { x: 20 + 1 * fontSize, y: 40 + 0.5 * fontSize },
+        { x: 130, y: 250 },
+        { x: 110, y: 95 },
+    ];
+}
+
+function makeMixedV2Annotation(): Annotation {
+    return {
+        id: "v2-mixed",
+        bookId: "book-1",
+        type: "note",
+        location: "block-cfi",
+        selectedText: " ",
+        color: "blue",
+        createdAt: new Date(),
+        ink: {
+            version: 2,
+            kind: "reflow",
+            color: "blue",
+            widthLevel: 2,
+            sectionIndex: 0,
+            points: [
+                { kind: "text", cfi: "text-cfi", dxEm: 0.5, dyEm: -0.25 },
+                { kind: "block", locator: "block-cfi", dxEm: 1, dyEm: 0.5 },
+                { kind: "box", locator: "img-cfi", fx: 0.5, fy: 0.5 },
+                { kind: "section", fx: 0.5, fy: 0.5 },
+            ],
+        },
+    };
+}
+
+function installInkAnimationFrames() {
+    const frames: FrameRequestCallback[] = [];
+    let nextFrameId = 1;
+    const requestFrame = vi.fn((callback: FrameRequestCallback) => {
+        frames.push(callback);
+        return nextFrameId++;
+    });
+    const cancelFrame = vi.fn();
+    vi.stubGlobal("requestAnimationFrame", requestFrame);
+    vi.stubGlobal("cancelAnimationFrame", cancelFrame);
+    return { frames, requestFrame, cancelFrame };
+}
+
+function installMixedAnchorMocks() {
+    const getStyle = vi.spyOn(window, "getComputedStyle").mockImplementation((element: Element) => {
+        const fontSize = element?.ownerDocument?.documentElement?.style.getPropertyValue("font-size") || "18px";
+        return { fontSize, getPropertyValue: () => "" } as unknown as CSSStyleDeclaration;
+    });
+    Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+        configurable: true,
+        writable: true,
+        value: () => ({
+            left: 100,
+            top: 80,
+            width: 20,
+            height: 30,
+            right: 120,
+            bottom: 110,
+            x: 100,
+            y: 80,
+            toJSON: () => ({}),
+        } as DOMRect),
+    });
+    return getStyle;
+}
+
+function makeInkFlowHarness(flow: ReaderSettings["flow"]) {
+    const engine = new FoliateEngine({});
+    const doc = document.implementation.createHTMLDocument("section");
+    Object.defineProperty(doc, "defaultView", { configurable: true, value: window });
+    doc.body.innerHTML = "<p>Hello</p><img id='pic'>";
+    const p = doc.querySelector("p") as HTMLElement;
+    const img = doc.querySelector("img") as HTMLElement;
+    const text = p.firstChild as Text;
+    Object.defineProperty(p, "getBoundingClientRect", {
+        configurable: true,
+        value: () => ({
+            left: 20,
+            top: 40,
+            width: 300,
+            height: 120,
+            right: 320,
+            bottom: 160,
+            x: 20,
+            y: 40,
+            toJSON: () => ({}),
+        } as DOMRect),
+    });
+    Object.defineProperty(img, "getBoundingClientRect", {
+        configurable: true,
+        value: () => ({
+            left: 30,
+            top: 200,
+            width: 200,
+            height: 100,
+            right: 230,
+            bottom: 300,
+            x: 30,
+            y: 200,
+            toJSON: () => ({}),
+        } as DOMRect),
+    });
+    const strokes = new Map<string, { points: Array<{ x: number; y: number }>; width: number }>();
+    const addInk = vi.fn((key: string, points: Array<{ x: number; y: number }>, _color: string, width: number) => {
+        strokes.set(key, { points: points.map((point) => ({ ...point })), width });
+    });
+    const overlayer = { addInk, removeInk: vi.fn(), clearInk: vi.fn(), redraw: vi.fn(), hitTest: vi.fn(() => []) };
+    const attributes = new Map<string, string>();
+    const rendererState = { scrolled: flow === "scroll" };
+    const renderer = {
+        getContents: () => [{ index: 0, doc, overlayer }],
+        setAttribute: vi.fn((name: string, value: string) => {
+            attributes.set(name, value);
+            if (name === "flow") rendererState.scrolled = value === "scrolled";
+        }),
+        removeAttribute: vi.fn((name: string) => {
+            attributes.delete(name);
+        }),
+        setStyles: vi.fn(),
+        render: vi.fn(),
+        size: 400,
+        pages: 2,
+        viewSize: 800,
+        get scrolled() {
+            return rendererState.scrolled;
+        },
+    };
+    const resolveNavigation = vi.fn((target: string) => {
+        if (target === "text-cfi") {
+            return {
+                index: 0,
+                anchor: (targetDoc: Document) => {
+                    const range = targetDoc.createRange();
+                    range.setStart(text, 0);
+                    range.setEnd(text, 1);
+                    return range;
+                },
+            };
+        }
+        if (target === "block-cfi") return { index: 0, anchor: () => p };
+        if (target === "img-cfi") return { index: 0, anchor: () => img };
+        return null;
+    });
+    const view = Object.assign(new EventTarget(), {
+        renderer,
+        style: { setProperty: vi.fn() },
+        resolveNavigation,
+        resolveCFI: vi.fn(),
+        search: vi.fn(() => { throw new Error("search must not run"); }),
+    });
+    Object.assign(engine as object, { view, book: {} });
+    const layoutSnapshot = () => ({
+        rootFontSize: doc.documentElement.style.getPropertyValue("font-size"),
+        maxInlineSize: attributes.get("max-inline-size"),
+        flow: attributes.get("flow"),
+        scrolled: renderer.scrolled,
+    });
+    return { engine, doc, strokes, addInk, attributes, renderer, view, resolveNavigation, layoutSnapshot };
+}
+
+const rangeRectDescriptor = Object.getOwnPropertyDescriptor(Range.prototype, "getBoundingClientRect");
+
 afterEach(() => {
     applyReaderStyles(baseSettings);
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    if (rangeRectDescriptor) Object.defineProperty(Range.prototype, "getBoundingClientRect", rangeRectDescriptor);
+    else delete (Range.prototype as unknown as Record<string, unknown>).getBoundingClientRect;
 });
 
 describe("effective reader typography engine integration", () => {
@@ -78,11 +247,65 @@ describe("effective reader typography engine integration", () => {
         expect(distance).toBeCloseTo(27 * 1.6 * 3, 5);
     });
 
-    it("keeps inkRenderScale equivalent to effective font size over 18", () => {
+    it("keeps inkRenderScale equivalent to effective font size over 18 and falls back for invalid inputs", () => {
         expect(inkRenderScale(1, 18)).toBe(1);
         expect(inkRenderScale(1.5, 18)).toBe(1.5);
         expect(inkRenderScale(1, 27)).toBe(1.5);
+        expect(inkRenderScale(1.1, 17)).toBe(18.7 / 18);
+        expect(inkRenderScale(1.1, 17)).toBe(resolveEffectiveReaderFontSize(17, 1.1) / 18);
+        expect(inkRenderScale(0, 0)).toBe(1);
+        expect(inkRenderScale(-1, 24)).toBeCloseTo(24 / 18);
         expect(inkRenderScale(1.1, 18)).toBeCloseTo(1.1, 5);
+    });
+
+    it("isolates fixed-layout documents from reflow zoom and typography writes", () => {
+        const { engine, doc } = makeEngine(baseSettings);
+        (engine as unknown as { isFixedLayoutFormat: boolean }).isFixedLayoutFormat = true;
+        const prepopulateFixedZoomStyles = () => {
+            doc.documentElement.style.setProperty("transform", "scale(1.5)");
+            doc.documentElement.style.setProperty("transform-origin", "0 0");
+            doc.documentElement.style.setProperty("width", "100%");
+            doc.documentElement.style.setProperty("zoom", "1.5");
+        };
+        const expectFixedStylesRemovedWithoutReflowWrites = () => {
+            expect(doc.documentElement.style.getPropertyValue("transform")).toBe("");
+            expect(doc.documentElement.style.getPropertyValue("transform-origin")).toBe("");
+            expect(doc.documentElement.style.getPropertyValue("width")).toBe("");
+            expect(doc.documentElement.style.getPropertyValue("zoom")).toBe("");
+            expect(doc.documentElement.style.getPropertyValue("font-size")).toBe("");
+            expect(doc.documentElement.style.getPropertyValue("--reader-zoom")).toBe("");
+        };
+        try {
+            prepopulateFixedZoomStyles();
+            (engine as unknown as { applyZoomSync(): void }).applyZoomSync();
+            expectFixedStylesRemovedWithoutReflowWrites();
+
+            prepopulateFixedZoomStyles();
+            engine.setZoomLevel(1.5);
+            expectFixedStylesRemovedWithoutReflowWrites();
+        } finally {
+            engine.destroy();
+        }
+    });
+
+    it("corrects a stale effective font size during zoom sync even when zoom already matches", () => {
+        const { engine, doc } = makeEngine({ ...baseSettings, fontSize: 17, zoom: 110 });
+        try {
+            engine.setZoomLevel(1.1);
+            const root = doc.documentElement;
+            expect(root.style.getPropertyValue("font-size")).toBe("18.7px");
+            root.style.setProperty("--reader-zoom", "1.1");
+            root.style.setProperty("font-size", "18.700000000000003px", "important");
+            const setProperty = vi.spyOn(root.style, "setProperty");
+            setProperty.mockClear();
+
+            (engine as unknown as { applyZoomSync(): void }).applyZoomSync();
+
+            expect(setProperty).toHaveBeenCalledWith("font-size", "18.7px", "important");
+            expect(root.style.getPropertyValue("font-size")).toBe("18.7px");
+        } finally {
+            engine.destroy();
+        }
     });
 
     it("applies settings through handleExternalStyleChange before layout attributes and syncs layout", async () => {
@@ -265,6 +488,163 @@ describe("effective reader typography engine integration", () => {
             );
         } finally {
             engine.destroy();
+        }
+    });
+
+    it("redraws exactly once after a deterministic settings frame when effective typography changes", async () => {
+        const originalSettings = getCurrentReaderSettings();
+        const { frames } = installInkAnimationFrames();
+        const getStyle = installMixedAnchorMocks();
+        const initialPoints = mixedV2PointsForFont(18);
+        const zoomedPoints = mixedV2PointsForFont(27);
+        try {
+            for (const flow of ["paged", "scroll"] as const) {
+                frames.length = 0;
+                const harness = makeInkFlowHarness(flow);
+                try {
+                    await harness.engine.init(document.createElement("div"));
+                    applyReaderStyles({ ...baseSettings, fontSize: 18, zoom: 100, flow });
+                    expect(frames).toHaveLength(1);
+                    frames.splice(0).forEach((callback) => callback(0));
+                    await harness.engine.addInkAnnotation(makeMixedV2Annotation());
+                    expect(harness.layoutSnapshot()).toEqual({
+                        rootFontSize: "18px",
+                        maxInlineSize: "720px",
+                        flow: flow === "scroll" ? "scrolled" : "paginated",
+                        scrolled: flow === "scroll",
+                    });
+                    expect(harness.addInk).toHaveBeenCalledTimes(1);
+                    expect(harness.addInk).toHaveBeenLastCalledWith("v2-mixed", initialPoints, expect.any(String), 3);
+                    expect(harness.strokes.get("v2-mixed")).toEqual({ points: initialPoints, width: 3 });
+
+                    const generationBefore = harness.engine.getInkLayoutGeneration();
+                    harness.addInk.mockClear();
+                    harness.strokes.clear();
+
+                    applyReaderStyles({ ...baseSettings, fontSize: 18, zoom: 150, flow });
+                    expect(harness.engine.getInkLayoutGeneration()).toBeGreaterThan(generationBefore);
+                    expect(harness.addInk).not.toHaveBeenCalled();
+                    expect(harness.strokes.size).toBe(0);
+                    expect(harness.layoutSnapshot()).toEqual({
+                        rootFontSize: "27px",
+                        maxInlineSize: "1080px",
+                        flow: flow === "scroll" ? "scrolled" : "paginated",
+                        scrolled: flow === "scroll",
+                    });
+                    expect(frames).toHaveLength(1);
+                    const styleCallsBeforeFrame = getStyle.mock.calls.length;
+
+                    frames.splice(0)[0](0);
+
+                    expect(getStyle.mock.calls.length).toBeGreaterThan(styleCallsBeforeFrame);
+                    expect(harness.addInk).toHaveBeenCalledTimes(1);
+                    expect(harness.addInk).toHaveBeenLastCalledWith("v2-mixed", zoomedPoints, expect.any(String), 4.5);
+                    expect(harness.strokes.get("v2-mixed")).toEqual({ points: zoomedPoints, width: 4.5 });
+                    expect(harness.engine.getInkLayoutGeneration()).toBeGreaterThan(generationBefore);
+                    expect(harness.view.search).not.toHaveBeenCalled();
+                } finally {
+                    harness.engine.destroy();
+                    frames.length = 0;
+                }
+            }
+        } finally {
+            applyReaderStyles(originalSettings ?? baseSettings);
+        }
+    });
+
+    // Validates effective typography and measure-cap equivalence under the same
+    // mocked geometry/viewport for both paged and scroll flows; this is not a
+    // real browser column-constraint layout test. The renderer dedupes identical
+    // overlayer stroke signatures, so an equivalent settings transition
+    // re-resolves anchors without a redundant addInk; a fresh engine drawing at
+    // the zoom-equivalent settings supplies the explicit final points/width.
+    it("keeps settings-driven Zoom equivalent to font size for a mixed v2 stroke in the same paged and scroll layout", async () => {
+        const originalSettings = getCurrentReaderSettings();
+        const { frames } = installInkAnimationFrames();
+        const getStyle = installMixedAnchorMocks();
+        const expectedPoints = mixedV2PointsForFont(27);
+        try {
+            for (const flow of ["paged", "scroll"] as const) {
+                const expectedLayout = {
+                    rootFontSize: "27px",
+                    maxInlineSize: "1080px",
+                    flow: flow === "scroll" ? "scrolled" : "paginated",
+                    scrolled: flow === "scroll",
+                };
+                frames.length = 0;
+                let byFontSizeCall: unknown;
+                const fontEquivalent = makeInkFlowHarness(flow);
+                try {
+                    await fontEquivalent.engine.init(document.createElement("div"));
+                    applyReaderStyles({ ...baseSettings, fontSize: 27, zoom: 100, flow });
+                    expect(frames).toHaveLength(1);
+                    frames.splice(0).forEach((callback) => callback(0));
+                    await fontEquivalent.engine.addInkAnnotation(makeMixedV2Annotation());
+                    expect(fontEquivalent.layoutSnapshot()).toEqual(expectedLayout);
+                    expect(fontEquivalent.addInk).toHaveBeenCalledTimes(1);
+                    expect(fontEquivalent.addInk).toHaveBeenLastCalledWith(
+                        "v2-mixed",
+                        expectedPoints,
+                        expect.any(String),
+                        4.5,
+                    );
+                    expect(fontEquivalent.strokes.get("v2-mixed")).toEqual({ points: expectedPoints, width: 4.5 });
+                    byFontSizeCall = fontEquivalent.addInk.mock.calls.at(-1);
+
+                    const generationBefore = fontEquivalent.engine.getInkLayoutGeneration();
+                    const resolutionsBefore = fontEquivalent.resolveNavigation.mock.calls.length;
+                    fontEquivalent.addInk.mockClear();
+                    fontEquivalent.strokes.clear();
+
+                    applyReaderStyles({ ...baseSettings, fontSize: 18, zoom: 150, flow });
+                    expect(fontEquivalent.engine.getInkLayoutGeneration()).toBeGreaterThan(generationBefore);
+                    expect(fontEquivalent.addInk).not.toHaveBeenCalled();
+                    expect(fontEquivalent.strokes.size).toBe(0);
+                    expect(fontEquivalent.layoutSnapshot()).toEqual(expectedLayout);
+                    expect(frames).toHaveLength(1);
+                    const styleCallsBeforeFrame = getStyle.mock.calls.length;
+
+                    frames.splice(0)[0](0);
+
+                    expect(fontEquivalent.resolveNavigation.mock.calls.length).toBeGreaterThan(resolutionsBefore);
+                    expect(getStyle.mock.calls.length).toBeGreaterThan(styleCallsBeforeFrame);
+                    expect(fontEquivalent.addInk).not.toHaveBeenCalled();
+                    expect(fontEquivalent.strokes.size).toBe(0);
+                    expect(fontEquivalent.engine.getInkLayoutGeneration()).toBeGreaterThan(generationBefore);
+                    expect(fontEquivalent.layoutSnapshot()).toEqual(expectedLayout);
+                    expect(fontEquivalent.view.search).not.toHaveBeenCalled();
+                } finally {
+                    fontEquivalent.engine.destroy();
+                    frames.length = 0;
+                }
+
+                frames.length = 0;
+                const zoomEquivalent = makeInkFlowHarness(flow);
+                try {
+                    await zoomEquivalent.engine.init(document.createElement("div"));
+                    applyReaderStyles({ ...baseSettings, fontSize: 18, zoom: 150, flow });
+                    expect(frames).toHaveLength(1);
+                    frames.splice(0).forEach((callback) => callback(0));
+                    await zoomEquivalent.engine.addInkAnnotation(makeMixedV2Annotation());
+                    expect(zoomEquivalent.layoutSnapshot()).toEqual(expectedLayout);
+                    expect(zoomEquivalent.addInk).toHaveBeenCalledTimes(1);
+                    expect(zoomEquivalent.addInk).toHaveBeenLastCalledWith(
+                        "v2-mixed",
+                        expectedPoints,
+                        expect.any(String),
+                        4.5,
+                    );
+                    expect(zoomEquivalent.strokes.get("v2-mixed")).toEqual({ points: expectedPoints, width: 4.5 });
+                    expect(zoomEquivalent.addInk.mock.calls.at(-1)).toEqual(byFontSizeCall);
+                    expect(zoomEquivalent.resolveNavigation).toHaveBeenCalled();
+                    expect(zoomEquivalent.view.search).not.toHaveBeenCalled();
+                } finally {
+                    zoomEquivalent.engine.destroy();
+                    frames.length = 0;
+                }
+            }
+        } finally {
+            applyReaderStyles(originalSettings ?? baseSettings);
         }
     });
 });
