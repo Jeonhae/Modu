@@ -212,7 +212,8 @@ describe("reflow paginator gesture runtime", () => {
             dispatchTouch(first.doc.body, "touchstart", [touch(200, 100)]);
             const move = dispatchTouch(first.doc.body, "touchmove", [touch(160, 100)]);
             expect(move.defaultPrevented).toBe(true);
-            expect(paginator.getStagePan()).toEqual({ x: 40, y: 0 });
+            // Local iframe delta (40) scales to a 60px visual stage pan at 150%.
+            expect(paginator.getStagePan()).toEqual({ x: 60, y: 0 });
             expect(starts).toHaveLength(1);
 
             const second = await loadSection(paginator, 1, { previousFrame: first.frame });
@@ -230,12 +231,123 @@ describe("reflow paginator gesture runtime", () => {
             dispatchTouch(second.doc.body, "touchstart", [touch(200, 100)]);
             const fresh = dispatchTouch(second.doc.body, "touchmove", [touch(170, 100)]);
             expect(fresh.defaultPrevented).toBe(true);
-            expect(paginator.getStagePan()).toEqual({ x: 30, y: 0 });
+            expect(paginator.getStagePan()).toEqual({ x: 45, y: 0 });
 
             paginator.destroy();
             const afterDestroy = dispatchTouch(second.doc.body, "touchmove", [touch(100, 100)]);
             expect(afterDestroy.defaultPrevented).toBe(false);
-            expect(paginator.getStagePan()).toEqual({ x: 30, y: 0 });
+            expect(paginator.getStagePan()).toEqual({ x: 45, y: 0 });
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("pans scaled iframe one-finger drags by visual delta without drift at 150% and 200%", async () => {
+        for (const scale of [1.5, 2]) {
+            const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+            try {
+                const { frame, doc } = await loadSection(paginator, 0);
+                const { container, viewElement } = stageElements(frame);
+                mockContainerGeometry(container, 400, 600);
+                mockViewGeometry(viewElement, 3000, 900);
+                paginator.setAttribute("view-scale", String(scale));
+                await paginator.scrollToAnchor(0);
+                paginator.setStagePan(100, 100);
+                Object.defineProperty(frame, "getBoundingClientRect", {
+                    configurable: true,
+                    value: () => {
+                        const pan = paginator.getStagePan();
+                        const match = viewElement.style.transform.match(
+                            /translate3d\((-?[\d.]+)px,\s*(-?[\d.]+)px/,
+                        );
+                        const tx = match ? Number(match[1]) : 0;
+                        const ty = match ? Number(match[2]) : 0;
+                        return new DOMRect(
+                            tx * scale - pan.x,
+                            ty * scale - pan.y,
+                            3000 * scale,
+                            900 * scale,
+                        );
+                    },
+                });
+                const visualToClient = (x: number, y: number) => {
+                    const frameRect = frame.getBoundingClientRect();
+                    const containerRect = container.getBoundingClientRect();
+                    return {
+                        clientX: (x - (frameRect.left - containerRect.left)) / scale,
+                        clientY: (y - (frameRect.top - containerRect.top)) / scale,
+                        screenX: x + 500,
+                        screenY: y + 300,
+                    };
+                };
+
+                const start = visualToClient(200, 200);
+                dispatchTouch(doc.body, "touchstart", [start]);
+                const firstMove = dispatchTouch(doc.body, "touchmove", [visualToClient(170, 180)]);
+                expect(firstMove.defaultPrevented, `scale ${scale}`).toBe(true);
+                expect(paginator.getStagePan().x, `scale ${scale} first x`).toBeCloseTo(130, 5);
+                expect(paginator.getStagePan().y, `scale ${scale} first y`).toBeCloseTo(120, 5);
+
+                // The iframe moved after the first pan; the next touch coordinate
+                // is relative to its new frame transform and must still pan by the
+                // visual finger delta without compounding drift.
+                dispatchTouch(doc.body, "touchmove", [visualToClient(150, 160)]);
+                expect(paginator.getStagePan().x, `scale ${scale} second x`).toBeCloseTo(150, 5);
+                expect(paginator.getStagePan().y, `scale ${scale} second y`).toBeCloseTo(140, 5);
+
+                let visualX = 150;
+                let visualY = 160;
+                for (let step = 0; step < 3; step++) {
+                    visualX -= 10;
+                    visualY -= 5;
+                    dispatchTouch(doc.body, "touchmove", [visualToClient(visualX, visualY)]);
+                }
+                expect(paginator.getStagePan().x, `scale ${scale} final x`).toBeCloseTo(180, 5);
+                expect(paginator.getStagePan().y, `scale ${scale} final y`).toBeCloseTo(155, 5);
+                dispatchTouch(doc.body, "touchend", [], [visualToClient(visualX, visualY)]);
+            } finally {
+                destroyPaginator(paginator);
+            }
+        }
+    });
+
+    it("pans scaled scroll-flow iframe drags by visual delta without drift", async () => {
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame, doc } = await loadSection(paginator, 0);
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 400, 1200);
+            paginator.setAttribute("flow", "scrolled");
+            const scale = 1.5;
+            paginator.setAttribute("view-scale", String(scale));
+            container.scrollLeft = 100;
+            container.scrollTop = 50;
+            Object.defineProperty(frame, "getBoundingClientRect", {
+                configurable: true,
+                value: () => new DOMRect(
+                    -container.scrollLeft,
+                    -container.scrollTop,
+                    400 * scale,
+                    1200 * scale,
+                ),
+            });
+            const visualToClient = (x: number, y: number) => {
+                const frameRect = frame.getBoundingClientRect();
+                return {
+                    clientX: (x - frameRect.left) / scale,
+                    clientY: (y - frameRect.top) / scale,
+                    screenX: x + 400,
+                    screenY: y + 250,
+                };
+            };
+            dispatchTouch(doc.body, "touchstart", [visualToClient(200, 200)]);
+            dispatchTouch(doc.body, "touchmove", [visualToClient(170, 180)]);
+            expect(container.scrollLeft).toBeCloseTo(130, 5);
+            expect(container.scrollTop).toBeCloseTo(70, 5);
+            dispatchTouch(doc.body, "touchmove", [visualToClient(150, 160)]);
+            expect(container.scrollLeft).toBeCloseTo(150, 5);
+            expect(container.scrollTop).toBeCloseTo(90, 5);
         } finally {
             destroyPaginator(paginator);
         }

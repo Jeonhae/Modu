@@ -907,7 +907,7 @@
          this.#view.render(this.#beforeRender({
              vertical: this.#vertical,
              rtl: this.#rtl,
-@@ -773,33 +960,594 @@
+@@ -773,33 +960,601 @@
              : scrolled ? 'height' : 'width'
      }
      get size() {
@@ -1455,14 +1455,21 @@
 +    #scrollScrolledBy(dx, dy) {
 +        const container = this.#container
 +        if (!container) return
++        const beforeLeft = finiteNumber(container.scrollLeft, 0)
++        const beforeTop = finiteNumber(container.scrollTop, 0)
 +        try {
 +            if (typeof container.scrollBy === 'function') {
 +                container.scrollBy(dx, dy)
-+                return
++                const afterLeft = finiteNumber(container.scrollLeft, beforeLeft)
++                const afterTop = finiteNumber(container.scrollTop, beforeTop)
++                if (Math.abs(afterLeft - (beforeLeft + dx)) <= 1
++                    && Math.abs(afterTop - (beforeTop + dy)) <= 1) {
++                    return
++                }
 +            }
 +        } catch { /* fall back to direct scroll offsets */ }
-+        container.scrollLeft = finiteNumber(container.scrollLeft, 0) + dx
-+        container.scrollTop = finiteNumber(container.scrollTop, 0) + dy
++        container.scrollLeft = beforeLeft + dx
++        container.scrollTop = beforeTop + dy
 +    }
 +    getStagePan() { return { x: this.#panX, y: this.#panY } }
 +    
@@ -1513,7 +1520,7 @@
      }
      snap(vx, vy) {
          const velocity = this.#vertical ? vy : vx
-@@ -814,55 +1562,594 @@
+@@ -814,55 +1569,613 @@
  
          this.#scrollToPage(page, 'snap').then(() => {
              const dir = page <= 0 ? -1 : page >= pages - 1 ? 1 : null
@@ -1819,11 +1826,14 @@
 +        }
 +        if (touches.length !== 1) return
 +        const point = getTouchPoint(touches[0])
++        const startVisual = this.#toStageVisualPoint(point, sourceDoc)
 +        this.#touchScrolled = false
 +        this.#gesture = {
 +            kind: 'single',
 +            startX: point.x, startY: point.y,
 +            x: point.x, y: point.y,
++            startVisualX: startVisual.x, startVisualY: startVisual.y,
++            visualX: startVisual.x, visualY: startVisual.y,
 +            t: eventTime(e),
 +            startedAt: gestureNow(),
 +            sourceDoc,
@@ -1914,6 +1924,8 @@
 +        const touch = touches[0] ?? changedTouchList(e)[0]
 +        if (!touch) return
 +        const point = getTouchPoint(touch)
++        const sourceDoc = this.#eventSourceDoc(e) ?? state.sourceDoc ?? null
++        const visualPoint = this.#toStageVisualPoint(point, sourceDoc)
 +        const x = point.x, y = point.y
 +        const prevX = state.x, prevY = state.y
 +        const dt = eventTime(e) - state.t
@@ -1940,11 +1952,17 @@
 +
 +        if (this.scrolled) {
 +            if (!state.moved) {
-+                if (Math.max(absStartDx, absStartDy) <= 10) return
++                const visualStartDx = Math.abs(visualPoint.x - finiteNumber(state.startVisualX, visualPoint.x))
++                const visualStartDy = Math.abs(visualPoint.y - finiteNumber(state.startVisualY, visualPoint.y))
++                if (Math.max(visualStartDx, visualStartDy) <= 10) return
 +                state.moved = true
 +            }
-+            const moveDx = x - prevX
-+            const moveDy = y - prevY
++            const prevVisualX = finiteNumber(state.visualX, visualPoint.x)
++            const prevVisualY = finiteNumber(state.visualY, visualPoint.y)
++            const moveDx = visualPoint.x - prevVisualX
++            const moveDy = visualPoint.y - prevVisualY
++            state.visualX = visualPoint.x
++            state.visualY = visualPoint.y
 +            state.x = x
 +            state.y = y
 +            state.t = eventTime(e)
@@ -1961,12 +1979,18 @@
 +
 +        if (this.#viewScale > 1) {
 +            if (!state.moved) {
-+                if (Math.max(absStartDx, absStartDy) <= 10) return
++                const visualStartDx = Math.abs(visualPoint.x - finiteNumber(state.startVisualX, visualPoint.x))
++                const visualStartDy = Math.abs(visualPoint.y - finiteNumber(state.startVisualY, visualPoint.y))
++                if (Math.max(visualStartDx, visualStartDy) <= 10) return
 +                state.moved = true
 +            }
-+            const moveDx = x - prevX
-+            const moveDy = y - prevY
++            const prevVisualX = finiteNumber(state.visualX, visualPoint.x)
++            const prevVisualY = finiteNumber(state.visualY, visualPoint.y)
++            const moveDx = visualPoint.x - prevVisualX
++            const moveDy = visualPoint.y - prevVisualY
 +            const moveDt = eventTime(e) - state.t
++            state.visualX = visualPoint.x
++            state.visualY = visualPoint.y
 +            state.x = x
 +            state.y = y
 +            state.t = eventTime(e)
@@ -1974,8 +1998,10 @@
 +            state.totalDy = totalDy
 +            if (moveDt > 0) {
 +                const alpha = 0.7
-+                state.vx = alpha * ((prevX - x) / moveDt) + (1 - alpha) * (state.vx || 0)
-+                state.vy = alpha * ((prevY - y) / moveDt) + (1 - alpha) * (state.vy || 0)
++                state.vx = alpha * ((prevVisualX - visualPoint.x) / moveDt)
++                    + (1 - alpha) * (state.vx || 0)
++                state.vy = alpha * ((prevVisualY - visualPoint.y) / moveDt)
++                    + (1 - alpha) * (state.vy || 0)
 +            }
 +            if (moveDx || moveDy) {
 +                e.preventDefault?.()
@@ -2138,7 +2164,7 @@
      #getRectMapper() {
          if (this.scrolled) {
              const size = this.viewSize
-@@ -880,96 +2167,161 @@
+@@ -880,96 +2193,161 @@
                  ? ({ top, bottom }) => ({ left: top, right: bottom })
                  : f => f
      }
@@ -2345,7 +2371,7 @@
          this.#index = index
          const hasFocus = this.#view?.document?.hasFocus()
          if (src) {
-@@ -979,6 +2331,18 @@
+@@ -979,6 +2357,18 @@
                      const $styleBefore = doc.createElement('style')
                      doc.head.prepend($styleBefore)
                      const $style = doc.createElement('style')
@@ -2364,7 +2390,7 @@
                      doc.head.append($style)
                      this.#styleMap.set(doc, [$styleBefore, $style])
                  }
-@@ -994,15 +2358,35 @@
+@@ -994,15 +2384,35 @@
              }))
              this.#view = view
          }
@@ -2404,7 +2430,7 @@
          else {
              const oldIndex = this.#index
              const onLoad = detail => {
-@@ -1011,18 +2395,26 @@
+@@ -1011,18 +2421,26 @@
                  this.dispatchEvent(new CustomEvent('load', { detail }))
              }
              await this.#display(Promise.resolve(this.sections[index].load())
@@ -2434,7 +2460,7 @@
      }
      #scrollPrev(distance) {
          if (!this.#view) return true
-@@ -1060,14 +2452,24 @@
+@@ -1060,14 +2478,24 @@
      async #turnPage(dir, distance) {
          if (this.#locked) return
          this.#locked = true
@@ -2467,7 +2493,7 @@
      }
      prev(distance) {
          return this.#turnPage(-1, distance)
-@@ -1108,21 +2510,32 @@
+@@ -1108,21 +2536,32 @@
              $style.textContent = style
          } else $style.textContent = styles
  

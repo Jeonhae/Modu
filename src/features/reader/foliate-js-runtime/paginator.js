@@ -1499,14 +1499,21 @@ export class Paginator extends HTMLElement {
     #scrollScrolledBy(dx, dy) {
         const container = this.#container
         if (!container) return
+        const beforeLeft = finiteNumber(container.scrollLeft, 0)
+        const beforeTop = finiteNumber(container.scrollTop, 0)
         try {
             if (typeof container.scrollBy === 'function') {
                 container.scrollBy(dx, dy)
-                return
+                const afterLeft = finiteNumber(container.scrollLeft, beforeLeft)
+                const afterTop = finiteNumber(container.scrollTop, beforeTop)
+                if (Math.abs(afterLeft - (beforeLeft + dx)) <= 1
+                    && Math.abs(afterTop - (beforeTop + dy)) <= 1) {
+                    return
+                }
             }
         } catch { /* fall back to direct scroll offsets */ }
-        container.scrollLeft = finiteNumber(container.scrollLeft, 0) + dx
-        container.scrollTop = finiteNumber(container.scrollTop, 0) + dy
+        container.scrollLeft = beforeLeft + dx
+        container.scrollTop = beforeTop + dy
     }
     getStagePan() { return { x: this.#panX, y: this.#panY } }
     
@@ -1855,11 +1862,14 @@ export class Paginator extends HTMLElement {
         }
         if (touches.length !== 1) return
         const point = getTouchPoint(touches[0])
+        const startVisual = this.#toStageVisualPoint(point, sourceDoc)
         this.#touchScrolled = false
         this.#gesture = {
             kind: 'single',
             startX: point.x, startY: point.y,
             x: point.x, y: point.y,
+            startVisualX: startVisual.x, startVisualY: startVisual.y,
+            visualX: startVisual.x, visualY: startVisual.y,
             t: eventTime(e),
             startedAt: gestureNow(),
             sourceDoc,
@@ -1940,6 +1950,8 @@ export class Paginator extends HTMLElement {
         const touch = touches[0] ?? changedTouchList(e)[0]
         if (!touch) return
         const point = getTouchPoint(touch)
+        const sourceDoc = this.#eventSourceDoc(e) ?? state.sourceDoc ?? null
+        const visualPoint = this.#toStageVisualPoint(point, sourceDoc)
         const x = point.x, y = point.y
         const prevX = state.x, prevY = state.y
         const dt = eventTime(e) - state.t
@@ -1966,11 +1978,17 @@ export class Paginator extends HTMLElement {
 
         if (this.scrolled) {
             if (!state.moved) {
-                if (Math.max(absStartDx, absStartDy) <= 10) return
+                const visualStartDx = Math.abs(visualPoint.x - finiteNumber(state.startVisualX, visualPoint.x))
+                const visualStartDy = Math.abs(visualPoint.y - finiteNumber(state.startVisualY, visualPoint.y))
+                if (Math.max(visualStartDx, visualStartDy) <= 10) return
                 state.moved = true
             }
-            const moveDx = x - prevX
-            const moveDy = y - prevY
+            const prevVisualX = finiteNumber(state.visualX, visualPoint.x)
+            const prevVisualY = finiteNumber(state.visualY, visualPoint.y)
+            const moveDx = visualPoint.x - prevVisualX
+            const moveDy = visualPoint.y - prevVisualY
+            state.visualX = visualPoint.x
+            state.visualY = visualPoint.y
             state.x = x
             state.y = y
             state.t = eventTime(e)
@@ -1987,12 +2005,18 @@ export class Paginator extends HTMLElement {
 
         if (this.#viewScale > 1) {
             if (!state.moved) {
-                if (Math.max(absStartDx, absStartDy) <= 10) return
+                const visualStartDx = Math.abs(visualPoint.x - finiteNumber(state.startVisualX, visualPoint.x))
+                const visualStartDy = Math.abs(visualPoint.y - finiteNumber(state.startVisualY, visualPoint.y))
+                if (Math.max(visualStartDx, visualStartDy) <= 10) return
                 state.moved = true
             }
-            const moveDx = x - prevX
-            const moveDy = y - prevY
+            const prevVisualX = finiteNumber(state.visualX, visualPoint.x)
+            const prevVisualY = finiteNumber(state.visualY, visualPoint.y)
+            const moveDx = visualPoint.x - prevVisualX
+            const moveDy = visualPoint.y - prevVisualY
             const moveDt = eventTime(e) - state.t
+            state.visualX = visualPoint.x
+            state.visualY = visualPoint.y
             state.x = x
             state.y = y
             state.t = eventTime(e)
@@ -2000,8 +2024,10 @@ export class Paginator extends HTMLElement {
             state.totalDy = totalDy
             if (moveDt > 0) {
                 const alpha = 0.7
-                state.vx = alpha * ((prevX - x) / moveDt) + (1 - alpha) * (state.vx || 0)
-                state.vy = alpha * ((prevY - y) / moveDt) + (1 - alpha) * (state.vy || 0)
+                state.vx = alpha * ((prevVisualX - visualPoint.x) / moveDt)
+                    + (1 - alpha) * (state.vx || 0)
+                state.vy = alpha * ((prevVisualY - visualPoint.y) / moveDt)
+                    + (1 - alpha) * (state.vy || 0)
             }
             if (moveDx || moveDy) {
                 e.preventDefault?.()
