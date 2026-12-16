@@ -157,7 +157,7 @@ function clampUnit(value: number): number {
     return Math.min(1, Math.max(0, value));
 }
 
-function readBox(rect: unknown, requirePositive = false): Box | null {
+export function readBox(rect: unknown, requirePositive = false): Box | null {
     if (!rect || typeof rect !== "object") return null;
     const candidate = rect as Record<string, unknown>;
     if (
@@ -182,7 +182,7 @@ function readMeasuredRect(rect: unknown): Box | null {
     return readBox(rect, true);
 }
 
-function measureRangeRect(range: Range): Box | null {
+export function measureRangeRect(range: Range): Box | null {
     try {
         if (typeof (range as unknown as { getBoundingClientRect?: unknown }).getBoundingClientRect === "function") {
             const direct = readMeasuredRect(range.getBoundingClientRect());
@@ -205,7 +205,7 @@ function measureRangeRect(range: Range): Box | null {
     return null;
 }
 
-function measureElementRect(element: Element | null | undefined): Box | null {
+export function measureElementRect(element: Element | null | undefined): Box | null {
     if (!element || typeof (element as unknown as { getBoundingClientRect?: unknown }).getBoundingClientRect !== "function") {
         return null;
     }
@@ -216,7 +216,7 @@ function measureElementRect(element: Element | null | undefined): Box | null {
     }
 }
 
-function cfiFromRange(
+export function cfiFromRange(
     view: ReflowAnchorView | null | undefined,
     sectionIndex: number,
     range: Range,
@@ -237,7 +237,7 @@ function cfiFromRange(
     return null;
 }
 
-function readCaret(
+export function readCaret(
     doc: Document,
     x: number,
     y: number,
@@ -289,7 +289,7 @@ function readCaret(
     return first;
 }
 
-function textLengthOf(node: Node): number {
+export function textLengthOf(node: Node): number {
     const candidate = node as unknown as { data?: unknown; textContent?: unknown; nodeValue?: unknown };
     if (typeof candidate.data === "string") return candidate.data.length;
     if (typeof candidate.textContent === "string") return candidate.textContent.length;
@@ -397,7 +397,7 @@ function isBlockElement(element: Element): boolean {
     return typeof tagName === "string" && INK_BLOCK_TAGS.has(tagName.toUpperCase());
 }
 
-function elementsAtPoint(doc: Document, x: number, y: number): Element[] {
+export function elementsAtPoint(doc: Document, x: number, y: number): Element[] {
     const results: Element[] = [];
     const docAny = doc as unknown as {
         elementsFromPoint?: (px: number, py: number) => unknown;
@@ -828,12 +828,12 @@ function selectDocumentForResolved(
     return null;
 }
 
-interface ResolvedAnchorTarget {
+export interface ResolvedAnchorTarget {
     value: unknown;
     doc: Document | null;
 }
 
-function resolveLocatorTarget(
+export function resolveLocatorTarget(
     locator: string,
     context: StoredAnchorResolutionContext,
 ): ResolvedAnchorTarget | null {
@@ -952,7 +952,7 @@ function findTextNodeAt(container: Node, offset: number): { node: Node; offset: 
     return null;
 }
 
-function prepareTextRange(range: Range, doc: Document | null): Range | null {
+export function prepareTextRange(range: Range, doc: Document | null): Range | null {
     const candidate = range as unknown as {
         collapsed?: unknown;
         startContainer?: Node | null;
