@@ -6,7 +6,6 @@ import { useSettingsStore } from "../src/core/store";
 import { inkRenderScale } from "../src/features/reader/engines/foliate-ink-core";
 import { FoliateEngine } from "../src/features/reader/engines/foliate-engine";
 import { resolveEffectiveReaderSettings } from "../src/features/reader/lib/reader-effective-settings";
-import { resolveEffectiveReaderFontSize } from "../src/features/reader/lib/reader-typography";
 
 const baseSettings: ReaderSettings = {
     theme: "dark",
@@ -231,33 +230,31 @@ afterEach(() => {
     else delete (Range.prototype as unknown as Record<string, unknown>).getBoundingClientRect;
 });
 
-describe("effective reader typography engine integration", () => {
-    it("applies rounded effective font size and keeps sync idempotent", () => {
+describe("base reader typography engine integration", () => {
+    it("applies base font size and keeps zoom sync idempotent", () => {
         const { engine, doc } = makeEngine({ ...baseSettings, fontSize: 17, zoom: 110 });
         engine.setZoomLevel(1.1);
-        expect(doc.documentElement.style.getPropertyValue("font-size")).toBe("18.7px");
+        expect(doc.documentElement.style.getPropertyValue("font-size")).toBe("17px");
 
         const setProperty = vi.spyOn(doc.documentElement.style, "setProperty");
         (engine as unknown as { applyZoomSync(): void }).applyZoomSync();
         expect(setProperty).not.toHaveBeenCalled();
     });
 
-    it("scales scroll navigation distance with effective font size", () => {
+    it("keeps scroll navigation distance on base font size when Zoom changes", () => {
         const { engine } = makeEngine(baseSettings);
         engine.setZoomLevel(1.5);
         const distance = (engine as unknown as { getScrollDistance(): number }).getScrollDistance();
-        expect(distance).toBeCloseTo(27 * 1.6 * 3, 5);
+        expect(distance).toBeCloseTo(18 * 1.6 * 3, 5);
     });
 
-    it("keeps inkRenderScale equivalent to effective font size over 18 and falls back for invalid inputs", () => {
-        expect(inkRenderScale(1, 18)).toBe(1);
-        expect(inkRenderScale(1.5, 18)).toBe(1.5);
-        expect(inkRenderScale(1, 27)).toBe(1.5);
-        expect(inkRenderScale(1.1, 17)).toBe(18.7 / 18);
-        expect(inkRenderScale(1.1, 17)).toBe(resolveEffectiveReaderFontSize(17, 1.1) / 18);
-        expect(inkRenderScale(0, 0)).toBe(1);
-        expect(inkRenderScale(-1, 24)).toBeCloseTo(24 / 18);
-        expect(inkRenderScale(1.1, 18)).toBeCloseTo(1.1, 5);
+    it("scales inkRenderScale by base font size over 18 and falls back for invalid inputs", () => {
+        expect(inkRenderScale(18)).toBe(1);
+        expect(inkRenderScale(27)).toBe(1.5);
+        expect(inkRenderScale(36)).toBe(2);
+        expect(inkRenderScale(0)).toBe(1);
+        expect(inkRenderScale(-1)).toBe(1);
+        expect(inkRenderScale(Number.NaN)).toBe(1);
     });
 
     it("isolates fixed-layout documents from reflow zoom and typography writes", () => {
@@ -292,21 +289,20 @@ describe("effective reader typography engine integration", () => {
         }
     });
 
-    it("corrects a stale effective font size during zoom sync even when zoom already matches", () => {
+    it("corrects a stale base font size during zoom sync even when zoom already matches", () => {
         const { engine, doc } = makeEngine({ ...baseSettings, fontSize: 17, zoom: 110 });
         try {
             engine.setZoomLevel(1.1);
             const root = doc.documentElement;
-            expect(root.style.getPropertyValue("font-size")).toBe("18.7px");
-            root.style.setProperty("--reader-zoom", "1.1");
+            expect(root.style.getPropertyValue("font-size")).toBe("17px");
             root.style.setProperty("font-size", "18.700000000000003px", "important");
             const setProperty = vi.spyOn(root.style, "setProperty");
             setProperty.mockClear();
 
             (engine as unknown as { applyZoomSync(): void }).applyZoomSync();
 
-            expect(setProperty).toHaveBeenCalledWith("font-size", "18.7px", "important");
-            expect(root.style.getPropertyValue("font-size")).toBe("18.7px");
+            expect(setProperty).toHaveBeenCalledWith("font-size", "17px", "important");
+            expect(root.style.getPropertyValue("font-size")).toBe("17px");
         } finally {
             engine.destroy();
         }
@@ -348,11 +344,12 @@ describe("effective reader typography engine integration", () => {
                 zoom: 150,
                 fontSize: 18,
             });
-            expect(doc.documentElement.style.getPropertyValue("font-size")).toBe("27px");
-            expect(setAttribute).toHaveBeenCalledWith("max-inline-size", "1080px");
+            expect(doc.documentElement.style.getPropertyValue("font-size")).toBe("18px");
+            expect(setAttribute).toHaveBeenCalledWith("max-inline-size", "720px");
+            expect(setAttribute).toHaveBeenCalledWith("view-scale", "1.5");
             expect(setAttribute).toHaveBeenCalledWith("max-column-count", "1");
-            const styleIndex = calls.indexOf("style:font-size=27px");
-            const attrIndex = calls.indexOf("attr:max-inline-size=1080px");
+            const styleIndex = calls.indexOf("style:font-size=18px");
+            const attrIndex = calls.indexOf("attr:max-inline-size=720px");
             expect(styleIndex).toBeGreaterThanOrEqual(0);
             expect(attrIndex).toBeGreaterThan(styleIndex);
         } finally {
@@ -360,7 +357,7 @@ describe("effective reader typography engine integration", () => {
         }
     });
 
-    it("applies flow-clamped Zoom before computing effective typography", async () => {
+    it("applies flow-clamped Zoom to view scale without changing base typography", async () => {
         const engine = new FoliateEngine({});
         const doc = document.implementation.createHTMLDocument("section");
         const renderer = {
@@ -381,9 +378,11 @@ describe("effective reader typography engine integration", () => {
         await engine.init(document.createElement("div"));
         try {
             applyReaderStyles({ ...baseSettings, flow: "scroll", zoom: 50, fontSize: 18 });
-            expect(doc.documentElement.style.getPropertyValue("font-size")).toBe("9px");
+            expect(doc.documentElement.style.getPropertyValue("font-size")).toBe("18px");
+            expect(renderer.setAttribute).toHaveBeenCalledWith("view-scale", "0.5");
             applyReaderStyles({ ...baseSettings, flow: "paged", zoom: 50, fontSize: 18 });
             expect(doc.documentElement.style.getPropertyValue("font-size")).toBe("18px");
+            expect(renderer.setAttribute).toHaveBeenCalledWith("view-scale", "1");
             expect(renderer.setAttribute).toHaveBeenCalledWith("max-inline-size", "720px");
         } finally {
             engine.destroy();
@@ -490,7 +489,7 @@ describe("effective reader typography engine integration", () => {
         }
     });
 
-    it("coalesces rapid settings Zoom changes to the final effective typography and ink redraw", async () => {
+    it("keeps rapid settings Zoom changes free of typography and ink redraw side effects", async () => {
         const frames: FrameRequestCallback[] = [];
         const frame = vi.fn((callback: FrameRequestCallback) => {
             frames.push(callback);
@@ -542,6 +541,9 @@ describe("effective reader typography engine integration", () => {
         Object.assign(engine as object, { view, book: {} });
         await engine.init(document.createElement("div"));
         try {
+            applyReaderStyles({ ...baseSettings, fontSize: 18, zoom: 100 });
+            frames.splice(0).forEach((callback) => callback(0));
+            frame.mockClear();
             await engine.addInkAnnotation({
                 id: "zoom-coalesce",
                 bookId: "book-1",
@@ -570,32 +572,26 @@ describe("effective reader typography engine integration", () => {
                 3,
             );
             addInk.mockClear();
+            const generation = engine.getInkLayoutGeneration();
 
             applyReaderStyles({ ...baseSettings, fontSize: 18, zoom: 110 });
             applyReaderStyles({ ...baseSettings, fontSize: 18, zoom: 150 });
-            expect(frame).toHaveBeenCalledTimes(1);
-            expect(frames).toHaveLength(1);
+            expect(frame).not.toHaveBeenCalled();
+            expect(frames).toHaveLength(0);
+            expect(engine.getInkLayoutGeneration()).toBe(generation);
             expect(addInk).not.toHaveBeenCalled();
-            expect(doc.documentElement.style.getPropertyValue("font-size")).toBe("27px");
+            expect(doc.documentElement.style.getPropertyValue("font-size")).toBe("18px");
+            expect(renderer.setAttribute).toHaveBeenCalledWith("view-scale", "1.5");
             const maxInlineSizeCalls = renderer.setAttribute.mock.calls.filter(
                 ([name]) => name === "max-inline-size",
             );
-            expect(maxInlineSizeCalls.at(-1)).toEqual(["max-inline-size", "1080px"]);
-
-            frames[0](0);
-            expect(addInk).toHaveBeenCalledTimes(1);
-            expect(addInk).toHaveBeenLastCalledWith(
-                "zoom-coalesce",
-                [{ x: 47, y: 53.5 }, { x: 74, y: 53.5 }],
-                expect.any(String),
-                4.5,
-            );
+            expect(maxInlineSizeCalls.at(-1)).toEqual(["max-inline-size", "720px"]);
         } finally {
             engine.destroy();
         }
     });
 
-    it("redraws exactly once after a deterministic settings frame when effective typography changes", async () => {
+    it("redraws exactly once after a deterministic settings frame when base typography changes", async () => {
         const originalSettings = getCurrentReaderSettings();
         const { frames } = installInkAnimationFrames();
         const getStyle = installMixedAnchorMocks();
@@ -625,7 +621,7 @@ describe("effective reader typography engine integration", () => {
                     harness.addInk.mockClear();
                     harness.strokes.clear();
 
-                    applyReaderStyles({ ...baseSettings, fontSize: 18, zoom: 150, flow });
+                    applyReaderStyles({ ...baseSettings, fontSize: 27, zoom: 100, flow });
                     expect(harness.engine.getInkLayoutGeneration()).toBeGreaterThan(generationBefore);
                     expect(harness.addInk).not.toHaveBeenCalled();
                     expect(harness.strokes.size).toBe(0);
@@ -656,99 +652,73 @@ describe("effective reader typography engine integration", () => {
         }
     });
 
-    // Validates effective typography and measure-cap equivalence under the same
-    // mocked geometry/viewport for both paged and scroll flows; this is not a
-    // real browser column-constraint layout test. The renderer dedupes identical
-    // overlayer stroke signatures, so an equivalent settings transition
-    // re-resolves anchors without a redundant addInk; a fresh engine drawing at
-    // the zoom-equivalent settings supplies the explicit final points/width.
-    it("keeps settings-driven Zoom equivalent to font size for a mixed v2 stroke in the same paged and scroll layout", async () => {
-        const originalSettings = getCurrentReaderSettings();
-        const { frames } = installInkAnimationFrames();
-        const getStyle = installMixedAnchorMocks();
-        const expectedPoints = mixedV2PointsForFont(27);
+    it("keeps reflow font size and measure cap unchanged by Layout Zoom", async () => {
+        const engine = new FoliateEngine({});
+        const doc = document.implementation.createHTMLDocument("section");
+        const renderer = {
+            getContents: () => [{ index: 0, doc, overlayer: null }],
+            setAttribute: vi.fn(),
+            removeAttribute: vi.fn(),
+            setStyles: vi.fn(),
+            render: vi.fn(),
+            size: 100,
+            pages: 1,
+            viewSize: 100,
+        };
+        const view = Object.assign(new EventTarget(), {
+            renderer,
+            style: { setProperty: vi.fn() },
+        });
+        Object.assign(engine as object, { view, book: {} });
+        await engine.init(document.createElement("div"));
         try {
-            for (const flow of ["paged", "scroll"] as const) {
-                const expectedLayout = {
-                    rootFontSize: "27px",
-                    maxInlineSize: "1080px",
-                    flow: flow === "scroll" ? "scrolled" : "paginated",
-                    scrolled: flow === "scroll",
-                };
-                frames.length = 0;
-                let byFontSizeCall: unknown;
-                const fontEquivalent = makeInkFlowHarness(flow);
-                try {
-                    await fontEquivalent.engine.init(document.createElement("div"));
-                    applyReaderStyles({ ...baseSettings, fontSize: 27, zoom: 100, flow });
-                    expect(frames).toHaveLength(1);
-                    frames.splice(0).forEach((callback) => callback(0));
-                    await fontEquivalent.engine.addInkAnnotation(makeMixedV2Annotation());
-                    expect(fontEquivalent.layoutSnapshot()).toEqual(expectedLayout);
-                    expect(fontEquivalent.addInk).toHaveBeenCalledTimes(1);
-                    expect(fontEquivalent.addInk).toHaveBeenLastCalledWith(
-                        "v2-mixed",
-                        expectedPoints,
-                        expect.any(String),
-                        4.5,
-                    );
-                    expect(fontEquivalent.strokes.get("v2-mixed")).toEqual({ points: expectedPoints, width: 4.5 });
-                    byFontSizeCall = fontEquivalent.addInk.mock.calls.at(-1);
+            applyReaderStyles({ ...baseSettings, fontSize: 18, zoom: 100 });
+            expect(doc.documentElement.style.getPropertyValue("font-size")).toBe("18px");
+            expect(renderer.setAttribute).toHaveBeenCalledWith("max-inline-size", "720px");
+            expect(renderer.setAttribute).toHaveBeenCalledWith("view-scale", "1");
 
-                    const generationBefore = fontEquivalent.engine.getInkLayoutGeneration();
-                    const resolutionsBefore = fontEquivalent.resolveNavigation.mock.calls.length;
-                    fontEquivalent.addInk.mockClear();
-                    fontEquivalent.strokes.clear();
-
-                    applyReaderStyles({ ...baseSettings, fontSize: 18, zoom: 150, flow });
-                    expect(fontEquivalent.engine.getInkLayoutGeneration()).toBeGreaterThan(generationBefore);
-                    expect(fontEquivalent.addInk).not.toHaveBeenCalled();
-                    expect(fontEquivalent.strokes.size).toBe(0);
-                    expect(fontEquivalent.layoutSnapshot()).toEqual(expectedLayout);
-                    expect(frames).toHaveLength(1);
-                    const styleCallsBeforeFrame = getStyle.mock.calls.length;
-
-                    frames.splice(0)[0](0);
-
-                    expect(fontEquivalent.resolveNavigation.mock.calls.length).toBeGreaterThan(resolutionsBefore);
-                    expect(getStyle.mock.calls.length).toBeGreaterThan(styleCallsBeforeFrame);
-                    expect(fontEquivalent.addInk).not.toHaveBeenCalled();
-                    expect(fontEquivalent.strokes.size).toBe(0);
-                    expect(fontEquivalent.engine.getInkLayoutGeneration()).toBeGreaterThan(generationBefore);
-                    expect(fontEquivalent.layoutSnapshot()).toEqual(expectedLayout);
-                    expect(fontEquivalent.view.search).not.toHaveBeenCalled();
-                } finally {
-                    fontEquivalent.engine.destroy();
-                    frames.length = 0;
-                }
-
-                frames.length = 0;
-                const zoomEquivalent = makeInkFlowHarness(flow);
-                try {
-                    await zoomEquivalent.engine.init(document.createElement("div"));
-                    applyReaderStyles({ ...baseSettings, fontSize: 18, zoom: 150, flow });
-                    expect(frames).toHaveLength(1);
-                    frames.splice(0).forEach((callback) => callback(0));
-                    await zoomEquivalent.engine.addInkAnnotation(makeMixedV2Annotation());
-                    expect(zoomEquivalent.layoutSnapshot()).toEqual(expectedLayout);
-                    expect(zoomEquivalent.addInk).toHaveBeenCalledTimes(1);
-                    expect(zoomEquivalent.addInk).toHaveBeenLastCalledWith(
-                        "v2-mixed",
-                        expectedPoints,
-                        expect.any(String),
-                        4.5,
-                    );
-                    expect(zoomEquivalent.strokes.get("v2-mixed")).toEqual({ points: expectedPoints, width: 4.5 });
-                    expect(zoomEquivalent.addInk.mock.calls.at(-1)).toEqual(byFontSizeCall);
-                    expect(zoomEquivalent.resolveNavigation).toHaveBeenCalled();
-                    expect(zoomEquivalent.view.search).not.toHaveBeenCalled();
-                } finally {
-                    zoomEquivalent.engine.destroy();
-                    frames.length = 0;
-                }
-            }
+            applyReaderStyles({ ...baseSettings, fontSize: 18, zoom: 150 });
+            expect(doc.documentElement.style.getPropertyValue("font-size")).toBe("18px");
+            expect(renderer.setAttribute).toHaveBeenLastCalledWith("view-scale", "1.5");
+            expect(renderer.setAttribute).toHaveBeenCalledWith("max-inline-size", "720px");
         } finally {
-            applyReaderStyles(originalSettings ?? baseSettings);
+            engine.destroy();
+        }
+    });
+
+    it("switches font-size and ink width to base font scale while Zoom stays view-only", async () => {
+        const engine = new FoliateEngine({});
+        const doc = document.implementation.createHTMLDocument("section");
+        const renderer = {
+            getContents: () => [{ index: 0, doc, overlayer: null }],
+            setAttribute: vi.fn(),
+            removeAttribute: vi.fn(),
+            setStyles: vi.fn(),
+            render: vi.fn(),
+            size: 100,
+            pages: 1,
+            viewSize: 100,
+        };
+        const view = Object.assign(new EventTarget(), {
+            renderer,
+            style: { setProperty: vi.fn() },
+        });
+        Object.assign(engine as object, { view, book: {} });
+        await engine.init(document.createElement("div"));
+        try {
+            applyReaderStyles({ ...baseSettings, fontSize: 18, zoom: 150 });
+            const generation = engine.getInkLayoutGeneration();
+            engine.setZoomLevel(2);
+            expect(engine.getInkLayoutGeneration()).toBe(generation);
+            expect((engine as unknown as { getInkRenderScale(): number }).getInkRenderScale()).toBe(1);
+            expect(doc.documentElement.style.getPropertyValue("font-size")).toBe("18px");
+
+            applyReaderStyles({ ...baseSettings, fontSize: 36, zoom: 150 });
+            expect((engine as unknown as { getInkRenderScale(): number }).getInkRenderScale()).toBe(2);
+            expect(doc.documentElement.style.getPropertyValue("font-size")).toBe("36px");
+            expect(engine.getInkLayoutGeneration()).toBeGreaterThan(generation);
+        } finally {
+            engine.destroy();
         }
     });
 });

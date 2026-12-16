@@ -164,6 +164,33 @@ const nextFrame = () => new Promise<void>((resolve) => {
     raf(() => resolve());
 });
 
+const baseSettings: ReaderSettings = {
+    theme: "dark",
+    fontFamily: "original",
+    fontSize: 18,
+    lineHeight: 1.6,
+    letterSpacing: 0,
+    paragraphSpacing: 1,
+    textAlign: "left",
+    hyphenation: false,
+    margins: 10,
+    flow: "paged",
+    layout: "auto",
+    brightness: 100,
+    fullscreen: false,
+    pageAnimation: "slide",
+    toolbarAutoHide: false,
+    autoHideDelay: 5,
+    zoom: 100,
+    wordSpacing: 0,
+    forcePublisherStyles: false,
+    prefetchDistance: 1,
+    enableAnimations: false,
+    virtualScrolling: false,
+    inkColor: "blue",
+    inkWidth: 2,
+};
+
 const rangeRectDescriptor = Object.getOwnPropertyDescriptor(Range.prototype, "getBoundingClientRect");
 
 beforeEach(() => {
@@ -249,10 +276,10 @@ describe("foliate ink rendering core", () => {
         expect(normalizeInkWidthLevel(3)).toBe(3);
         expect(normalizeInkWidthLevel(99)).toBe(2);
         expect(formatInkColor("green")).toBe(getHighlightSolidColor("green"));
-        expect(inkRenderScale(1, 18)).toBe(1);
-        expect(inkRenderScale(2, 18)).toBe(2);
-        expect(inkRenderScale(1, 36)).toBe(2);
-        expect(inkRenderScale(Number.NaN, null)).toBe(1);
+        expect(inkRenderScale(18)).toBe(1);
+        expect(inkRenderScale(27)).toBe(1.5);
+        expect(inkRenderScale(36)).toBe(2);
+        expect(inkRenderScale(Number.NaN)).toBe(1);
         expect(formatInkWidth(2, 1)).toBe(3);
         expect(formatInkWidth(1, 2)).toBe(3);
         expect(formatInkWidth(3, 0)).toBe(0);
@@ -1144,7 +1171,7 @@ describe("FoliateEngine ink rendering", () => {
         expect(mock.addInk).toHaveBeenLastCalledWith("ink-1", [{ x: 105, y: 205 }, { x: 125, y: 215 }], getHighlightSolidColor("blue"), 3);
     });
 
-    it("rescales ink width on zoom and re-resolves on zoom/layout changes", async () => {
+    it("keeps ink width and anchors on zoom and re-resolves on layout changes", async () => {
         const doc = makeSectionDoc({ left: 0, top: 0, width: 400, height: 800 });
         const mock = makeOverlayerMock();
         const { engine } = makeHarness({
@@ -1158,7 +1185,11 @@ describe("FoliateEngine ink rendering", () => {
 
         mockElementRect(doc.documentElement, { left: 10, top: 20, width: 400, height: 800 });
         engine.setZoomLevel(2);
-        expect(mock.addInk).toHaveBeenLastCalledWith("ink-1", [{ x: 210, y: 420 }, { x: 310, y: 420 }], getHighlightSolidColor("blue"), 6);
+        expect(mock.addInk).toHaveBeenCalledTimes(1);
+        expect(mock.addInk).toHaveBeenLastCalledWith("ink-1", [{ x: 200, y: 400 }, { x: 300, y: 400 }], getHighlightSolidColor("blue"), 3);
+
+        engine.refreshInkLayout();
+        expect(mock.addInk).toHaveBeenLastCalledWith("ink-1", [{ x: 210, y: 420 }, { x: 310, y: 420 }], getHighlightSolidColor("blue"), 3);
     });
 
     it("guards cross-section anchors and skips unresolvable points", async () => {
@@ -1432,82 +1463,94 @@ describe("FoliateEngine ink rendering", () => {
         expect(view.addAnnotation).not.toHaveBeenCalled();
     });
 
-    it("scales v2 text, block, and media box ink when font size or zoom changes", async () => {
-        const doc = makeSectionDoc({ left: 0, top: 0, width: 400, height: 800 }, "<p>Hello</p><img id='pic'>");
-        const p = doc.querySelector("p")!;
-        const img = doc.querySelector("img")!;
-        const text = p.firstChild as Text;
-        mockElementRect(p, { left: 10, top: 20, width: 100, height: 30 });
-        mockElementRect(img, { left: 20, top: 80, width: 200, height: 100 });
-        Object.defineProperty(doc, "caretPositionFromPoint", { configurable: true, value: () => ({ offsetNode: text, offset: 0 }) });
-        let currentRangeRect = { left: 100, top: 50, width: 13, height: 20 };
-        Object.defineProperty(Range.prototype, "getBoundingClientRect", {
-            configurable: true,
-            writable: true,
-            value: () => domRect(currentRangeRect),
-        });
-        const mock = makeOverlayerMock();
-        const resolveNavigation = vi.fn((target: string) => {
-            if (target === "text-cfi") return { index: 0, anchor: (d: Document) => { const r = d.createRange(); r.setStart(text, 0); r.setEnd(text, 1); return r; } };
-            if (target === "block-cfi") return { index: 0, anchor: () => p };
-            if (target === "img-cfi") return { index: 0, anchor: () => img };
-            return null;
-        });
-        const { engine, view } = makeHarness({
-            sections: [{ index: 0, doc, overlayer: mock.overlayer }],
-            resolveNavigation,
-        });
-        vi.spyOn(window, "getComputedStyle").mockReturnValue({ fontSize: "18px", getPropertyValue: () => "" } as unknown as CSSStyleDeclaration);
-        await engine.addInkAnnotation(sectionInk("v2", 0, [], {
-            ink: {
-                version: 2, kind: "reflow", color: "blue", widthLevel: 2, sectionIndex: 0,
-                points: [
-                    { kind: "text", cfi: "text-cfi", dxEm: 0.5, dyEm: -0.25 },
-                    { kind: "box", locator: "img-cfi", fx: 0.25, fy: 0.5 },
-                    { kind: "block", locator: "block-cfi", dxEm: 1, dyEm: 0.5 },
-                ],
-            },
-        }));
-        expect(mock.addInk).toHaveBeenLastCalledWith("v2", [
-            { x: 109, y: 45.5 }, { x: 70, y: 130 }, { x: 28, y: 29 },
-        ], getHighlightSolidColor("blue"), 3);
+    it("scales v2 text, block, and media box ink when base font size changes", async () => {
+        const previousSettings = getCurrentReaderSettings();
+        try {
+            const doc = makeSectionDoc({ left: 0, top: 0, width: 400, height: 800 }, "<p>Hello</p><img id='pic'>");
+            const p = doc.querySelector("p")!;
+            const img = doc.querySelector("img")!;
+            const text = p.firstChild as Text;
+            mockElementRect(p, { left: 10, top: 20, width: 100, height: 30 });
+            mockElementRect(img, { left: 20, top: 80, width: 200, height: 100 });
+            Object.defineProperty(doc, "caretPositionFromPoint", { configurable: true, value: () => ({ offsetNode: text, offset: 0 }) });
+            let currentRangeRect = { left: 100, top: 50, width: 13, height: 20 };
+            Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+                configurable: true,
+                writable: true,
+                value: () => domRect(currentRangeRect),
+            });
+            const mock = makeOverlayerMock();
+            const resolveNavigation = vi.fn((target: string) => {
+                if (target === "text-cfi") return { index: 0, anchor: (d: Document) => { const r = d.createRange(); r.setStart(text, 0); r.setEnd(text, 1); return r; } };
+                if (target === "block-cfi") return { index: 0, anchor: () => p };
+                if (target === "img-cfi") return { index: 0, anchor: () => img };
+                return null;
+            });
+            const { engine, view } = makeHarness({
+                sections: [{ index: 0, doc, overlayer: mock.overlayer }],
+                resolveNavigation,
+            });
+            vi.spyOn(window, "getComputedStyle").mockReturnValue({ fontSize: "18px", getPropertyValue: () => "" } as unknown as CSSStyleDeclaration);
+            await engine.addInkAnnotation(sectionInk("v2", 0, [], {
+                ink: {
+                    version: 2, kind: "reflow", color: "blue", widthLevel: 2, sectionIndex: 0,
+                    points: [
+                        { kind: "text", cfi: "text-cfi", dxEm: 0.5, dyEm: -0.25 },
+                        { kind: "box", locator: "img-cfi", fx: 0.25, fy: 0.5 },
+                        { kind: "block", locator: "block-cfi", dxEm: 1, dyEm: 0.5 },
+                    ],
+                },
+            }));
+            expect(mock.addInk).toHaveBeenLastCalledWith("v2", [
+                { x: 109, y: 45.5 }, { x: 70, y: 130 }, { x: 28, y: 29 },
+            ], getHighlightSolidColor("blue"), 3);
 
-        mockElementRect(p, { left: 10, top: 20, width: 200, height: 60 });
-        currentRangeRect = { left: 100, top: 80, width: 26, height: 40 };
-        vi.spyOn(window, "getComputedStyle").mockReturnValue({ fontSize: "36px", getPropertyValue: () => "" } as unknown as CSSStyleDeclaration);
-        engine.setZoomLevel(2);
-        expect(mock.addInk).toHaveBeenLastCalledWith("v2", [
-            { x: 118, y: 71 }, { x: 70, y: 130 }, { x: 46, y: 38 },
-        ], getHighlightSolidColor("blue"), 6);
-        expect(view.search).not.toHaveBeenCalled();
+            mockElementRect(p, { left: 10, top: 20, width: 200, height: 60 });
+            currentRangeRect = { left: 100, top: 80, width: 26, height: 40 };
+            vi.spyOn(window, "getComputedStyle").mockReturnValue({ fontSize: "36px", getPropertyValue: () => "" } as unknown as CSSStyleDeclaration);
+            applyReaderStyles({ ...baseSettings, fontSize: 36, zoom: 100 });
+            engine.refreshInkLayout();
+            expect(mock.addInk).toHaveBeenLastCalledWith("v2", [
+                { x: 118, y: 71 }, { x: 70, y: 130 }, { x: 46, y: 38 },
+            ], getHighlightSolidColor("blue"), 6);
+            expect(view.search).not.toHaveBeenCalled();
+        } finally {
+            applyReaderStyles(previousSettings ?? baseSettings);
+        }
     });
 
     it("keeps fixed-pixel publisher text geometry while width follows global content scale", async () => {
-        const doc = makeSectionDoc({ left: 0, top: 0, width: 400, height: 800 }, "<p>Hello</p>");
-        const p = doc.querySelector("p")!;
-        const text = p.firstChild as Text;
-        mockElementRect(p, { left: 10, top: 20, width: 100, height: 30 });
-        Object.defineProperty(doc, "caretPositionFromPoint", { configurable: true, value: () => ({ offsetNode: text, offset: 0 }) });
-        const mock = makeOverlayerMock();
-        const { engine } = makeHarness({
-            sections: [{ index: 0, doc, overlayer: mock.overlayer }],
-            resolveNavigation: () => ({ index: 0, anchor: (d: Document) => {
-                const r = d.createRange(); r.setStart(text, 0); r.setEnd(text, 1); return r;
-            } }),
-        });
-        Object.defineProperty(Range.prototype, "getBoundingClientRect", {
-            configurable: true,
-            writable: true,
-            value: () => domRect({ left: 100, top: 50, width: 8, height: 16 }),
-        });
-        vi.spyOn(window, "getComputedStyle").mockReturnValue({ fontSize: "18px", getPropertyValue: () => "" } as unknown as CSSStyleDeclaration);
-        await engine.addInkAnnotation(sectionInk("fixed-px", 0, [], {
-            ink: { version: 2, kind: "reflow", color: "blue", widthLevel: 2, sectionIndex: 0,
-                points: [{ kind: "text", cfi: "fixed", dxEm: 0.5, dyEm: 0.5 }, { kind: "text", cfi: "fixed", dxEm: 1, dyEm: 1 }] },
-        }));
-        engine.setZoomLevel(2);
-        expect(mock.addInk).toHaveBeenLastCalledWith("fixed-px",
-            [{ x: 109, y: 59 }, { x: 118, y: 68 }], getHighlightSolidColor("blue"), 6);
+        const previousSettings = getCurrentReaderSettings();
+        try {
+            const doc = makeSectionDoc({ left: 0, top: 0, width: 400, height: 800 }, "<p>Hello</p>");
+            const p = doc.querySelector("p")!;
+            const text = p.firstChild as Text;
+            mockElementRect(p, { left: 10, top: 20, width: 100, height: 30 });
+            Object.defineProperty(doc, "caretPositionFromPoint", { configurable: true, value: () => ({ offsetNode: text, offset: 0 }) });
+            const mock = makeOverlayerMock();
+            const { engine } = makeHarness({
+                sections: [{ index: 0, doc, overlayer: mock.overlayer }],
+                resolveNavigation: () => ({ index: 0, anchor: (d: Document) => {
+                    const r = d.createRange(); r.setStart(text, 0); r.setEnd(text, 1); return r;
+                } }),
+            });
+            Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+                configurable: true,
+                writable: true,
+                value: () => domRect({ left: 100, top: 50, width: 8, height: 16 }),
+            });
+            vi.spyOn(window, "getComputedStyle").mockReturnValue({ fontSize: "18px", getPropertyValue: () => "" } as unknown as CSSStyleDeclaration);
+            await engine.addInkAnnotation(sectionInk("fixed-px", 0, [], {
+                ink: { version: 2, kind: "reflow", color: "blue", widthLevel: 2, sectionIndex: 0,
+                    points: [{ kind: "text", cfi: "fixed", dxEm: 0.5, dyEm: 0.5 }, { kind: "text", cfi: "fixed", dxEm: 1, dyEm: 1 }] },
+            }));
+            applyReaderStyles({ ...baseSettings, fontSize: 36, zoom: 100 });
+            engine.refreshInkLayout();
+            expect(mock.addInk).toHaveBeenLastCalledWith("fixed-px",
+                [{ x: 109, y: 59 }, { x: 118, y: 68 }], getHighlightSolidColor("blue"), 6);
+        } finally {
+            applyReaderStyles(previousSettings ?? baseSettings);
+        }
     });
 
     it("redraws v2 block ink with fresh scaled geometry when returning to a section without text search", async () => {
@@ -1594,37 +1637,17 @@ describe("FoliateEngine ink rendering", () => {
         expect(mock.addInk).toHaveBeenLastCalledWith("legacy", [{ x: 200, y: 400 }, { x: 300, y: 400 }], getHighlightSolidColor("blue"), 3);
     });
 
-    it("keeps mixed v2 ink geometry and width identical for 27px at 100% Zoom and 18px at 150% Zoom in the same flow", async () => {
-        const baseSettings: ReaderSettings = {
-            theme: "dark",
-            fontFamily: "original",
-            fontSize: 18,
-            lineHeight: 1.6,
-            letterSpacing: 0,
-            paragraphSpacing: 1,
-            textAlign: "left",
-            hyphenation: false,
-            margins: 10,
-            flow: "paged",
-            layout: "auto",
-            brightness: 100,
-            fullscreen: false,
-            pageAnimation: "slide",
-            toolbarAutoHide: false,
-            autoHideDelay: 5,
-            zoom: 100,
-            wordSpacing: 0,
-            forcePublisherStyles: false,
-            prefetchDistance: 1,
-            enableAnimations: false,
-            virtualScrolling: false,
-            inkColor: "blue",
-            inkWidth: 2,
-        };
+    it("keeps mixed v2 ink geometry and width on base font size while Zoom stays view-only", async () => {
         const originalSettings = getCurrentReaderSettings();
-        const expectedPoints = [
+        const expectedPoints27 = [
             { x: 113.5, y: 73.25 },
             { x: 47, y: 53.5 },
+            { x: 130, y: 250 },
+            { x: 110, y: 95 },
+        ];
+        const expectedPoints18 = [
+            { x: 109, y: 75.5 },
+            { x: 38, y: 49 },
             { x: 130, y: 250 },
             { x: 110, y: 95 },
         ];
@@ -1671,7 +1694,7 @@ describe("FoliateEngine ink rendering", () => {
             try {
                 await engine.init(document.createElement("div"));
                 applyReaderStyles({ ...baseSettings, fontSize, zoom: zoomPercent, flow });
-                expect(doc.documentElement.style.getPropertyValue("font-size")).toBe("27px");
+                expect(doc.documentElement.style.getPropertyValue("font-size")).toBe(`${fontSize}px`);
                 await engine.addInkAnnotation(sectionInk("v2-mixed", 0, [], {
                     ink: {
                         version: 2,
@@ -1695,15 +1718,19 @@ describe("FoliateEngine ink rendering", () => {
         };
         try {
             for (const flow of ["paged", "scroll"] as const) {
-                const byFontSize = await renderConfig(27, 100, flow);
-                const byZoom = await renderConfig(18, 150, flow);
-                expect(byFontSize).toBeDefined();
-                expect(byZoom).toEqual(byFontSize);
-                expect(byFontSize).toEqual([
+                const at27 = await renderConfig(27, 100, flow);
+                const at18Zoomed = await renderConfig(18, 150, flow);
+                expect(at27).toEqual([
                     "v2-mixed",
-                    expectedPoints,
+                    expectedPoints27,
                     getHighlightSolidColor("blue"),
                     4.5,
+                ]);
+                expect(at18Zoomed).toEqual([
+                    "v2-mixed",
+                    expectedPoints18,
+                    getHighlightSolidColor("blue"),
+                    3,
                 ]);
             }
         } finally {

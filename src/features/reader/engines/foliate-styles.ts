@@ -18,8 +18,7 @@ import { COMIC_SCROLL_CSS, isComicFormat } from "./comic-flow";
 import { getCSS } from "../foliate/reader.js";
 import { getTheme } from "../foliate/themes";
 import {
-    formatEffectiveFontSizePx,
-    resolveEffectiveReaderFontSize,
+    formatReaderFontSizePx,
     resolveReaderMeasureCap,
 } from "../lib/reader-typography";
 
@@ -88,9 +87,7 @@ export function applyRendererLayoutAttributes(params: {
 
     const maxInlineSize = isFixedLayoutFormat
         ? `${currentSettings?.fontSize ? Math.max(480, currentSettings.fontSize * 40) : 720}px`
-        : `${resolveReaderMeasureCap(
-            resolveEffectiveReaderFontSize(currentSettings?.fontSize, zoomLevel),
-        )}px`;
+        : `${resolveReaderMeasureCap(currentSettings?.fontSize)}px`;
     renderer.setAttribute("max-inline-size", maxInlineSize);
     renderer.setAttribute("max-block-size", "800px");
     // The page band above and below the text. On desktop the reader toolbar
@@ -116,6 +113,7 @@ export function computeFoliateCssKey(
     theme: ReaderTheme,
     zoomLevel: number,
     flow: ReadingFlow,
+    isFixedLayoutFormat = false,
 ): string {
     return [
         currentSettings.fontSize,
@@ -127,7 +125,7 @@ export function computeFoliateCssKey(
         currentSettings.hyphenation,
         currentSettings.forcePublisherStyles ?? false,
         theme,
-        zoomLevel,
+        isFixedLayoutFormat ? zoomLevel : 1,
         flow,
     ].join("|");
 }
@@ -147,15 +145,13 @@ export function buildFoliateStyles(params: {
         themeName,
         format,
         flow,
-        zoomLevel = 1,
         isFixedLayoutFormat = isFixedLayout(format),
         mediaActiveClass,
         viewStyle,
     } = params;
-    const effectiveFontSize = resolveEffectiveReaderFontSize(currentSettings.fontSize, zoomLevel);
     const htmlFontSize = isFixedLayoutFormat
         ? `calc(${currentSettings.fontSize}px * var(--reader-zoom, 1))`
-        : formatEffectiveFontSizePx(effectiveFontSize);
+        : formatReaderFontSizePx(currentSettings.fontSize);
 
     const alignValue = currentSettings.textAlign === "justify"
         ? "justify"

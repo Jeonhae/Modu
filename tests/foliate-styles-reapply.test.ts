@@ -79,7 +79,7 @@ describe("FoliateEngine style re-application", () => {
         expect(third).toEqual(first);
     });
 
-    it("uses effective typography for reflow max-inline-size and preserves fixed-layout attributes", () => {
+    it("uses base typography for reflow max-inline-size and preserves fixed-layout attributes", () => {
         const { renderer, attributes } = makeRenderer();
 
         applyRendererLayoutAttributes({
@@ -99,6 +99,16 @@ describe("FoliateEngine style re-application", () => {
             zoomLevel: 1.5,
             isFixedLayoutFormat: false,
             currentSettings: baseSettings,
+        });
+        expect(attributes.get("max-inline-size")).toBe("720px");
+
+        applyRendererLayoutAttributes({
+            renderer,
+            flow: "paged",
+            layout: "auto",
+            zoomLevel: 1,
+            isFixedLayoutFormat: false,
+            currentSettings: { ...baseSettings, fontSize: 27 },
         });
         expect(attributes.get("max-inline-size")).toBe("1080px");
 
@@ -146,7 +156,7 @@ describe("FoliateEngine style re-application", () => {
                 isFixedLayoutFormat: false,
                 currentSettings: { ...baseSettings, fontSize },
             });
-            expect(attributes.get("max-inline-size")).toBe("1080px");
+            expect(attributes.get("max-inline-size")).toBe("720px");
         }
 
         applyRendererLayoutAttributes({
@@ -183,7 +193,7 @@ describe("FoliateEngine style re-application", () => {
         expect(attributes.get("max-inline-size")).toBe("480px");
     });
 
-    it("writes reflow effective font size into generated CSS without double zoom", () => {
+    it("writes reflow base font size into generated CSS without zoom", () => {
         const reflowCss = cssOf(buildFoliateStyles({
             currentSettings: baseSettings,
             themeName: "dark",
@@ -192,8 +202,19 @@ describe("FoliateEngine style re-application", () => {
             zoomLevel: 1.5,
             isFixedLayoutFormat: false,
         }));
-        expect(reflowCss).toMatch(/html\s*\{[\s\S]*font-size:\s*27px\s*!important/);
+        expect(reflowCss).toMatch(/html\s*\{[\s\S]*font-size:\s*18px\s*!important/);
         expect(reflowCss).not.toContain("calc(18px * var(--reader-zoom");
+
+        const baseFontCss = cssOf(buildFoliateStyles({
+            currentSettings: { ...baseSettings, fontSize: 27 },
+            themeName: "dark",
+            format: "epub",
+            flow: "paged",
+            zoomLevel: 1,
+            isFixedLayoutFormat: false,
+        }));
+        expect(baseFontCss).toMatch(/html\s*\{[\s\S]*font-size:\s*27px\s*!important/);
+        expect(baseFontCss).not.toContain("calc(27px * var(--reader-zoom");
 
         const fixedCss = cssOf(buildFoliateStyles({
             currentSettings: baseSettings,
@@ -207,7 +228,7 @@ describe("FoliateEngine style re-application", () => {
         expect(fixedCss).not.toMatch(/font-size:\s*27px\s*!important/);
     });
 
-    it("falls back for invalid reflow fontSize, formats decimal zoom, and defaults optional params", () => {
+    it("falls back for invalid reflow fontSize, ignores decimal reflow zoom, and defaults optional params", () => {
         for (const fontSize of [0, Number.NaN]) {
             const css = cssOf(buildFoliateStyles({
                 currentSettings: { ...baseSettings, fontSize },
@@ -216,7 +237,7 @@ describe("FoliateEngine style re-application", () => {
                 flow: "paged",
                 zoomLevel: 1.5,
             }));
-            expect(css).toMatch(/font-size:\s*27px\s*!important/);
+            expect(css).toMatch(/font-size:\s*18px\s*!important/);
         }
 
         const decimalCss = cssOf(buildFoliateStyles({
@@ -226,7 +247,7 @@ describe("FoliateEngine style re-application", () => {
             flow: "paged",
             zoomLevel: 1.1,
         }));
-        expect(decimalCss).toMatch(/font-size:\s*19\.8px\s*!important/);
+        expect(decimalCss).toMatch(/font-size:\s*18px\s*!important/);
         expect(decimalCss).not.toContain("calc(18px * var(--reader-zoom");
 
         const defaultReflowCss = cssOf(buildFoliateStyles({
@@ -248,7 +269,7 @@ describe("FoliateEngine style re-application", () => {
         expect(defaultFixedCss).not.toMatch(/font-size:\s*48px\s*!important/);
     });
 
-    it("refreshes generated CSS and reflow max-inline-size when zoom level changes", async () => {
+    it("updates view-scale without refreshing generated CSS or reflow max-inline-size when zoom level changes", async () => {
         const previousSettings = getCurrentReaderSettings() ?? baseSettings;
         applyReaderStyles(baseSettings);
         try {
@@ -277,14 +298,17 @@ describe("FoliateEngine style re-application", () => {
                 style: { setProperty: vi.fn() },
             });
             Object.assign(engine as object, { view, book: {} });
+            (engine as unknown as { applySettingsSync(): void }).applySettingsSync();
+            setStyles.mockClear();
+            setAttribute.mockClear();
 
             engine.setZoomLevel(1.5);
             await Promise.resolve();
 
-            expect(setStyles).toHaveBeenCalled();
-            const applied = cssOf(setStyles.mock.calls.at(-1)![0]);
-            expect(applied).toMatch(/font-size:\s*27px\s*!important/);
-            expect(attributes.get("max-inline-size")).toBe("1080px");
+            expect(setStyles).not.toHaveBeenCalled();
+            expect(attributes.get("view-scale")).toBe("1.5");
+            expect(attributes.get("max-inline-size")).toBe("720px");
+            expect(doc.documentElement.style.getPropertyValue("font-size")).toBe("18px");
         } finally {
             applyReaderStyles(previousSettings);
         }

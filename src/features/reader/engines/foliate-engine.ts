@@ -30,10 +30,11 @@ import {
     type ComicPageSurface,
 } from './foliate-ink-core';
 import {
-    DEFAULT_READER_FONT_SIZE,
-    formatEffectiveFontSizePx,
-    resolveEffectiveReaderFontSize,
+    formatReaderFontSizePx,
+    resolveInkBaseScale,
+    resolveReaderFontSize,
 } from '../lib/reader-typography';
+import { normalizeViewScale } from '../lib/reader-view-scale';
 import {
     comicPointToPage,
     pagePointToComic,
@@ -92,6 +93,27 @@ export interface MediaOverlayPlayer extends EventTarget {
 }
 
 const bookModelCache = new Map<string, { book: unknown; cleanup: () => void }>();
+
+function baseStyleKey(
+    settings: NonNullable<ReturnType<typeof getCurrentReaderSettings>>,
+    flow: ReadingFlow,
+    layout: PageLayout,
+    theme: ReaderTheme,
+): string {
+    return [
+        settings.fontSize,
+        settings.lineHeight,
+        settings.fontFamily,
+        settings.letterSpacing,
+        settings.wordSpacing,
+        settings.textAlign,
+        settings.hyphenation,
+        settings.forcePublisherStyles ?? false,
+        flow,
+        layout,
+        theme,
+    ].join('|');
+}
 
 function isBookInModelCache(book: unknown): boolean {
     if (!book) return false;
@@ -202,6 +224,7 @@ export class FoliateEngine {
     private pendingUpdateFrame: number | null = null;
 
     private _lastCssSettingsKey = '';
+    private _lastBaseStyleKey = '';
     /** Exactly what was last passed to `renderer.setStyles`: foliate's base sheet and ours. */
     private _lastCssResult: string | [string, string] | null = null;
     private _lastAnnotationActivatedAt = 0;
@@ -231,6 +254,7 @@ export class FoliateEngine {
         this.inkInteraction = new FoliateInkInteractionController({
             getView: () => this.view,
             getRenderScale: () => this.getInkRenderScale(),
+            getViewScale: () => this.getViewScale(),
             isFixedLayout: () => this.isFixedLayoutFormat,
             isComic: () => this.isComicInkContext(),
             getComicSurfaces: () => this.getComicInkSurfaces(),
@@ -320,16 +344,22 @@ export class FoliateEngine {
             root.style.removeProperty('transform-origin');
             root.style.removeProperty('width');
             root.style.removeProperty('zoom');
+            root.style.removeProperty('--reader-zoom');
             root.style.removeProperty('font-size');
-            
-            const currentSettings = getCurrentReaderSettings();
-            const effectiveFontSize = resolveEffectiveReaderFontSize(
-                currentSettings?.fontSize,
-                this.zoom_level,
-            );
 
-            root.style.setProperty('--reader-zoom', String(this.zoom_level));
-            root.style.setProperty('font-size', formatEffectiveFontSizePx(effectiveFontSize), 'important');
+            const currentSettings = getCurrentReaderSettings();
+            root.style.setProperty('font-size', formatReaderFontSizePx(currentSettings?.fontSize), 'important');
+        }
+    }
+
+    public getViewScale(): number {
+        return this.isFixedLayoutFormat ? 1 : normalizeViewScale(this.zoom_level);
+    }
+
+    private applyRendererViewScale(): void {
+        if (this.isFixedLayoutFormat || !this.view?.renderer) return;
+        if (typeof this.view.renderer.setAttribute === 'function') {
+            this.view.renderer.setAttribute('view-scale', String(this.getViewScale()));
         }
     }
 
@@ -458,6 +488,7 @@ export class FoliateEngine {
         this.format = format;
         this.isFixedLayoutFormat = isFixedLayout(format);
         this._lastCssSettingsKey = '';
+        this._lastBaseStyleKey = '';
         this._lastCssResult = null;
         if (!this.container) {
             throw new Error('Engine not initialized');
@@ -575,6 +606,10 @@ export class FoliateEngine {
             if (initialSettings) {
                 this.theme = initialSettings.theme;
             }
+            this._lastBaseStyleKey = initialSettings
+                ? baseStyleKey(initialSettings, this.flow, this.layout, this.theme)
+                : '';
+            this.applyRendererViewScale();
 
             this.applySettingsSync();
 
@@ -999,6 +1034,7 @@ export class FoliateEngine {
     private handleExternalStyleChange(): void {
         const currentSettings = getCurrentReaderSettings();
         if (!currentSettings) return;
+        const previousZoom = this.zoom_level;
         
         this.theme = currentSettings.theme;
         if (currentSettings.flow && currentSettings.flow !== this.flow) {
@@ -1008,15 +1044,25 @@ export class FoliateEngine {
             this.layout = currentSettings.layout;
         }
         this.zoom_level = this.clampZoomLevel(currentSettings.zoom / 100, this.flow);
-        
-        // Bust the CSS cache so applySettingsAsync always recomputes with new theme/zoom.
-        this._lastCssSettingsKey = '';
-        
-        // Apply sync layout changes first, then push new CSS to the iframe immediately
-        // without waiting for a RAF so theme changes are instant.
-        this.applySettingsSync();
-        this.applySettingsAsync().catch(() => undefined);
-        this.invalidateInkLayout({ refreshNow: false, schedule: true });
+
+        const nextBaseKey = baseStyleKey(currentSettings, this.flow, this.layout, this.theme);
+        const baseChanged = nextBaseKey !== this._lastBaseStyleKey;
+        const zoomChanged = this.zoom_level !== previousZoom;
+        this._lastBaseStyleKey = nextBaseKey;
+
+        if (baseChanged) {
+            // Bust the CSS cache so applySettingsAsync always recomputes with new typography/theme.
+            this._lastCssSettingsKey = '';
+
+            // Apply sync layout changes first, then push new CSS to the iframe immediately
+            // without waiting for a RAF so theme changes are instant.
+            this.applySettingsSync();
+            this.applySettingsAsync().catch(() => undefined);
+            this.invalidateInkLayout({ refreshNow: false, schedule: true });
+        } else if (zoomChanged) {
+            this.applyRendererViewScale();
+            this.applyZoomSync();
+        }
     }
 
     private extractMetadata(): DocMetadata {
@@ -1033,6 +1079,7 @@ export class FoliateEngine {
 
     private applySettingsSync(): void {
         if (!this.view?.renderer || typeof this.view.renderer.setAttribute !== 'function') return;
+        this.applyRendererViewScale();
         this.applyZoomSync();
         applyRendererLayoutAttributes({
             renderer: this.view.renderer,
@@ -1063,7 +1110,13 @@ export class FoliateEngine {
         const currentSettings = getCurrentReaderSettings();
         if (!currentSettings) return;
 
-        const cssKey = computeFoliateCssKey(currentSettings, this.theme, this.zoom_level, this.flow);
+        const cssKey = computeFoliateCssKey(
+            currentSettings,
+            this.theme,
+            this.zoom_level,
+            this.flow,
+            this.isFixedLayoutFormat,
+        );
         const renderer = this.view.renderer;
 
         if (this._lastCssSettingsKey === cssKey && this._lastCssResult) {
@@ -1199,11 +1252,7 @@ export class FoliateEngine {
         const currentSettings = getCurrentReaderSettings();
         if (!currentSettings) return 48;
 
-        const effectiveFontSize = resolveEffectiveReaderFontSize(
-            currentSettings.fontSize,
-            this.zoom_level,
-        );
-        return effectiveFontSize * currentSettings.lineHeight * 3;
+        return resolveReaderFontSize(currentSettings.fontSize) * currentSettings.lineHeight * 3;
     }
 
     async goLeft(): Promise<void> {
@@ -1253,6 +1302,9 @@ export class FoliateEngine {
             this.zoom_level = clampedZoom;
             this.applyZoomSync();
         }
+        if (!this.isFixedLayoutFormat) {
+            this.applyRendererViewScale();
+        }
         
         if (this.isFixedLayoutFormat && this.view?.renderer) {
             if (this.flow !== 'scroll') {
@@ -1283,10 +1335,16 @@ export class FoliateEngine {
         if (this.zoom_level === newLevel) return;
         
         this.zoom_level = newLevel;
-        this._lastCssSettingsKey = '';
-        this.applySettingsSync();
-        this.applySettingsAsync().catch(() => undefined);
-        this.invalidateInkLayout();
+        if (this.isFixedLayoutFormat) {
+            this._lastCssSettingsKey = '';
+            this.applySettingsSync();
+            this.applySettingsAsync().catch(() => undefined);
+            this.invalidateInkLayout();
+            return;
+        }
+        this.cancelActiveInkGesture();
+        this.applyRendererViewScale();
+        this.applyZoomSync();
     }
 
     setZoom(zoom: number): void {
@@ -1310,14 +1368,11 @@ export class FoliateEngine {
                 if (this.isFixedLayoutFormat) {
                     this.applyZoomToDocument(doc);
                 } else {
-                    const currentZoom = root.style.getPropertyValue('--reader-zoom');
                     const currentSettings = getCurrentReaderSettings();
-                    const expectedFontSizeStr = formatEffectiveFontSizePx(
-                        resolveEffectiveReaderFontSize(currentSettings?.fontSize, this.zoom_level),
-                    );
+                    const expectedFontSizeStr = formatReaderFontSizePx(currentSettings?.fontSize);
                     const currentFontSize = root.style.getPropertyValue('font-size');
 
-                    if (currentZoom !== String(this.zoom_level) || currentFontSize !== expectedFontSizeStr) {
+                    if (currentFontSize !== expectedFontSizeStr) {
                         this.applyZoomToDocument(doc);
                     }
                 }
@@ -1361,7 +1416,8 @@ export class FoliateEngine {
     }
 
     applyTheme(settings: ThemeSettings): void {
-        
+        const previousFlow = this.flow;
+        const previousLayout = this.layout;
         if (settings.flow) {
             this.flow = settings.flow;
             this.zoom_level = this.clampZoomLevel(this.zoom_level, this.flow);
@@ -1369,12 +1425,11 @@ export class FoliateEngine {
         if (settings.layout) this.layout = settings.layout;
         if (settings.zoom) this.zoom_level = this.clampZoomLevel(settings.zoom / 100);
 
-        this.scheduleSettingsUpdate();
-        
+        const baseChanged = this.flow !== previousFlow || this.layout !== previousLayout;
         if (settings.zoom) {
+            this.applyRendererViewScale();
             this.applyZoomSync();
         }
-        
         if (this.isFixedLayoutFormat && this.view?.renderer && settings.zoom) {
             if (this.flow !== 'scroll') {
                 const zoomValue = this.zoom_level === 1.0 ? 'fit-page' : this.zoom_level;
@@ -1383,7 +1438,11 @@ export class FoliateEngine {
                 this.view.renderer.removeAttribute('zoom');
             }
         }
-        this.invalidateInkLayout({ refreshNow: false });
+        if (baseChanged) {
+            this.applyRendererViewScale();
+            this.scheduleSettingsUpdate();
+            this.invalidateInkLayout({ refreshNow: false });
+        }
     }
 
     setTheme(theme: ReaderTheme): void {
@@ -1891,11 +1950,11 @@ export class FoliateEngine {
 
     private getInkRenderScale(): number {
         const currentSettings = getCurrentReaderSettings();
-        const effectiveFontSize = resolveEffectiveReaderFontSize(
-            currentSettings?.fontSize,
-            this.zoom_level,
-        );
-        return effectiveFontSize / DEFAULT_READER_FONT_SIZE;
+        const baseScale = resolveInkBaseScale(currentSettings?.fontSize);
+        if (this.isFixedLayoutFormat) {
+            return baseScale * normalizeViewScale(this.zoom_level);
+        }
+        return baseScale;
     }
 
     private renderInkForSection(sectionIndex: number, force = false): void {

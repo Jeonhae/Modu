@@ -37,6 +37,7 @@ import {
     type ComicPageSurface,
 } from "./foliate-ink-core";
 import type { FoliateInkRenderer } from "./foliate-ink-render-cache";
+import { resolveEraserTolerance } from "../lib/reader-view-scale";
 
 export type FoliateInkTool = "none" | "pen" | "eraser";
 
@@ -52,6 +53,7 @@ export interface FoliateInkDrawingOptions {
 export interface FoliateInkInteractionHost {
     getView(): any;
     getRenderScale(): number;
+    getViewScale?(): number;
     isFixedLayout(): boolean;
     /** Whether the active format is a CBZ/CBR comic (paged or scroll). */
     isComic?(): boolean;
@@ -1368,7 +1370,10 @@ export class FoliateInkInteractionController {
             const style = getInkStrokeStyle(annotation, this.host.getRenderScale());
             if (eraserHitsStroke(points, eraserPoints, {
                 strokeWidth: style.width,
-                tolerance: DEFAULT_ERASER_TOLERANCE,
+                tolerance: resolveEraserTolerance(
+                    DEFAULT_ERASER_TOLERANCE,
+                    this.host.getViewScale?.() ?? 1,
+                ),
             })) {
                 targets.push(annotation);
             }

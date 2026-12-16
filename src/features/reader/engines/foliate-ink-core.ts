@@ -30,7 +30,7 @@ import {
 import { clampComicPagePoint, type Point, type Rect } from "../lib/comic-ink-coordinates";
 import { isValidReflowV2Anchor, quantizeReflowV2Anchor } from "../lib/reflow-ink-v2";
 import { quantize, strokeWidthForLevel } from "../lib/ink-stroke";
-import { DEFAULT_READER_FONT_SIZE, resolveEffectiveReaderFontSize } from "../lib/reader-typography";
+import { DEFAULT_READER_FONT_SIZE, resolveInkBaseScale } from "../lib/reader-typography";
 
 /**
  * App-owned pure helpers for reflowable ink on the Foliate engine.
@@ -177,11 +177,11 @@ export function formatInkColor(color: HighlightColor | string | null | undefined
 }
 
 /**
- * Resolve a width level to overlay CSS pixels. The width scales with content
- * zoom and the font-size scale relative to the default reader body font.
+ * Resolve a width level to overlay CSS pixels. The width scales with the base
+ * font size relative to the default reader body font.
  */
-export function inkRenderScale(zoomLevel: number | null | undefined, fontSize?: number | null): number {
-    return resolveEffectiveReaderFontSize(fontSize, zoomLevel) / DEFAULT_INK_FONT_SIZE;
+export function inkRenderScale(fontSize?: number | null): number {
+    return resolveInkBaseScale(fontSize);
 }
 
 export function formatInkWidth(widthLevel: InkWidthLevel, scale: number): number {
