@@ -13,16 +13,22 @@ const LOREM = [
     "In the library the clocks disagreed, so the readers trusted the window light instead.",
 ];
 
-function paragraphs(chapter, count) {
+function paragraphList(chapter, count) {
     const out = [];
     for (let i = 0; i < count; i++) {
         out.push(`<p>${LOREM[(i + chapter) % LOREM.length]} Paragraph ${chapter}.${i + 1} continues with a quiet sentence about the town, its weather and its people.</p>`);
     }
-    return out.join("\n");
+    return out;
 }
 
-/** Write an EPUB 3 file. `marker` is a sentence placed at the start of chapter 1 (handy to select/highlight). */
-export function makeEpub(file, { title, author, chapters = 4, paragraphsPerChapter = 40, marker } = {}) {
+/**
+ * Write an EPUB 3 file. `marker` is a sentence placed at the start of chapter 1
+ * (handy to select/highlight). Optional `image` adds a solid magenta media block
+ * (`#c026d3`, `img` in a `figure`) after `afterParagraphs` paragraphs of chapter
+ * 1, sized in em so reader font size and zoom resize its box; `only: true` makes
+ * chapter 1 contain only the image (no text nodes, for media/box ink fallback).
+ */
+export function makeEpub(file, { title, author, chapters = 4, paragraphsPerChapter = 40, marker, image } = {}) {
     const id = `urn:uuid:${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
     const files = {
         mimetype: [strToU8("application/epub+zip"), { level: 0 }],
@@ -33,15 +39,39 @@ export function makeEpub(file, { title, author, chapters = 4, paragraphsPerChapt
     const manifest = [];
     const spine = [];
     const navItems = [];
+    let figure = null;
+    if (image) {
+        const fill = image.fill ?? "#c026d3";
+        const widthEm = image.widthEm ?? 16;
+        files["OEBPS/ink-diagram.svg"] = strToU8(
+            `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="80" viewBox="0 0 160 80"><rect width="160" height="80" fill="${fill}"/></svg>`,
+        );
+        figure = `<figure id="ink-figure" style="margin:8em 0 0.8em"><img id="ink-image" src="ink-diagram.svg" alt="Ink scaling test diagram" style="display:block;width:${widthEm}em;max-width:100%;height:auto"/></figure>`;
+    }
     for (let c = 1; c <= chapters; c++) {
-        const body = `${c === 1 && marker ? `<p id="marker">${marker}</p>\n` : ""}${paragraphs(c, paragraphsPerChapter)}`;
+        let sectionContent;
+        if (c === 1 && image?.only) {
+            sectionContent = figure;
+        } else {
+            const parts = [];
+            if (c === 1 && marker) parts.push(`<p id="marker">${marker}</p>`);
+            const list = paragraphList(c, paragraphsPerChapter);
+            if (c === 1 && figure) {
+                const at = Math.max(0, Math.min(list.length, image.afterParagraphs ?? 2));
+                parts.push(...list.slice(0, at), figure, ...list.slice(at));
+            } else {
+                parts.push(...list);
+            }
+            sectionContent = `<h1>Chapter ${c}</h1>\n${parts.join("\n")}`;
+        }
         files[`OEBPS/ch${c}.xhtml`] = strToU8(
-            `<?xml version="1.0" encoding="utf-8"?><!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Chapter ${c}</title></head><body><section epub:type="chapter"><h1>Chapter ${c}</h1>\n${body}</section></body></html>`,
+            `<?xml version="1.0" encoding="utf-8"?><!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Chapter ${c}</title></head><body><section epub:type="chapter">${sectionContent}</section></body></html>`,
         );
         manifest.push(`<item id="ch${c}" href="ch${c}.xhtml" media-type="application/xhtml+xml"/>`);
         spine.push(`<itemref idref="ch${c}"/>`);
         navItems.push(`<li><a href="ch${c}.xhtml">Chapter ${c}</a></li>`);
     }
+    if (figure) manifest.push(`<item id="ink-diagram" href="ink-diagram.svg" media-type="image/svg+xml"/>`);
     files["OEBPS/nav.xhtml"] = strToU8(
         `<?xml version="1.0" encoding="utf-8"?><!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><h1>Contents</h1><ol>${navItems.join("")}</ol></nav></body></html>`,
     );

@@ -276,9 +276,15 @@ not understand ink forward the record unchanged. Records without `ink` stay
 valid.
 
 - Reflowable ink (`kind: "reflow"`, EPUB/MOBI/AZW/AZW3/FB2 and RSS articles)
-  stores per-point content anchors: `text` (character CFI + `dx`/`dy`), `block`
-  (locator + `dx`/`dy`) or `section` (`fx`/`fy`), plus the source
-  `sectionIndex`, `color` and `widthLevel`.
+  is written as `version: 2` with per-point scale-independent anchors: `text`
+  (character CFI + `dxEm`/`dyEm`), `block` (block locator + `dxEm`/`dyEm`),
+  `box` (media locator + `fx`/`fy`) or `section` (`fx`/`fy`), plus the source
+  `sectionIndex`, `color` and `widthLevel`. Legacy `version: 1` reflow records
+  (`dx`/`dy` CSS pixels or clamped section `fx`/`fy`) remain valid and readable;
+  new strokes never dual-write v1 fields. Older builds treat v2 as an unknown
+  version: they preserve the raw annotation and `ink` JSON verbatim but skip
+  rendering the stroke, so records neither disappear nor downgrade; updated
+  builds render them. No sync protocol or schema version bump is required.
 - Page ink (`kind: "page"`) stores normalized `{x, y}` points, `color`,
   `widthLevel` and `pageNumber`: canonical unrotated page coordinates for PDFs,
   and normalized page-image coordinates for CBZ/CBR comic pages
@@ -298,11 +304,12 @@ valid.
 
 ### Unknown and malformed ink
 
-Unknown `ink.version`, missing fields, malformed anchors or extra annotation
-fields are preserved verbatim through the stores, SQLite `annotation_json`,
-annotation group JSON, schema validation and `.theorem-backup` archives. Ink
-renderers skip unknown or malformed records safely without blocking other
-annotations and never rewrite or downgrade the record. A backup is a raw SQLite
+Unknown `ink.version` (including v2 reflow ink on clients that predate it),
+missing fields, malformed anchors or extra annotation fields are preserved
+verbatim through the stores, SQLite `annotation_json`, annotation group JSON,
+schema validation and `.theorem-backup` archives. Ink renderers skip unknown or
+malformed records safely without blocking other annotations and never rewrite
+or downgrade the record. A backup is a raw SQLite
 archive copy: restore preserves `annotation_json` byte-for-byte (including ink
 payloads and unknown fields), and an older backup without ink restores cleanly.
 
