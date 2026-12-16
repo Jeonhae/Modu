@@ -519,7 +519,6 @@ export class Paginator extends HTMLElement {
     #mediaQuery = matchMedia('(prefers-color-scheme: dark)')
     #mediaQueryListener
     #scrollBounds
-    #touchState
     #touchScrolled
     #lastVisibleRange
     #viewScale = 1
@@ -1077,6 +1076,8 @@ export class Paginator extends HTMLElement {
     #applyPendingFocal(pending, scale) {
         if (!pending || !Number.isFinite(pending.x) || !Number.isFinite(pending.y)) return
         if (gestureNow() - finiteNumber(pending.time, 0) > PINCH_ZOOM_MAX_AGE_MS) return
+        const targetScale = finitePositive(pending.targetScale, 0)
+        if (targetScale > 0 && Math.abs(scale - targetScale) > 1e-3) return
         const oldScale = finitePositive(pending.oldScale, 1)
         const focalX = pending.x
         const focalY = pending.y
@@ -1128,6 +1129,7 @@ export class Paginator extends HTMLElement {
         this.#pendingFocal = {
             x: focalX,
             y: focalY,
+            targetScale: null,
             oldScale: finitePositive(this.#viewScale, 1),
             oldPanX: this.#panX,
             oldPanY: this.#panY,
@@ -1290,12 +1292,7 @@ export class Paginator extends HTMLElement {
                 return
             }
             const delta = this.#selectionEdgePanDelta(pointerVisual)
-            if (!delta.dx && !delta.dy) {
-                if (pointerType !== 'touch' && this.#isSelectionPointerAtEdge(pointerVisual)) {
-                    pageTurnIfAllowed(sel)
-                }
-                return
-            }
+            if (!delta.dx && !delta.dy) return
             if (!autoPanNotified) {
                 autoPanNotified = true
                 this.#notifyStageTransformStart()
@@ -1362,7 +1359,15 @@ export class Paginator extends HTMLElement {
             if (win && typeof win.addEventListener === 'function') {
                 add(win, 'pointerup', endPointerSelection)
                 add(win, 'pointercancel', endPointerSelection)
+                add(win, 'blur', endPointerSelection)
             }
+            const ownerDoc = this.ownerDocument
+            const ownerWin = ownerDoc?.defaultView
+            add(ownerDoc, 'pointerup', endPointerSelection, true)
+            add(ownerDoc, 'pointercancel', endPointerSelection, true)
+            add(ownerWin, 'pointerup', endPointerSelection, true)
+            add(ownerWin, 'pointercancel', endPointerSelection, true)
+            add(ownerWin, 'blur', endPointerSelection)
         } catch { /* ignore inaccessible document windows */ }
         add(doc, 'keydown', e => {
             if (e.shiftKey) isKeyboardSelecting = true
@@ -1499,21 +1504,23 @@ export class Paginator extends HTMLElement {
     #scrollScrolledBy(dx, dy) {
         const container = this.#container
         if (!container) return
+        const deltaX = finiteNumber(dx, 0) || 0
+        const deltaY = finiteNumber(dy, 0) || 0
         const beforeLeft = finiteNumber(container.scrollLeft, 0)
         const beforeTop = finiteNumber(container.scrollTop, 0)
         try {
             if (typeof container.scrollBy === 'function') {
-                container.scrollBy(dx, dy)
+                container.scrollBy(deltaX, deltaY)
                 const afterLeft = finiteNumber(container.scrollLeft, beforeLeft)
                 const afterTop = finiteNumber(container.scrollTop, beforeTop)
-                if (Math.abs(afterLeft - (beforeLeft + dx)) <= 1
-                    && Math.abs(afterTop - (beforeTop + dy)) <= 1) {
+                if (Math.abs(afterLeft - (beforeLeft + deltaX)) <= 1
+                    && Math.abs(afterTop - (beforeTop + deltaY)) <= 1) {
                     return
                 }
             }
         } catch { /* fall back to direct scroll offsets */ }
-        container.scrollLeft = beforeLeft + dx
-        container.scrollTop = beforeTop + dy
+        container.scrollLeft = beforeLeft + deltaX
+        container.scrollTop = beforeTop + deltaY
     }
     getStagePan() { return { x: this.#panX, y: this.#panY } }
     
@@ -1605,6 +1612,7 @@ export class Paginator extends HTMLElement {
             this.#pendingFocal = {
                 x: focal.x,
                 y: focal.y,
+                targetScale: finitePositive(zoomPercent / 100, 0),
                 oldScale: finitePositive(this.#viewScale, 1),
                 oldPanX: this.#panX,
                 oldPanY: this.#panY,
@@ -1724,10 +1732,6 @@ export class Paginator extends HTMLElement {
         else if (pointer.y >= height - edgeY) dy = SELECTION_AUTO_PAN_STEP
         return { dx, dy }
     }
-    #isSelectionPointerAtEdge(pointer) {
-        const delta = this.#selectionEdgePanDelta(pointer)
-        return delta.dx !== 0 || delta.dy !== 0
-    }
     #midPoint(touches) {
         const first = touches?.[0]
         const second = touches?.[1]
@@ -1745,6 +1749,11 @@ export class Paginator extends HTMLElement {
         return Math.hypot(a.x - b.x, a.y - b.y)
     }
     #startPinch(touches, sourceDoc = null) {
+        const previous = this.#gesture
+        if (previous?.kind === 'single' && !this.scrolled && this.#touchScrolled) {
+            this.#touchScrolled = false
+            void this.#scrollToPage(this.page, 'snap')
+        }
         this.#lastTap = null
         this.#pendingFocal = null
         const mid = this.#midPoint(touches)
@@ -1977,6 +1986,14 @@ export class Paginator extends HTMLElement {
         }
 
         if (this.scrolled) {
+            if (finitePositive(this.#viewScale, 1) === 1) {
+                // Native scrolling owns single-finger 100% scroll gestures.
+                if (!state.moved
+                    && Math.max(absStartDx, absStartDy) > TAP_MOVE_THRESHOLD) {
+                    state.moved = true
+                }
+                return
+            }
             if (!state.moved) {
                 const visualStartDx = Math.abs(visualPoint.x - finiteNumber(state.startVisualX, visualPoint.x))
                 const visualStartDy = Math.abs(visualPoint.y - finiteNumber(state.startVisualY, visualPoint.y))

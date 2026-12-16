@@ -427,6 +427,97 @@ describe("reflow paginator gesture runtime", () => {
         }
     });
 
+    it("snaps a 100% paged live drag to a valid page before starting a pinch", async () => {
+        const frames = installFrameQueue();
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame, doc } = await loadSection(paginator, 0);
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 3000, 900);
+            await paginator.scrollToAnchor(0);
+            paginator.resetStagePan();
+            frames.clear();
+            const parseTransform = () => {
+                const match = viewElement.style.transform.match(
+                    /translate3d\((-?[\d.]+)px,\s*(-?[\d.]+)/,
+                );
+                return { x: match ? Number(match[1]) : 0, y: match ? Number(match[2]) : 0 };
+            };
+            Object.defineProperty(frame, "getBoundingClientRect", {
+                configurable: true,
+                value: () => {
+                    const { x, y } = parseTransform();
+                    return new DOMRect(x, y, 3000, 900);
+                },
+            });
+            const visualToClient = (x: number, y: number) => {
+                const frameRect = frame.getBoundingClientRect();
+                return { clientX: x - frameRect.left, clientY: y - frameRect.top };
+            };
+            dispatchTouch(doc.body, "touchstart", [visualToClient(200, 100)], undefined, 0);
+            dispatchTouch(doc.body, "touchmove", [visualToClient(150, 100)], undefined, 1000);
+            expect(parseTransform().x).toBeCloseTo(-450, 5);
+
+            // Adding a second finger mid-drag must first snap the live drag
+            // back onto a valid page before entering the pinch gesture.
+            dispatchTouch(
+                doc.body,
+                "touchstart",
+                [visualToClient(150, 100), visualToClient(250, 100)],
+                [visualToClient(250, 100)],
+                1000,
+            );
+            expect(parseTransform().x).toBeCloseTo(-400, 5);
+            expect(paginator.page).toBe(1);
+            dispatchTouch(
+                doc.body,
+                "touchmove",
+                [visualToClient(100, 100), visualToClient(300, 100)],
+                undefined,
+                1500,
+            );
+            frames.step();
+            dispatchTouch(doc.body, "touchend", [], [visualToClient(300, 100)], 1500);
+            expect(parseTransform().x).toBeCloseTo(-400, 5);
+            expect(paginator.page).toBe(1);
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("does not intercept single-finger touch panning in 100% scrolled flow", async () => {
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame, doc } = await loadSection(paginator, 0);
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 400, 1200);
+            paginator.setAttribute("flow", "scrolled");
+            const scrollBy = vi.fn();
+            (container as any).scrollBy = scrollBy;
+            const starts: Event[] = [];
+            paginator.addEventListener("stage-transform-start", (e: Event) => starts.push(e));
+
+            dispatchTouch(doc.body, "touchstart", [touch(200, 100)]);
+            const nativeMove = dispatchTouch(doc.body, "touchmove", [touch(120, 40)]);
+            expect(nativeMove.defaultPrevented).toBe(false);
+            expect(scrollBy).not.toHaveBeenCalled();
+            expect(starts).toHaveLength(0);
+            dispatchTouch(doc.body, "touchend", [], [touch(120, 40)]);
+
+            // At non-100% zoom the manual two-axis pan still owns the gesture.
+            paginator.setAttribute("view-scale", "1.5");
+            dispatchTouch(doc.body, "touchstart", [touch(200, 100)]);
+            const zoomedMove = dispatchTouch(doc.body, "touchmove", [touch(180, 100)]);
+            expect(zoomedMove.defaultPrevented).toBe(true);
+            expect(scrollBy).toHaveBeenCalledWith(30, 0);
+            expect(starts).toHaveLength(1);
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
     it("turns pages only when a zoomed touch drag continues past the pan boundary", async () => {
         const paginator = createOpenPaginator([
             { load: async () => "about:blank" },
@@ -858,6 +949,151 @@ describe("reflow paginator gesture runtime", () => {
         }
     });
 
+    it("rejects stale pending focal when a zoom request is clamped or results in a different scale", async () => {
+        const frames = installFrameQueue();
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame, doc } = await loadSection(paginator, 0);
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 3000, 900);
+            const requests: any[] = [];
+            paginator.addEventListener("view-zoom-request", (e: any) => requests.push(e.detail));
+
+            // Paged 100% pinching down requests 50%, which the app clamps to 100%.
+            dispatchTouch(doc.body, "touchstart", [touch(100, 100), touch(200, 100)]);
+            dispatchTouch(doc.body, "touchmove", [touch(125, 100), touch(175, 100)]);
+            frames.step();
+            expect(requests).toHaveLength(1);
+            expect(requests[0].zoomPercent).toBe(50);
+            paginator.setAttribute("view-scale", "2");
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+            dispatchTouch(doc.body, "touchend", [], []);
+
+            // If the clamp is applied at the current scale before a later
+            // scale change, no focal pan is carried into that later change.
+            paginator.setAttribute("view-scale", "1");
+            frames.clear();
+            requests.length = 0;
+            dispatchTouch(doc.body, "touchstart", [touch(100, 100), touch(200, 100)]);
+            dispatchTouch(doc.body, "touchmove", [touch(125, 100), touch(175, 100)]);
+            frames.step();
+            expect(requests).toHaveLength(1);
+            paginator.setAttribute("view-scale", "1");
+            paginator.setAttribute("view-scale", "2");
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("stops selection edge auto-pan on missed release, blur, destroy, and section detach", async () => {
+        const frames = installFrameQueue();
+        const paginator = createOpenPaginator([
+            { load: async () => "about:blank" },
+            { load: async () => "about:blank" },
+        ]);
+        try {
+            const { frame, doc } = await loadSection(paginator, 0, {
+                beforeLoad: (d) => {
+                    d.body.innerHTML = "<p>Select me please</p>";
+                },
+            });
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 3000, 900);
+            paginator.setAttribute("view-scale", "1.5");
+            paginator.setStagePan(100, 100);
+            selectParagraph(doc);
+            frames.clear();
+
+            const startEdgePan = () => {
+                dispatchPointer(doc.body, "pointerdown", {
+                    clientX: 200,
+                    clientY: 200,
+                    pointerId: 21,
+                });
+                dispatchPointer(doc.body, "pointermove", {
+                    clientX: 350,
+                    clientY: 500,
+                    pointerId: 21,
+                });
+                doc.dispatchEvent(new Event("selectionchange"));
+                expect(frames.pending()).toBe(1);
+            };
+
+            // Released outside the iframe on the owner document.
+            startEdgePan();
+            frames.step();
+            expect(paginator.getStagePan()).toEqual({ x: 124, y: 124 });
+            document.dispatchEvent(new Event("pointerup"));
+            expect(frames.pending()).toBe(0);
+            const afterMissedRelease = paginator.getStagePan();
+            frames.step();
+            expect(paginator.getStagePan()).toEqual(afterMissedRelease);
+
+            // Lost window focus stops the continuous loop as well.
+            startEdgePan();
+            window.dispatchEvent(new Event("blur"));
+            expect(frames.pending()).toBe(0);
+
+            // Destroy cancels a pending auto-pan frame.
+            startEdgePan();
+            paginator.destroy();
+            expect(frames.pending()).toBe(0);
+            const afterDestroy = paginator.getStagePan();
+            frames.step();
+            expect(paginator.getStagePan()).toEqual(afterDestroy);
+        } finally {
+            destroyPaginator(paginator);
+        }
+
+        // Replacing the section detaches the old selection listeners/frame.
+        const detaching = createOpenPaginator([
+            { load: async () => "about:blank" },
+            { load: async () => "about:blank" },
+        ]);
+        try {
+            const first = await loadSection(detaching, 0, {
+                beforeLoad: (d) => {
+                    d.body.innerHTML = "<p>Select me please</p>";
+                },
+            });
+            const refs = stageElements(first.frame);
+            mockContainerGeometry(refs.container, 400, 600);
+            mockViewGeometry(refs.viewElement, 3000, 900);
+            detaching.setAttribute("view-scale", "1.5");
+            detaching.setStagePan(100, 100);
+            selectParagraph(first.doc);
+            frames.clear();
+            dispatchPointer(first.doc.body, "pointerdown", {
+                clientX: 200,
+                clientY: 200,
+                pointerId: 22,
+            });
+            dispatchPointer(first.doc.body, "pointermove", {
+                clientX: 350,
+                clientY: 500,
+                pointerId: 22,
+            });
+            first.doc.dispatchEvent(new Event("selectionchange"));
+            expect(frames.pending()).toBe(1);
+            const cancelCount = frames.caf.mock.calls.length;
+            const second = await loadSection(detaching, 1, { previousFrame: first.frame });
+            expect(frames.caf.mock.calls.length).toBeGreaterThan(cancelCount);
+            // Ignore any frame scheduled by the new section's own load/scroll.
+            frames.clear();
+            const panAtDetach = detaching.getStagePan();
+            frames.step();
+            expect(detaching.getStagePan()).toEqual(panAtDetach);
+            first.doc.dispatchEvent(new Event("selectionchange"));
+            expect(frames.pending()).toBe(0);
+            expect(second.frame).toBeTruthy();
+        } finally {
+            destroyPaginator(detaching);
+        }
+    });
+
     it("uses existing page-turn behavior for mouse/pen selection drags stopped at the pan boundary", async () => {
         for (const pointerType of ["mouse", "pen"] as const) {
             const frames = installFrameQueue();
@@ -905,6 +1141,52 @@ describe("reflow paginator gesture runtime", () => {
             } finally {
                 destroyPaginator(paginator);
             }
+        }
+    });
+
+    it("turns pages at pan boundaries for RTL horizontal and vertical writing", async () => {
+        const rtl = createOpenPaginator([{ load: async () => "about:blank" }]);
+        const vertical = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const rtlLoaded = await loadSection(rtl, 0, {
+                beforeLoad: (d) => { d.body.dir = "rtl"; },
+            });
+            const rtlRefs = stageElements(rtlLoaded.frame);
+            mockContainerGeometry(rtlRefs.container, 400, 600);
+            mockViewGeometry(rtlRefs.viewElement, 3000, 900);
+            rtl.setAttribute("view-scale", "1.5");
+            await rtl.scrollToAnchor(0);
+            rtl.resetStagePan();
+            const rtlStartPage = rtl.page;
+            dispatchTouch(rtl, "touchstart", [touch(100, 100)], undefined, 0);
+            for (const x of [150, 200, 250]) {
+                dispatchTouch(rtl, "touchmove", [touch(x, 100)], undefined, 100);
+            }
+            dispatchTouch(rtl, "touchend", [], [touch(250, 100)], 100);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(rtl.page).toBeGreaterThan(rtlStartPage);
+
+            const verticalLoaded = await loadSection(vertical, 0, {
+                beforeLoad: (d) => { d.body.style.writingMode = "vertical-rl"; },
+            });
+            const verticalRefs = stageElements(verticalLoaded.frame);
+            mockContainerGeometry(verticalRefs.container, 400, 600);
+            mockViewGeometry(verticalRefs.viewElement, 1200, 4500);
+            vertical.setAttribute("view-scale", "1.5");
+            await vertical.scrollToAnchor(0);
+            vertical.resetStagePan();
+            vertical.setStagePan(0, 300);
+            const verticalStartPage = vertical.page;
+            dispatchTouch(vertical, "touchstart", [touch(200, 400)], undefined, 0);
+            for (const y of [340, 280, 190]) {
+                dispatchTouch(vertical, "touchmove", [touch(200, y)], undefined, 100);
+            }
+            dispatchTouch(vertical, "touchend", [], [touch(200, 190)], 100);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(vertical.page).toBeGreaterThan(verticalStartPage);
+        } finally {
+            destroyPaginator(rtl);
+            destroyPaginator(vertical);
         }
     });
 
@@ -1215,6 +1497,142 @@ describe("foliate engine and viewport gesture integration", () => {
             });
             expect(engine.setZoomFocalPoint).not.toHaveBeenCalled();
             expect(fixedContainer).toBeTruthy();
+        } finally {
+            if (root) act(() => root?.unmount());
+            host?.remove();
+        }
+    });
+
+    it("cancels outer pinch frames on touchcancel and effect cleanup and clears outer double-tap state on tool change", () => {
+        let root: Root | null = null;
+        let host: HTMLDivElement | null = null;
+        try {
+            (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+            host = document.createElement("div");
+            document.body.append(host);
+            root = createRoot(host);
+            const engine = {
+                setZoomFocalPoint: vi.fn(),
+                setInkDrawing: vi.fn(),
+                getSectionFractions: vi.fn(() => []),
+                getMediaOverlay: vi.fn(() => null),
+                startMediaOverlay: vi.fn(async () => undefined),
+            };
+            const hookResult = {
+                containerRef: { current: null },
+                isLoading: false,
+                isInitialized: false,
+                error: null,
+                open: vi.fn(async () => undefined),
+                close: vi.fn(),
+                next: vi.fn(async () => undefined),
+                prev: vi.fn(async () => undefined),
+                goTo: vi.fn(async () => undefined),
+                goToAnnotation: vi.fn(async () => undefined),
+                goToInkAnnotation: vi.fn(async () => undefined),
+                goToFraction: vi.fn(),
+                goBack: vi.fn(),
+                goForward: vi.fn(),
+                panBy: vi.fn(),
+                canGoBack: false,
+                canGoForward: false,
+                search: vi.fn(),
+                clearSearch: vi.fn(),
+                getEngine: () => engine,
+                setLayout: vi.fn(),
+                setFlow: vi.fn(),
+                setZoom: vi.fn(),
+                setMargins: vi.fn(),
+                applyTheme: vi.fn(),
+                addHighlight: vi.fn(),
+                addAnnotation: vi.fn(),
+                removeHighlight: vi.fn(),
+                addInkAnnotation: vi.fn(async () => undefined),
+                removeInkAnnotation: vi.fn(async () => undefined),
+                updateInkAnnotation: vi.fn(async () => undefined),
+                loadAnnotations: vi.fn(async () => undefined),
+                clearSelection: vi.fn(),
+                getSelection: vi.fn(() => null),
+                getVisibleTextForTts: vi.fn(() => null),
+                getAllSectionsForAudio: vi.fn(async () => []),
+                getNextPageTextForTts: vi.fn(() => null),
+            };
+            hookMocks.useDocumentReader.mockReset();
+            hookMocks.useDocumentReader.mockImplementation(() => hookResult);
+            const onZoomGestureChange = vi.fn();
+            const settings = useSettingsStore.getState().settings.readerSettings;
+            const render = (inkTool: "none" | "pen" | "eraser") => {
+                act(() => {
+                    root?.render(
+                        <ReaderViewport
+                            file={null}
+                            settings={settings}
+                            inkTool={inkTool}
+                            onZoomGestureChange={onZoomGestureChange}
+                        />,
+                    );
+                });
+            };
+            render("none");
+            const container = host!.querySelector(".reader-viewport") as HTMLElement;
+            expect(container).not.toBeNull();
+            const frames = installFrameQueue();
+            const startPinch = () => {
+                dispatchTouch(container, "touchstart", [touch(100, 100), touch(200, 100)]);
+                dispatchTouch(container, "touchmove", [touch(50, 100), touch(250, 100)]);
+            };
+
+            act(() => { startPinch(); });
+            expect(frames.pending()).toBe(1);
+            act(() => { dispatchTouch(container, "touchcancel", [], []); });
+            expect(frames.pending()).toBe(0);
+            frames.step();
+            expect(onZoomGestureChange).not.toHaveBeenCalled();
+
+            // A new pinch can schedule after the canceled frame.
+            act(() => { startPinch(); });
+            expect(frames.pending()).toBe(1);
+            frames.step();
+            expect(onZoomGestureChange).toHaveBeenCalledTimes(1);
+            expect(onZoomGestureChange.mock.calls[0][0]).toBe(200);
+            onZoomGestureChange.mockClear();
+
+            // Rerendering on an inkTool change runs cleanup and cancels the
+            // pending frame instead of leaving its ref non-null.
+            act(() => { dispatchTouch(container, "touchcancel", [], []); });
+            act(() => { startPinch(); });
+            expect(frames.pending()).toBe(1);
+            render("pen");
+            expect(frames.pending()).toBe(0);
+            frames.step();
+            expect(onZoomGestureChange).not.toHaveBeenCalled();
+
+            // A pen-mode tap must not combine with the first normal-mode tap
+            // after switching tools.
+            act(() => {
+                const tap = touch(150, 100);
+                dispatchTouch(container, "touchstart", [tap]);
+                dispatchTouch(container, "touchend", [], [tap]);
+            });
+            render("none");
+            act(() => {
+                const tap = touch(150, 100);
+                dispatchTouch(container, "touchstart", [tap]);
+                dispatchTouch(container, "touchend", [], [tap]);
+            });
+            expect(frames.pending()).toBe(0);
+            frames.step();
+            expect(onZoomGestureChange).not.toHaveBeenCalled();
+
+            // The next tap is a genuine double-tap in normal mode.
+            act(() => {
+                const tap = touch(150, 100);
+                dispatchTouch(container, "touchstart", [tap]);
+                dispatchTouch(container, "touchend", [], [tap]);
+            });
+            expect(frames.pending()).toBe(1);
+            frames.step();
+            expect(onZoomGestureChange).toHaveBeenCalledTimes(1);
         } finally {
             if (root) act(() => root?.unmount());
             host?.remove();

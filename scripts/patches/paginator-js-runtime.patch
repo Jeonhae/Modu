@@ -481,7 +481,7 @@
      #header
      #footer
      #view
-@@ -438,9 +511,9 @@
+@@ -438,17 +511,36 @@
      #rtl = false
      #margin = 0
      #index = -1
@@ -493,8 +493,9 @@
      #styles
      #styleMap = new WeakMap()
      #mediaQuery = matchMedia('(prefers-color-scheme: dark)')
-@@ -449,6 +522,26 @@
-     #touchState
+     #mediaQueryListener
+     #scrollBounds
+-    #touchState
      #touchScrolled
      #lastVisibleRange
 +    #viewScale = 1
@@ -520,7 +521,7 @@
      constructor() {
          super()
          this.#root.innerHTML = `<style>
-@@ -499,19 +592,80 @@
+@@ -499,19 +591,80 @@
                  }
              }
          }
@@ -603,7 +604,7 @@
          }
          #header {
              grid-column: 3 / 4;
-@@ -544,7 +698,7 @@
+@@ -544,7 +697,7 @@
          <div id="top">
              <div id="background" part="filter"></div>
              <div id="header"></div>
@@ -612,7 +613,7 @@
              <div id="footer"></div>
          </div>
          `
-@@ -552,8 +706,16 @@
+@@ -552,8 +705,16 @@
          this.#top = this.#root.getElementById('top')
          this.#background = this.#root.getElementById('background')
          this.#container = this.#root.getElementById('container')
@@ -629,7 +630,7 @@
  
          this.#observer.observe(this.#container)
          this.#container.addEventListener('scroll', () => this.dispatchEvent(new Event('scroll')))
-@@ -565,13 +727,15 @@
+@@ -565,13 +726,15 @@
          }, 250))
  
          const opts = { passive: false }
@@ -652,7 +653,7 @@
          })
  
          this.addEventListener('relocate', ({ detail }) => {
-@@ -583,40 +747,10 @@
+@@ -583,40 +746,10 @@
                  else setSelectionTo(this.#anchor, -1)
              }
          })
@@ -697,7 +698,7 @@
          })
  
          this.#mediaQueryListener = () => {
-@@ -637,10 +771,19 @@
+@@ -637,10 +770,19 @@
                  this.#top.style.setProperty('--_' + name, value)
                  break
              case 'max-inline-size':
@@ -718,7 +719,7 @@
          }
      }
      open(book) {
-@@ -650,29 +793,66 @@
+@@ -650,29 +792,66 @@
              if (detail.type !== 'text/css') return
              const w = innerWidth
              const h = innerHeight
@@ -798,7 +799,7 @@
          return this.#view
      }
      #beforeRender({ vertical, rtl, background }) {
-@@ -680,42 +860,28 @@
+@@ -680,42 +859,28 @@
          this.#rtl = rtl
          this.#top.classList.toggle('vertical', vertical)
  
@@ -854,7 +855,7 @@
              this.setAttribute('dir', vertical ? 'rtl' : 'ltr')
              this.#top.style.padding = '0'
              const columnWidth = maxInlineSize
-@@ -725,15 +891,15 @@
+@@ -725,15 +890,15 @@
              this.#header.replaceChildren()
              this.#footer.replaceChildren()
  
@@ -874,7 +875,7 @@
              : divisor
          const marginalStyle = {
              gridTemplateColumns: `repeat(${marginalDivisor}, 1fr)`,
-@@ -749,10 +915,31 @@
+@@ -749,10 +914,31 @@
          this.#header.replaceChildren(...heads)
          this.#footer.replaceChildren(...feet)
  
@@ -907,7 +908,7 @@
          this.#view.render(this.#beforeRender({
              vertical: this.#vertical,
              rtl: this.#rtl,
-@@ -773,33 +960,601 @@
+@@ -773,33 +959,609 @@
              : scrolled ? 'height' : 'width'
      }
      get size() {
@@ -1033,6 +1034,8 @@
 +    #applyPendingFocal(pending, scale) {
 +        if (!pending || !Number.isFinite(pending.x) || !Number.isFinite(pending.y)) return
 +        if (gestureNow() - finiteNumber(pending.time, 0) > PINCH_ZOOM_MAX_AGE_MS) return
++        const targetScale = finitePositive(pending.targetScale, 0)
++        if (targetScale > 0 && Math.abs(scale - targetScale) > 1e-3) return
 +        const oldScale = finitePositive(pending.oldScale, 1)
 +        const focalX = pending.x
 +        const focalY = pending.y
@@ -1084,6 +1087,7 @@
 +        this.#pendingFocal = {
 +            x: focalX,
 +            y: focalY,
++            targetScale: null,
 +            oldScale: finitePositive(this.#viewScale, 1),
 +            oldPanX: this.#panX,
 +            oldPanY: this.#panY,
@@ -1246,12 +1250,7 @@
 +                return
 +            }
 +            const delta = this.#selectionEdgePanDelta(pointerVisual)
-+            if (!delta.dx && !delta.dy) {
-+                if (pointerType !== 'touch' && this.#isSelectionPointerAtEdge(pointerVisual)) {
-+                    pageTurnIfAllowed(sel)
-+                }
-+                return
-+            }
++            if (!delta.dx && !delta.dy) return
 +            if (!autoPanNotified) {
 +                autoPanNotified = true
 +                this.#notifyStageTransformStart()
@@ -1318,7 +1317,15 @@
 +            if (win && typeof win.addEventListener === 'function') {
 +                add(win, 'pointerup', endPointerSelection)
 +                add(win, 'pointercancel', endPointerSelection)
++                add(win, 'blur', endPointerSelection)
 +            }
++            const ownerDoc = this.ownerDocument
++            const ownerWin = ownerDoc?.defaultView
++            add(ownerDoc, 'pointerup', endPointerSelection, true)
++            add(ownerDoc, 'pointercancel', endPointerSelection, true)
++            add(ownerWin, 'pointerup', endPointerSelection, true)
++            add(ownerWin, 'pointercancel', endPointerSelection, true)
++            add(ownerWin, 'blur', endPointerSelection)
 +        } catch { /* ignore inaccessible document windows */ }
 +        add(doc, 'keydown', e => {
 +            if (e.shiftKey) isKeyboardSelecting = true
@@ -1455,21 +1462,23 @@
 +    #scrollScrolledBy(dx, dy) {
 +        const container = this.#container
 +        if (!container) return
++        const deltaX = finiteNumber(dx, 0) || 0
++        const deltaY = finiteNumber(dy, 0) || 0
 +        const beforeLeft = finiteNumber(container.scrollLeft, 0)
 +        const beforeTop = finiteNumber(container.scrollTop, 0)
 +        try {
 +            if (typeof container.scrollBy === 'function') {
-+                container.scrollBy(dx, dy)
++                container.scrollBy(deltaX, deltaY)
 +                const afterLeft = finiteNumber(container.scrollLeft, beforeLeft)
 +                const afterTop = finiteNumber(container.scrollTop, beforeTop)
-+                if (Math.abs(afterLeft - (beforeLeft + dx)) <= 1
-+                    && Math.abs(afterTop - (beforeTop + dy)) <= 1) {
++                if (Math.abs(afterLeft - (beforeLeft + deltaX)) <= 1
++                    && Math.abs(afterTop - (beforeTop + deltaY)) <= 1) {
 +                    return
 +                }
 +            }
 +        } catch { /* fall back to direct scroll offsets */ }
-+        container.scrollLeft = beforeLeft + dx
-+        container.scrollTop = beforeTop + dy
++        container.scrollLeft = beforeLeft + deltaX
++        container.scrollTop = beforeTop + deltaY
 +    }
 +    getStagePan() { return { x: this.#panX, y: this.#panY } }
 +    
@@ -1520,7 +1529,7 @@
      }
      snap(vx, vy) {
          const velocity = this.#vertical ? vy : vx
-@@ -814,55 +1569,619 @@
+@@ -814,55 +1576,629 @@
  
          this.#scrollToPage(page, 'snap').then(() => {
              const dir = page <= 0 ? -1 : page >= pages - 1 ? 1 : null
@@ -1564,6 +1573,7 @@
 +            this.#pendingFocal = {
 +                x: focal.x,
 +                y: focal.y,
++                targetScale: finitePositive(zoomPercent / 100, 0),
 +                oldScale: finitePositive(this.#viewScale, 1),
 +                oldPanX: this.#panX,
 +                oldPanY: this.#panY,
@@ -1683,10 +1693,6 @@
 +        else if (pointer.y >= height - edgeY) dy = SELECTION_AUTO_PAN_STEP
 +        return { dx, dy }
 +    }
-+    #isSelectionPointerAtEdge(pointer) {
-+        const delta = this.#selectionEdgePanDelta(pointer)
-+        return delta.dx !== 0 || delta.dy !== 0
-+    }
 +    #midPoint(touches) {
 +        const first = touches?.[0]
 +        const second = touches?.[1]
@@ -1704,6 +1710,11 @@
 +        return Math.hypot(a.x - b.x, a.y - b.y)
 +    }
 +    #startPinch(touches, sourceDoc = null) {
++        const previous = this.#gesture
++        if (previous?.kind === 'single' && !this.scrolled && this.#touchScrolled) {
++            this.#touchScrolled = false
++            void this.#scrollToPage(this.page, 'snap')
++        }
 +        this.#lastTap = null
 +        this.#pendingFocal = null
 +        const mid = this.#midPoint(touches)
@@ -1951,6 +1962,14 @@
 +        }
 +
 +        if (this.scrolled) {
++            if (finitePositive(this.#viewScale, 1) === 1) {
++                // Native scrolling owns single-finger 100% scroll gestures.
++                if (!state.moved
++                    && Math.max(absStartDx, absStartDy) > TAP_MOVE_THRESHOLD) {
++                    state.moved = true
++                }
++                return
++            }
 +            if (!state.moved) {
 +                const visualStartDx = Math.abs(visualPoint.x - finiteNumber(state.startVisualX, visualPoint.x))
 +                const visualStartDy = Math.abs(visualPoint.y - finiteNumber(state.startVisualY, visualPoint.y))
@@ -2170,7 +2189,7 @@
      #getRectMapper() {
          if (this.scrolled) {
              const size = this.viewSize
-@@ -880,96 +2199,161 @@
+@@ -880,96 +2216,161 @@
                  ? ({ top, bottom }) => ({ left: top, right: bottom })
                  : f => f
      }
@@ -2377,7 +2396,7 @@
          this.#index = index
          const hasFocus = this.#view?.document?.hasFocus()
          if (src) {
-@@ -979,6 +2363,18 @@
+@@ -979,6 +2380,18 @@
                      const $styleBefore = doc.createElement('style')
                      doc.head.prepend($styleBefore)
                      const $style = doc.createElement('style')
@@ -2396,7 +2415,7 @@
                      doc.head.append($style)
                      this.#styleMap.set(doc, [$styleBefore, $style])
                  }
-@@ -994,15 +2390,35 @@
+@@ -994,15 +2407,35 @@
              }))
              this.#view = view
          }
@@ -2436,7 +2455,7 @@
          else {
              const oldIndex = this.#index
              const onLoad = detail => {
-@@ -1011,18 +2427,26 @@
+@@ -1011,18 +2444,26 @@
                  this.dispatchEvent(new CustomEvent('load', { detail }))
              }
              await this.#display(Promise.resolve(this.sections[index].load())
@@ -2466,7 +2485,7 @@
      }
      #scrollPrev(distance) {
          if (!this.#view) return true
-@@ -1060,14 +2484,24 @@
+@@ -1060,14 +2501,24 @@
      async #turnPage(dir, distance) {
          if (this.#locked) return
          this.#locked = true
@@ -2499,7 +2518,7 @@
      }
      prev(distance) {
          return this.#turnPage(-1, distance)
-@@ -1108,21 +2542,32 @@
+@@ -1108,21 +2559,32 @@
              $style.textContent = style
          } else $style.textContent = styles
  

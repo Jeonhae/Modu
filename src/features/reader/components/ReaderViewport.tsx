@@ -294,9 +294,11 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
             if (navTimeoutRef.current) {
                 clearTimeout(navTimeoutRef.current);
             }
-            if (pinchAnimationFrameRef.current) {
+            if (pinchAnimationFrameRef.current !== null) {
                 cancelAnimationFrame(pinchAnimationFrameRef.current);
+                pinchAnimationFrameRef.current = null;
             }
+            pendingPinchZoomRef.current = null;
         };
         
     }, []);
@@ -307,6 +309,10 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
             previousNonDefaultZoomRef.current = settings.zoom;
         }
     }, [settings.zoom]);
+
+    useEffect(() => {
+        lastTapRef.current = null;
+    }, [inkTool]);
 
     useEffect(() => {
         if (!file || !isInitialized) {
@@ -466,6 +472,16 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
             return target.closest('foliate-view, foliate-paginator') !== null;
         };
         let pendingPinchFocal: { x: number; y: number } | null = null;
+        let pinchGeneration = 0;
+        const cancelPendingPinchZoom = () => {
+            pinchGeneration += 1;
+            if (pinchAnimationFrameRef.current !== null) {
+                cancelAnimationFrame(pinchAnimationFrameRef.current);
+                pinchAnimationFrameRef.current = null;
+            }
+            pendingPinchZoomRef.current = null;
+            pendingPinchFocal = null;
+        };
 
         const emitZoom = (nextZoom: number, focal?: { x: number; y: number }) => {
             const clampedZoom = clampZoom(Math.round(nextZoom));
@@ -474,7 +490,9 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
             if (pinchAnimationFrameRef.current !== null) {
                 return;
             }
-            pinchAnimationFrameRef.current = requestAnimationFrame(() => {
+            const generation = pinchGeneration;
+            const frameId = requestAnimationFrame(() => {
+                if (generation !== pinchGeneration) return;
                 pinchAnimationFrameRef.current = null;
                 const pendingZoom = pendingPinchZoomRef.current;
                 pendingPinchZoomRef.current = null;
@@ -491,6 +509,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
                 }
                 onZoomGestureChange?.(pendingZoom, focalPoint ?? undefined);
             });
+            pinchAnimationFrameRef.current = frameId;
         };
 
         const handleTouchStart = (e: TouchEvent) => {
@@ -632,7 +651,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
             pinchStartDistanceRef.current = 0;
             suppressSwipeRef.current = false;
             lastTapRef.current = null;
-            pendingPinchFocal = null;
+            cancelPendingPinchZoom();
         };
 
         const seenEvents = new WeakSet<Event>();
@@ -658,6 +677,10 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         }
         
         return () => {
+            cancelPendingPinchZoom();
+            pinchActiveRef.current = false;
+            pinchStartDistanceRef.current = 0;
+            suppressSwipeRef.current = false;
             for (const target of listenerTargets) {
                 target.removeEventListener('touchstart', guardedStart);
                 target.removeEventListener('touchmove', guardedMove);
