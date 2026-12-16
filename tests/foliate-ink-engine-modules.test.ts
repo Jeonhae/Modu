@@ -379,6 +379,7 @@ describe("FoliateInkInteractionController extracted state", () => {
         const { doc, paragraph } = makeSectionDoc();
         doc.documentElement.style.setProperty("touch-action", "pan-y");
         doc.body.style.setProperty("user-select", "text");
+        paragraph.style.fontSize = "18px";
         const mock = makeOverlayerMock();
         const contents = [{ index: 0, doc, overlayer: mock.overlayer }];
         const view = {
@@ -391,6 +392,7 @@ describe("FoliateInkInteractionController extracted state", () => {
             findContent: (sectionIndex: number, targetDoc?: Document | null) =>
                 contents.find((content) => content.index === sectionIndex && (!targetDoc || content.doc === targetDoc)),
             getAnchorCache: () => ({ generation: 0, clear: vi.fn() }),
+            getV2MeasurementCache: () => new ReflowV2MeasurementCache(),
             addLocalStroke: vi.fn(),
             removeLocalStroke: vi.fn(),
             getAnnotations: () => [],
@@ -429,14 +431,14 @@ describe("FoliateInkInteractionController extracted state", () => {
             color: "red",
         });
         expect(annotation.ink).toMatchObject({
-            version: 1,
+            version: 2,
             kind: "reflow",
             color: "red",
             widthLevel: 2,
             sectionIndex: 0,
             points: [
-                { kind: "block", locator: "block-cfi", dx: 10, dy: 20 },
-                { kind: "block", locator: "block-cfi", dx: 50, dy: 20 },
+                { kind: "block", locator: "block-cfi", dxEm: 0.55556, dyEm: 1.11111 },
+                { kind: "block", locator: "block-cfi", dxEm: 2.77778, dyEm: 1.11111 },
             ],
         });
         expect(seed).toEqual({

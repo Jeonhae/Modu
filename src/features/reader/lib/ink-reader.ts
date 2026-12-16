@@ -1,4 +1,4 @@
-import { isInkAnnotation } from "../../../core/lib/ink-annotation";
+import { isInkAnnotation, isSupportedInkPayload } from "../../../core/lib/ink-annotation";
 import { getInkLocationTarget } from "../../../core/lib/ink-navigation";
 import type { Annotation } from "../../../core/types";
 import type { InkHistoryOperation } from "../hooks/useReaderAnnotationController";
@@ -17,12 +17,9 @@ export interface ReflowInkChapterContext {
 }
 
 function getReflowInkSectionIndex(annotation: Annotation): number | null {
-    const ink = annotation.ink as unknown as Record<string, unknown> | undefined;
-    if (!ink || ink.version !== 1 || ink.kind !== "reflow") return null;
-    const sectionIndex = ink.sectionIndex;
-    return typeof sectionIndex === "number" && Number.isInteger(sectionIndex) && sectionIndex >= 0
-        ? sectionIndex
-        : null;
+    const ink = annotation.ink;
+    if (!ink || !isSupportedInkPayload(ink) || ink.kind !== "reflow") return null;
+    return ink.sectionIndex;
 }
 
 /**

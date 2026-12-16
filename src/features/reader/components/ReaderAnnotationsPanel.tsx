@@ -14,6 +14,7 @@ import {
     getAnnotationPageNumber,
     getInkColor,
     isInkAnnotation,
+    isSupportedInkPayload,
     isTextAnnotation,
 } from "../../../core/lib/ink-annotation";
 import type { Annotation, HighlightColor } from "../../../core/types";
@@ -45,14 +46,7 @@ export function getInkRowLocation(annotation: Annotation): string {
         return `Page ${pageNumber}`;
     }
     const ink = annotation.ink;
-    if (
-        ink
-        && ink.version === 1
-        && ink.kind === "reflow"
-        && typeof ink.sectionIndex === "number"
-        && Number.isInteger(ink.sectionIndex)
-        && ink.sectionIndex >= 0
-    ) {
+    if (ink && isSupportedInkPayload(ink) && ink.kind === "reflow") {
         return `Section ${ink.sectionIndex + 1}`;
     }
     return "Ink";

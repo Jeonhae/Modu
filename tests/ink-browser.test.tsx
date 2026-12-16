@@ -26,7 +26,7 @@ import type { InkEngineHandle } from "../src/features/reader/lib/ink-reader";
 import { getHighlightSolidColor } from "../src/core/lib/design-tokens";
 import { INK_PLACEHOLDER_TEXT } from "../src/core/lib/ink-annotation";
 import { useLibraryStore } from "../src/core/store";
-import type { Annotation, InkPointAnchor, InkReflowPayload } from "../src/core/types";
+import type { Annotation, InkPointAnchor, InkReflowPayload, InkReflowPayloadV2 } from "../src/core/types";
 
 interface RectInit {
     left: number;
@@ -329,17 +329,17 @@ describe("reflowable pen drawing", () => {
         });
         expect(annotation.id).toBeTruthy();
         expect(annotation.createdAt).toBeInstanceOf(Date);
-        const ink = annotation.ink as InkReflowPayload;
+        const ink = annotation.ink as InkReflowPayloadV2;
         expect(ink).toMatchObject({
-            version: 1,
+            version: 2,
             kind: "reflow",
             color: "red",
             widthLevel: 3,
             sectionIndex: 0,
         });
         expect(ink.points).toEqual([
-            { kind: "block", locator: "epubcfi(/6/2!/4/2)", dx: 10, dy: 20 },
-            { kind: "block", locator: "epubcfi(/6/2!/4/2)", dx: 50, dy: 20 },
+            { kind: "block", locator: "epubcfi(/6/2!/4/2)", dxEm: 0.55556, dyEm: 1.11111 },
+            { kind: "block", locator: "epubcfi(/6/2!/4/2)", dxEm: 2.77778, dyEm: 1.11111 },
         ]);
         expect(mock.removeInk).toHaveBeenCalledWith(INK_PREVIEW_KEY);
         expect(mock.strokes.has(INK_PREVIEW_KEY)).toBe(false);
@@ -485,10 +485,10 @@ describe("reflowable pen drawing", () => {
         dispatchPointer(section.doc, "pointermove", { clientX: 50, clientY: 10, pointerId: 1, buttons: 1 });
         dispatchPointer(section.doc, "pointerup", { clientX: 50, clientY: 10, pointerId: 1, buttons: 0 });
         expect(onAdd).toHaveBeenCalledTimes(1);
-        const ink = onAdd.mock.calls[0][0].ink as InkReflowPayload;
+        const ink = onAdd.mock.calls[0][0].ink as InkReflowPayloadV2;
         expect(ink.points).toEqual([
-            { kind: "block", locator: "epubcfi(/6/2!/4/2)", dx: 10, dy: 10 },
-            { kind: "block", locator: "epubcfi(/6/2!/4/2)", dx: 50, dy: 10 },
+            { kind: "block", locator: "epubcfi(/6/2!/4/2)", dxEm: 0.55556, dyEm: 0.55556 },
+            { kind: "block", locator: "epubcfi(/6/2!/4/2)", dxEm: 2.77778, dyEm: 0.55556 },
         ]);
         expect(engine.getInkAnnotations().map((annotation) => annotation.id)).toHaveLength(1);
     });
@@ -825,7 +825,7 @@ describe("reflowable ink history, RSS and browser behavior", () => {
         const annotationId = added[0].id;
         expect(added[0].bookId).toBe("book-1");
         expect(added[0].selectedText).toBe(INK_PLACEHOLDER_TEXT);
-        expect(added[0].ink).toMatchObject({ version: 1, kind: "reflow", sectionIndex: 0 });
+        expect(added[0].ink).toMatchObject({ version: 2, kind: "reflow", sectionIndex: 0 });
         expect(engine.getInkAnnotations().map((entry) => entry.id)).toEqual([annotationId]);
         expect(mock.strokes.has(annotationId)).toBe(true);
 
@@ -880,7 +880,7 @@ describe("reflowable ink history, RSS and browser behavior", () => {
         const stored = useLibraryStore.getState().annotations;
         expect(stored).toHaveLength(1);
         const annotation = stored[0];
-        expect((annotation.ink as InkReflowPayload).points[0]).toMatchObject({
+        expect((annotation.ink as InkReflowPayloadV2).points[0]).toMatchObject({
             kind: "block",
             locator: "unresolved-block-cfi",
         });
@@ -972,7 +972,7 @@ describe("reflowable ink history, RSS and browser behavior", () => {
         expect(annotation.bookId).toBe("rss:article-1");
         expect(annotation.location).toBe("epubcfi(/6/2!/4/2)");
         expect(annotation.ink).toMatchObject({
-            version: 1,
+            version: 2,
             kind: "reflow",
             color: "green",
             widthLevel: 1,
@@ -986,7 +986,7 @@ describe("reflowable ink history, RSS and browser behavior", () => {
         await reopened.engine.loadAnnotations([annotation]);
         expect(reopened.mock.addInk).toHaveBeenCalledWith(
             annotation.id,
-            [{ x: 10, y: 20 }, { x: 60, y: 20 }],
+            [{ x: 10.00008, y: 19.99998 }, { x: 59.99994, y: 19.99998 }],
             getHighlightSolidColor("green"),
             1.5,
         );

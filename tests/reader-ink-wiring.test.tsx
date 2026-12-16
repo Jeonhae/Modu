@@ -129,6 +129,74 @@ describe("reader reflow ink mutation and shortcut helpers", () => {
         });
     });
 
+    it("enriches v2 reflow ink chapter metadata while leaving unknown/malformed payloads untouched", () => {
+        const v2: Annotation = {
+            ...annotation,
+            id: "ink-v2",
+            ink: {
+                version: 2,
+                kind: "reflow",
+                color: "blue",
+                widthLevel: 2,
+                sectionIndex: 2,
+                points: [
+                    { kind: "block", locator: "block-cfi", dxEm: 0.5, dyEm: 0.25 },
+                    { kind: "block", locator: "block-cfi", dxEm: 1.5, dyEm: 0.25 },
+                ],
+            },
+        };
+        const enrichedV2 = enrichReflowInkAnnotation(v2, {
+            chapterTitle: "Chapter 5",
+            chapterIndex: 4,
+        });
+        expect(enrichedV2).toMatchObject({
+            id: "ink-v2",
+            chapterTitle: "Chapter 5",
+            chapterIndex: 4,
+        });
+        expect(enrichedV2.ink).toEqual(v2.ink);
+
+        const enrichedV1 = enrichReflowInkAnnotation(annotation, {
+            chapterTitle: "Chapter 4",
+            chapterIndex: 3,
+        });
+        expect(enrichedV1).toMatchObject({
+            id: "ink-1",
+            chapterTitle: "Chapter 4",
+            chapterIndex: 3,
+        });
+
+        const v2SectionFallback = enrichReflowInkAnnotation(
+            { ...v2, id: "ink-v2-fallback" },
+            {},
+        );
+        expect(v2SectionFallback).toMatchObject({
+            chapterTitle: "Section 3",
+            chapterIndex: 2,
+        });
+
+        const unknownVersion = {
+            ...v2,
+            id: "ink-v3",
+            ink: { ...v2.ink, version: 3 },
+        } as unknown as Annotation;
+        expect(enrichReflowInkAnnotation(unknownVersion, { chapterTitle: "Chapter 5" })).toBe(unknownVersion);
+
+        const malformed = {
+            ...v2,
+            id: "ink-malformed",
+            ink: { ...v2.ink, sectionIndex: -1 },
+        } as unknown as Annotation;
+        expect(enrichReflowInkAnnotation(malformed, { chapterTitle: "Chapter 5" })).toBe(malformed);
+
+        const malformedPoints = {
+            ...v2,
+            id: "ink-malformed-points",
+            ink: { ...v2.ink, points: [{ kind: "block", locator: "block-cfi", dx: 0, dy: 0 }] },
+        } as unknown as Annotation;
+        expect(enrichReflowInkAnnotation(malformedPoints, { chapterTitle: "Chapter 5" })).toBe(malformedPoints);
+    });
+
     it("runs undo/redo shortcuts only when history is available and closes the panel on Escape", () => {
         const undo = vi.fn();
         const redo = vi.fn();

@@ -2,16 +2,27 @@ import {
     INK_DEFAULT_COLOR,
     INK_DEFAULT_WIDTH,
 } from "../../../core/lib/ink-annotation";
-import type { Annotation, HighlightColor, InkPointAnchor, InkWidthLevel } from "../../../core/types";
-import { createInkPointAnchor, sectionBoxForDocument, type InkAnchorPoint } from "../lib/ink-anchors";
+import type {
+    Annotation,
+    HighlightColor,
+    InkPointAnchorV2,
+    InkWidthLevel,
+} from "../../../core/types";
+import type { InkAnchorPoint } from "../lib/ink-anchors";
 import { clampComicPagePoint, comicPointToPage, type Point } from "../lib/comic-ink-coordinates";
 import { simplifyStroke } from "../lib/ink-stroke";
 import {
+    createReflowV2PointAnchor,
+    isValidReflowV2Anchor,
+    quantizeReflowV2Anchor,
+} from "../lib/reflow-ink-v2";
+import {
     buildComicInkAnnotation,
-    buildReflowInkAnnotation,
+    buildReflowInkAnnotationV2,
     computeInkOverlayOffset,
     convertInkPointsToOverlay,
     DEFAULT_ERASER_TOLERANCE,
+    DEFAULT_INK_FONT_SIZE,
     eraserHitsStroke,
     formatInkColor,
     formatInkWidth,
@@ -21,10 +32,8 @@ import {
     getRenderableReflowInk,
     inkOverlayContextFor,
     INK_PREVIEW_KEY,
-    isValidInkPointAnchor,
     normalizeInkColor,
     normalizeInkWidthLevel,
-    quantizeInkAnchor,
     type ComicPageSurface,
 } from "./foliate-ink-core";
 import type { FoliateInkRenderer } from "./foliate-ink-render-cache";
@@ -1175,28 +1184,30 @@ export class FoliateInkInteractionController {
         if (!content) return;
 
         const doc = gesture.doc;
-        const sectionBox = sectionBoxForDocument(doc);
-        const anchors: InkPointAnchor[] = [];
+        const anchors: InkPointAnchorV2[] = [];
         for (const point of simplified) {
-            let anchor: InkPointAnchor;
+            let anchor: InkPointAnchorV2 | null = null;
             try {
-                anchor = createInkPointAnchor(
+                anchor = createReflowV2PointAnchor(
                     doc,
                     this.host.getView(),
                     gesture.sectionIndex,
                     point,
-                    sectionBox,
-                    this.renderer.getAnchorCache(),
+                    {
+                        fallbackFontSize: this.host.getRenderScale() * DEFAULT_INK_FONT_SIZE,
+                        cache: this.renderer.getV2MeasurementCache(),
+                    },
                 );
             } catch {
-                continue;
+                anchor = null;
             }
-            anchor = quantizeInkAnchor(anchor);
-            if (isValidInkPointAnchor(anchor)) anchors.push(anchor);
+            if (!anchor) continue;
+            const normalized = quantizeReflowV2Anchor(anchor);
+            if (isValidReflowV2Anchor(normalized)) anchors.push(normalized);
         }
         if (anchors.length < 2) return;
 
-        const annotation = buildReflowInkAnnotation({
+        const annotation = buildReflowInkAnnotationV2({
             bookId: gesture.bookId,
             sectionIndex: gesture.sectionIndex,
             color: gesture.color,

@@ -171,6 +171,31 @@ describe("ReaderAnnotationsPanel ink tab helpers", () => {
     } as unknown as Annotation;
     expect(getInkRowLocation(reflowInk)).toBe("Section 3");
     expect(getInkRowLocation({ ...reflowInk, chapterTitle: "Chapter 3" } as Annotation)).toBe("Chapter 3");
+
+    const v2ReflowInk = {
+      ...reflowInk,
+      id: "reflow-v2",
+      ink: {
+        version: 2,
+        kind: "reflow",
+        color: "blue",
+        widthLevel: 2,
+        sectionIndex: 2,
+        points: [
+          { kind: "block", locator: "block-cfi", dxEm: 0.5, dyEm: 0.25 },
+          { kind: "block", locator: "block-cfi", dxEm: 1.5, dyEm: 0.25 },
+        ],
+      },
+    } as unknown as Annotation;
+    expect(getInkRowLocation(v2ReflowInk)).toBe("Section 3");
+    expect(getInkRowLocation({ ...v2ReflowInk, chapterTitle: "Chapter 3" } as Annotation)).toBe("Chapter 3");
+
+    const unknownVersionInk = {
+      ...reflowInk,
+      id: "reflow-v3",
+      ink: { ...reflowInk.ink, version: 3 },
+    } as unknown as Annotation;
+    expect(getInkRowLocation(unknownVersionInk)).toBe("Ink");
   });
 });
 
