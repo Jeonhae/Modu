@@ -969,8 +969,8 @@ export class Paginator extends HTMLElement {
     }
     get stageMetrics() {
         const { width, height } = this.#readLogicalViewport()
-        const safeWidth = finitePositive(width, 1)
-        const safeHeight = finitePositive(height, 1)
+        const safeWidth = Math.max(0, finiteNumber(width, 0))
+        const safeHeight = Math.max(0, finiteNumber(height, 0))
         const scale = this.#viewScale
         const maxPanX = Math.max(0, safeWidth * scale - safeWidth)
         const maxPanY = Math.max(0, safeHeight * scale - safeHeight)
@@ -986,27 +986,29 @@ export class Paginator extends HTMLElement {
             const container = this.#container
             if (!container) return { width: 0, height: 0 }
             const rect = container.getBoundingClientRect?.()
-            const rectWidth = finitePositive(rect?.width, 0)
-            const rectHeight = finitePositive(rect?.height, 0)
+            const hasRect = rect != null
+            const rectWidth = finiteNumber(rect?.width, 0)
+            const rectHeight = finiteNumber(rect?.height, 0)
             const offsetWidth = finiteNumber(container.offsetWidth, 0)
             const offsetHeight = finiteNumber(container.offsetHeight, 0)
             const clientWidth = finitePositive(container.clientWidth, 0)
             const clientHeight = finitePositive(container.clientHeight, 0)
             if (this.scrolled) {
                 // Scrollbars consume part of the container's border box per
-                // axis; keep logical bounds stable across gutter appearance.
+                // axis; keep the fractional border-box size and subtract each
+                // axis's gutter, falling back to client sizes only without a rect.
                 const gutterX = Math.max(0, offsetWidth - clientWidth)
                 const gutterY = Math.max(0, offsetHeight - clientHeight)
-                const width = clientWidth > 0 ? clientWidth : rectWidth - gutterX
-                const height = clientHeight > 0 ? clientHeight : rectHeight - gutterY
+                const width = hasRect && Number.isFinite(rect?.width) ? rectWidth - gutterX : clientWidth
+                const height = hasRect && Number.isFinite(rect?.height) ? rectHeight - gutterY : clientHeight
                 return {
                     width: Math.max(0, finiteNumber(width, 0)),
                     height: Math.max(0, finiteNumber(height, 0)),
                 }
             }
             return {
-                width: clientWidth || rectWidth,
-                height: clientHeight || rectHeight,
+                width: finitePositive(hasRect ? rectWidth : 0, clientWidth),
+                height: finitePositive(hasRect ? rectHeight : 0, clientHeight),
             }
         } catch {
             return { width: 0, height: 0 }
@@ -1018,8 +1020,15 @@ export class Paginator extends HTMLElement {
         if (width > 0) this.#scaleStage.style.width = `${width}px`
         else this.#scaleStage.style.removeProperty('width')
         if (this.scrolled) {
-            this.#scaleStage.style.height = 'auto'
-            this.#scaleStage.style.minHeight = height > 0 ? `${height}px` : '100%'
+            if (this.#vertical) {
+                // Vertical scrolled content sizes its width inline and relies
+                // on a definite height through pan-stage -> view -> iframe.
+                this.#scaleStage.style.height = height > 0 ? `${height}px` : '100%'
+                this.#scaleStage.style.removeProperty('min-height')
+            } else {
+                this.#scaleStage.style.height = 'auto'
+                this.#scaleStage.style.minHeight = height > 0 ? `${height}px` : '100%'
+            }
         } else {
             this.#scaleStage.style.height = height > 0 ? `${height}px` : '100%'
             this.#scaleStage.style.removeProperty('min-height')
@@ -1288,7 +1297,7 @@ export class Paginator extends HTMLElement {
     async #scrollToRect(rect, reason) {
         if (!rect) return
         if (this.scrolled) {
-            if (!(this.viewSize > 0)) return
+            if (!(this.viewSize > 0)) return this.#scrollTo(0, reason)
             const mapped = this.#getRectMapper()(rect)
             const offset = finiteNumber(mapped?.left, 0) - finiteNumber(this.#margin, 0)
             return this.#scrollTo(offset, reason)

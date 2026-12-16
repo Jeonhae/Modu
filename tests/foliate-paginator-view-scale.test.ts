@@ -181,7 +181,15 @@ describe("Foliate paginator geometric view scale", () => {
             for (const key of ["width", "height", "scale", "maxPanX", "maxPanY", "panX", "panY"]) {
                 expect(Number.isFinite(metrics[key])).toBe(true);
             }
-            expect(metrics.scale).toBe(2);
+            expect(metrics).toMatchObject({
+                width: 0,
+                height: 0,
+                scale: 2,
+                maxPanX: 0,
+                maxPanY: 0,
+                panX: 0,
+                panY: 0,
+            });
         } finally {
             paginator.destroy?.();
         }
@@ -220,8 +228,103 @@ describe("Foliate paginator geometric view scale", () => {
             expect(paginator.size).toBe(590);
             expect(scaleStage.style.width).toBe("390px");
             expect(scaleStage.style.minHeight).toBe("590px");
+
+            // Fractional border-box sizes stay fractional after subtracting gutters.
+            geometry.set({
+                width: 1333.8125,
+                height: 657,
+                offsetWidth: 1334,
+                offsetHeight: 657,
+                clientWidth: 1324,
+                clientHeight: 657,
+            });
+            paginator.render();
+            expect(paginator.stageMetrics.width).toBe(1323.8125);
+            expect(paginator.stageMetrics.height).toBe(657);
+            expect(scaleStage.style.width).toBe("1323.8125px");
+            expect(scaleStage.style.minHeight).toBe("657px");
         } finally {
             destroyPaginator(paginator);
+        }
+    });
+
+    it("keeps fractional paged viewport dimensions instead of rounding to client sizes", async () => {
+        const paginator = createOpenPaginator([
+            { load: async () => "about:blank" },
+        ]);
+        try {
+            const { frame } = await loadSection(paginator, 0);
+            const { container, scaleStage } = stageElements(frame);
+            mockContainerGeometry(container, {
+                width: 1333.8125,
+                height: 657,
+                clientWidth: 1334,
+                clientHeight: 657,
+            });
+            paginator.render();
+            expect(paginator.stageMetrics).toMatchObject({
+                width: 1333.8125,
+                height: 657,
+                scale: 1,
+            });
+            expect(paginator.size).toBe(1333.8125);
+            expect(scaleStage.style.width).toBe("1333.8125px");
+            expect(scaleStage.style.height).toBe("657px");
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("gives vertical scrolled content a definite height chain while horizontal height grows", async () => {
+        const vertical = createOpenPaginator([
+            { load: async () => "about:blank" },
+        ]);
+        const horizontal = createOpenPaginator([
+            { load: async () => "about:blank" },
+        ]);
+        try {
+            vertical.setAttribute("flow", "scrolled");
+            const verticalLoaded = await loadSection(vertical, 0, {
+                beforeLoad: (doc) => {
+                    doc.body.style.writingMode = "vertical-rl";
+                },
+            });
+            const verticalRefs = stageElements(verticalLoaded.frame);
+            mockContainerGeometry(verticalRefs.container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+            });
+            vertical.render();
+            expect(vertical.scrollProp).toBe("scrollLeft");
+            expect(vertical.sideProp).toBe("width");
+            expect(verticalRefs.scaleStage.style.height).toBe("600px");
+            expect(verticalRefs.scaleStage.style.minHeight).toBe("");
+            expect(verticalRefs.viewElement.style.height).toBe("100%");
+            expect(verticalLoaded.frame.style.height).toBe("100%");
+
+            horizontal.setAttribute("flow", "scrolled");
+            const horizontalLoaded = await loadSection(horizontal, 0);
+            const horizontalRefs = stageElements(horizontalLoaded.frame);
+            mockContainerGeometry(horizontalRefs.container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+            });
+            Object.defineProperty(horizontalLoaded.doc.documentElement, "getBoundingClientRect", {
+                configurable: true,
+                value: () => new DOMRect(0, 0, 400, 1200),
+            });
+            horizontal.render();
+            expect(horizontalRefs.scaleStage.style.height).toBe("auto");
+            expect(horizontalRefs.scaleStage.style.minHeight).toBe("600px");
+            expect(horizontalRefs.viewElement.style.height).toBe("1200px");
+            expect(horizontalLoaded.frame.style.height).toBe("1200px");
+        } finally {
+            destroyPaginator(vertical);
+            destroyPaginator(horizontal);
         }
     });
 
@@ -563,6 +666,49 @@ describe("Foliate paginator geometric view scale", () => {
             warn.mockRestore();
             destroyPaginator(failed);
             destroyPaginator(degenerate);
+        }
+    });
+
+    it("dispatches safe relocate for element and range anchors with zero scrolled viewSize", async () => {
+        const paginator = createOpenPaginator([
+            { load: async () => "about:blank" },
+        ]);
+        try {
+            const { frame, doc } = await loadSection(paginator, 0);
+            const { viewElement, container } = stageElements(frame);
+            mockContainerGeometry(container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+            });
+            mockViewGeometry(viewElement, 0, 0);
+            paginator.setAttribute("flow", "scrolled");
+            const events: any[] = [];
+            paginator.addEventListener("relocate", (e: CustomEvent) => events.push(e.detail));
+
+            const element = doc.createElement("span");
+            element.textContent = "anchor";
+            doc.body.appendChild(element);
+            Object.defineProperty(element, "getClientRects", {
+                configurable: true,
+                value: () => [new DOMRect(0, 0, 10, 10)],
+            });
+            await expect(paginator.scrollToAnchor(element)).resolves.toBeUndefined();
+            expect(events).toHaveLength(1);
+            expect(events.at(-1)).toMatchObject({ range: null, fraction: 0 });
+
+            const range = doc.createRange();
+            range.selectNodeContents(element);
+            Object.defineProperty(range, "getClientRects", {
+                configurable: true,
+                value: () => [new DOMRect(0, 0, 10, 10)],
+            });
+            await expect(paginator.scrollToAnchor(range)).resolves.toBeUndefined();
+            expect(events).toHaveLength(2);
+            expect(events.at(-1)).toMatchObject({ range: null, fraction: 0 });
+        } finally {
+            destroyPaginator(paginator);
         }
     });
 });
