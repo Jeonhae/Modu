@@ -353,6 +353,80 @@ describe("reflow paginator gesture runtime", () => {
         }
     });
 
+    it("tracks multi-move 100% paged iframe drags visually and snaps/turns in the right direction", async () => {
+        const frames = installFrameQueue();
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame, doc } = await loadSection(paginator, 0);
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 3000, 900);
+            await paginator.scrollToAnchor(0);
+            paginator.resetStagePan();
+            frames.clear();
+            const parseTransform = () => {
+                const match = viewElement.style.transform.match(
+                    /translate3d\((-?[\d.]+)px,\s*(-?[\d.]+)/,
+                );
+                return { x: match ? Number(match[1]) : 0, y: match ? Number(match[2]) : 0 };
+            };
+            Object.defineProperty(frame, "getBoundingClientRect", {
+                configurable: true,
+                value: () => {
+                    const { x, y } = parseTransform();
+                    return new DOMRect(x, y, 3000, 900);
+                },
+            });
+            const visualToClient = (x: number, y: number) => {
+                const frameRect = frame.getBoundingClientRect();
+                return {
+                    clientX: x - frameRect.left,
+                    clientY: y - frameRect.top,
+                    screenX: x + 700,
+                    screenY: y + 400,
+                };
+            };
+
+            // Slow multi-move drag tracks the finger 1:1 and snaps back.
+            dispatchTouch(doc.body, "touchstart", [visualToClient(200, 100)], undefined, 0);
+            dispatchTouch(doc.body, "touchmove", [visualToClient(170, 100)], undefined, 500);
+            expect(parseTransform().x).toBeCloseTo(-430, 5);
+            dispatchTouch(doc.body, "touchmove", [visualToClient(150, 100)], undefined, 1000);
+            expect(parseTransform().x).toBeCloseTo(-450, 5);
+            dispatchTouch(doc.body, "touchend", [], [visualToClient(150, 100)], 1000);
+            frames.step();
+            expect(parseTransform().x).toBeCloseTo(-400, 5);
+            expect(paginator.page).toBe(1);
+
+            // Continuing left past 20% turns to the next page despite iframe
+            // local coordinates shifting the other way as the frame moves.
+            frames.clear();
+            dispatchTouch(doc.body, "touchstart", [visualToClient(200, 100)], undefined, 0);
+            dispatchTouch(doc.body, "touchmove", [visualToClient(150, 100)], undefined, 1000);
+            expect(parseTransform().x).toBeCloseTo(-450, 5);
+            dispatchTouch(doc.body, "touchmove", [visualToClient(100, 100)], undefined, 2000);
+            expect(parseTransform().x).toBeCloseTo(-500, 5);
+            dispatchTouch(doc.body, "touchend", [], [visualToClient(100, 100)], 2000);
+            frames.step();
+            expect(paginator.page).toBe(2);
+            expect(parseTransform().x).toBeCloseTo(-800, 5);
+
+            // Dragging right from page 2 turns back to page 1.
+            frames.clear();
+            dispatchTouch(doc.body, "touchstart", [visualToClient(200, 100)], undefined, 0);
+            dispatchTouch(doc.body, "touchmove", [visualToClient(250, 100)], undefined, 1000);
+            expect(parseTransform().x).toBeCloseTo(-750, 5);
+            dispatchTouch(doc.body, "touchmove", [visualToClient(300, 100)], undefined, 2000);
+            expect(parseTransform().x).toBeCloseTo(-700, 5);
+            dispatchTouch(doc.body, "touchend", [], [visualToClient(300, 100)], 2000);
+            frames.step();
+            expect(paginator.page).toBe(1);
+            expect(parseTransform().x).toBeCloseTo(-400, 5);
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
     it("turns pages only when a zoomed touch drag continues past the pan boundary", async () => {
         const paginator = createOpenPaginator([
             { load: async () => "about:blank" },

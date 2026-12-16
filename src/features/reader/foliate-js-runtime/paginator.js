@@ -2041,15 +2041,21 @@ export class Paginator extends HTMLElement {
         // At 100% Paged flow, preserve the existing rubberband/live-drag/snap path.
         if (state.axis !== 'h') return
         e.preventDefault?.()
-        const dx = prevX - x
-        const dy = prevY - y
+        const prevVisualX = finiteNumber(state.visualX, visualPoint.x)
+        const prevVisualY = finiteNumber(state.visualY, visualPoint.y)
+        const visualTotalDx = visualPoint.x - finiteNumber(state.startVisualX, visualPoint.x)
+        const visualTotalDy = visualPoint.y - finiteNumber(state.startVisualY, visualPoint.y)
+        const dx = prevVisualX - visualPoint.x
+        const dy = prevVisualY - visualPoint.y
         if (dt > 0) {
             const alpha = 0.7
             state.vx = alpha * (dx / dt) + (1 - alpha) * (state.vx || 0)
             state.vy = alpha * (dy / dt) + (1 - alpha) * (state.vy || 0)
         }
-        state.totalDx = totalDx
-        state.totalDy = totalDy
+        state.visualX = visualPoint.x
+        state.visualY = visualPoint.y
+        state.totalDx = visualTotalDx
+        state.totalDy = visualTotalDy
         state.x = x
         state.y = y
         state.t = eventTime(e)
