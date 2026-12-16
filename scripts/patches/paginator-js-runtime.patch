@@ -3,7 +3,7 @@
 @@ -36,19 +36,31 @@
      requestAnimationFrame(step)
  })
- 
+
 -// collapsed range doesn't return client rects sometimes (or always?)
 -// try make get a non-collapsed range or element
  const uncollapse = range => {
@@ -37,19 +37,19 @@
 +    }
      return range
  }
- 
+
 @@ -59,7 +71,6 @@
      return range
  }
- 
+
 -// use binary search to find an offset value in a text node
  const bisectNode = (doc, node, cb, start = 0, end = node.nodeValue.length) => {
      if (end - start === 1) {
          const result = cb(makeRange(doc, node, start), makeRange(doc, node, end))
 @@ -76,10 +87,6 @@
- 
+
  const filter = SHOW_ELEMENT | SHOW_TEXT | SHOW_CDATA_SECTION
- 
+
 -// needed cause there seems to be a bug in `getBoundingClientRect()` in Firefox
 -// where it fails to include rects that have zero width and non-zero height
 -// (CSSOM spec says "rectangles [...] of which the height or width is not zero")
@@ -59,7 +59,7 @@
      for (const rect of target.getClientRects()) {
 @@ -92,29 +99,26 @@
  }
- 
+
  const getVisibleRange = (doc, start, end, mapRect) => {
 -    // first get all visible nodes
 +    
@@ -98,18 +98,18 @@
 @@ -124,11 +128,9 @@
      for (let node = walker.nextNode(); node; node = walker.nextNode())
          nodes.push(node)
- 
+
 -    // we're only interested in the first and last visible nodes
      const from = nodes[0] ?? doc.body
      const to = nodes[nodes.length - 1] ?? from
- 
+
 -    // find the offset at which visibility changes
      const startOffset = from.nodeType === 1 ? 0
          : bisectNode(doc, from, (a, b) => {
              const p = mapRect(getBoundingClientRect(a))
 @@ -158,6 +160,7 @@
  }
- 
+
  const setSelectionTo = (target, collapse) => {
 +    if (!target) return
      let range
@@ -126,7 +126,7 @@
              if (collapse === -1) range.collapse(true)
 @@ -176,22 +179,26 @@
  }
- 
+
  const getDirection = doc => {
 -    const { defaultView } = doc
 -    const { writingMode, direction } = defaultView.getComputedStyle(doc.body)
@@ -143,7 +143,7 @@
 +        || doc.documentElement?.dir === 'rtl'
      return { vertical, rtl }
  }
- 
+
  const getBackground = doc => {
 -    const bodyStyle = doc.defaultView.getComputedStyle(doc.body)
 -    return bodyStyle.backgroundColor === 'rgba(0, 0, 0, 0)'
@@ -158,12 +158,12 @@
 +        ? (doc.documentElement ? doc.defaultView.getComputedStyle(doc.documentElement).background : 'transparent')
 +        : style.background
  }
- 
+
  const makeMarginals = (length, part) => Array.from({ length }, () => {
 @@ -207,6 +214,15 @@
      for (const [k, v] of Object.entries(styles)) style.setProperty(k, v, 'important')
  }
- 
+
 +const finitePositive = (value, fallback = 0) =>
 +    typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback
 +const finiteNumber = (value, fallback = 0) =>
@@ -202,16 +202,16 @@
 @@ -257,26 +278,26 @@
                  const doc = this.document
                  afterLoad?.(doc)
- 
+
 -                // it needs to be visible for Firefox to get computed style
 -                this.#iframe.style.display = 'block'
                  const { vertical, rtl } = getDirection(doc)
                  const background = getBackground(doc)
 -                this.#iframe.style.display = 'none'
- 
+
                  this.#vertical = vertical
                  this.#rtl = rtl
- 
+
 -                this.#contentRange.selectNodeContents(doc.body)
 +                const el = doc?.body ?? doc?.documentElement
 +                if (el) {
@@ -254,7 +254,7 @@
              [vertical ? 'max-height' : 'max-width']: `${columnWidth}px`,
 @@ -311,6 +334,7 @@
          this.#size = vertical ? height : width
- 
+
          const doc = this.document
 +        if (!doc?.documentElement || !doc?.body) return
          setStylesImportant(doc.documentElement, {
@@ -431,7 +431,7 @@
 +        this.#observer.disconnect()
      }
  }
- 
+
 -// NOTE: everything here assumes the so-called "negative scroll type" for RTL
  export class Paginator extends HTMLElement {
      static observedAttributes = [
@@ -585,7 +585,7 @@
          this.#header = this.#root.getElementById('header')
          this.#footer = this.#root.getElementById('footer')
 +        this.#applyViewScale()
- 
+
          this.#observer.observe(this.#container)
          this.#container.addEventListener('scroll', () => this.dispatchEvent(new Event('scroll')))
 @@ -568,10 +689,13 @@
@@ -601,7 +601,7 @@
              doc.addEventListener('touchend', this.#onTouchEnd.bind(this))
 +            this.#attachWheelDoc(doc)
          })
- 
+
          this.addEventListener('relocate', ({ detail }) => {
 @@ -583,40 +707,66 @@
                  else setSelectionTo(this.#anchor, -1)
@@ -690,7 +690,7 @@
 +                requestAnimationFrame(() => this.#scrollToAnchor(e.target))
 +            })
          })
- 
+
          this.#mediaQueryListener = () => {
 @@ -637,10 +787,13 @@
                  this.#top.style.setProperty('--_' + name, value)
@@ -787,11 +787,11 @@
 @@ -680,42 +867,28 @@
          this.#rtl = rtl
          this.#top.classList.toggle('vertical', vertical)
- 
+
 -        // set background to `doc` background
 -        // this is needed because the iframe does not fill the whole element
          this.#background.style.background = background
- 
+
 -        const { width, height } = this.#container.getBoundingClientRect()
 -        const size = vertical ? height : width
 +        this.#refreshStageBounds()
@@ -799,7 +799,7 @@
 +        const safeWidth = finitePositive(width, 1)
 +        const safeHeight = finitePositive(height, 1)
 +        const size = vertical ? safeHeight : safeWidth
- 
+
          const style = getComputedStyle(this.#top)
 -        const maxInlineSize = parseFloat(style.getPropertyValue('--_max-inline-size'))
 -        const maxColumnCount = parseInt(style.getPropertyValue('--_max-column-count-spread'))
@@ -808,7 +808,7 @@
 +        const maxColumnCount = Math.max(1, parseInt(style.getPropertyValue('--_max-column-count-spread')) || 2)
 +        const margin = finiteNumber(parseFloat(style.getPropertyValue('--_margin')), 48)
          this.#margin = margin
- 
+
 -        const g = parseFloat(style.getPropertyValue('--_gap')) / 100
 -        // The gap will be a percentage of the #container, not the whole view.
 -        // This means the outer padding will be bigger than the column gap. Let
@@ -832,7 +832,7 @@
 +        const g = Number.isFinite(rawGap) && rawGap >= 0 && rawGap < 1 ? rawGap : 0.07
 +        
 +        const gap = finiteNumber(-g / (g - 1) * size, 0)
- 
+
          const flow = this.getAttribute('flow')
          if (flow === 'scrolled') {
 -            // FIXME: vertical-rl only, not -lr
@@ -843,17 +843,17 @@
 @@ -725,15 +898,15 @@
              this.#header.replaceChildren()
              this.#footer.replaceChildren()
- 
+
 -            return { flow, margin, gap, columnWidth }
 +            return { flow, width: safeWidth, height: safeHeight, margin, gap, columnWidth }
          }
- 
+
 -        const divisor = Math.min(maxColumnCount, Math.ceil(size / maxInlineSize))
 -        const columnWidth = (size / divisor) - gap
 +        const divisor = Math.min(maxColumnCount, Math.max(1, Math.ceil(size / maxInlineSize)))
 +        const columnWidth = finiteNumber((size / divisor) - gap, size)
          this.setAttribute('dir', rtl ? 'rtl' : 'ltr')
- 
+
          const marginalDivisor = vertical
 -            ? Math.min(2, Math.ceil(width / maxInlineSize))
 +            ? Math.min(2, Math.max(1, Math.ceil(safeWidth / maxInlineSize)))
@@ -863,7 +863,7 @@
 @@ -749,10 +922,31 @@
          this.#header.replaceChildren(...heads)
          this.#footer.replaceChildren(...feet)
- 
+
 -        return { height, width, margin, gap, columnWidth }
 +        return { height: safeHeight, width: safeWidth, margin, gap, columnWidth }
      }
@@ -893,7 +893,7 @@
          this.#view.render(this.#beforeRender({
              vertical: this.#vertical,
              rtl: this.#rtl,
-@@ -773,33 +967,288 @@
+@@ -773,33 +967,294 @@
              : scrolled ? 'height' : 'width'
      }
      get size() {
@@ -1010,7 +1010,6 @@
 +            this.#scaleStage.style.willChange = 'transform'
 +        }
 +        this.#refreshStageBounds()
-+        this.#updatePanScrollbars()
 +    }
 +    #clampStagePan() {
 +        const { maxPanX, maxPanY } = this.stageMetrics
@@ -1024,13 +1023,12 @@
 +        }
 +        this.#updatePanScrollbars()
 +    }
-+    #panScrollbarGeometry(axis) {
-+        const metrics = this.stageMetrics
++    #panScrollbarGeometry(axis, metrics = this.stageMetrics) {
 +        const overflow = axis === 'x' ? metrics.maxPanX : metrics.maxPanY
 +        const bar = axis === 'x' ? this.#panBarX : this.#panBarY
 +        const fallback = Math.max(1, axis === 'x'
-+            ? finitePositive(this.#container?.clientWidth, 1)
-+            : finitePositive(this.#container?.clientHeight, 1))
++            ? finitePositive(metrics.width, 1)
++            : finitePositive(metrics.height, 1))
 +        const rendered = axis === 'x' ? bar?.clientWidth : bar?.clientHeight
 +        const span = Math.max(1, finitePositive(rendered, fallback))
 +        const thumb = overflow > 0
@@ -1046,17 +1044,20 @@
 +        const metrics = this.stageMetrics
 +        const showX = !this.scrolled && metrics.scale > 1 && metrics.maxPanX > 0
 +        const showY = !this.scrolled && metrics.scale > 1 && metrics.maxPanY > 0
++        // Compute both axes from one layout snapshot before mutating styles.
++        const geometryX = showX ? this.#panScrollbarGeometry('x', metrics) : null
++        const geometryY = showY ? this.#panScrollbarGeometry('y', metrics) : null
 +        this.#panBarX.hidden = !showX
 +        this.#panBarY.hidden = !showY
-+        if (showX) {
-+            const { thumb, track, ratio } = this.#panScrollbarGeometry('x')
-+            this.#panBarX.firstElementChild.style.width = `${thumb}px`
-+            this.#panBarX.firstElementChild.style.transform = `translateX(${ratio * track}px)`
++        if (geometryX) {
++            this.#panBarX.firstElementChild.style.width = `${geometryX.thumb}px`
++            this.#panBarX.firstElementChild.style.transform =
++                `translateX(${geometryX.ratio * geometryX.track}px)`
 +        }
-+        if (showY) {
-+            const { thumb, track, ratio } = this.#panScrollbarGeometry('y')
-+            this.#panBarY.firstElementChild.style.height = `${thumb}px`
-+            this.#panBarY.firstElementChild.style.transform = `translateY(${ratio * track}px)`
++        if (geometryY) {
++            this.#panBarY.firstElementChild.style.height = `${geometryY.thumb}px`
++            this.#panBarY.firstElementChild.style.transform =
++                `translateY(${geometryY.ratio * geometryY.track}px)`
 +        }
 +    }
 +    #attachWheelDoc(doc) {
@@ -1080,8 +1081,9 @@
 +        if (!bar) return
 +        let drag = null
 +        bar.addEventListener('pointerdown', e => {
-+            const geometry = this.#panScrollbarGeometry(axis)
++            if (bar.hidden) return
 +            const metrics = this.stageMetrics
++            const geometry = this.#panScrollbarGeometry(axis, metrics)
 +            const startX = finiteNumber(e.clientX, 0)
 +            const startY = finiteNumber(e.clientY, 0)
 +            drag = {
@@ -1098,6 +1100,10 @@
 +        })
 +        bar.addEventListener('pointermove', e => {
 +            if (!drag || e.pointerId !== drag.pointerId || drag.max <= 0) return
++            if (bar.hidden) {
++                drag = null
++                return
++            }
 +            const client = axis === 'x'
 +                ? finiteNumber(e.clientX, drag.startClientX)
 +                : finiteNumber(e.clientY, drag.startClientY)
@@ -1118,7 +1124,7 @@
 +        bar.addEventListener('lostpointercapture', end)
 +    }
 +    #onWheel(e) {
-+        if (this.scrolled || this.#viewScale <= 1) return
++        if (this.scrolled || this.#viewScale <= 1 || e.ctrlKey || e.metaKey) return
 +        const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 800 : 1
 +        const dx = finiteNumber(e.deltaX, 0) * unit
 +        const dy = finiteNumber(e.deltaY, 0) * unit
@@ -1193,8 +1199,8 @@
      }
      snap(vx, vy) {
          const velocity = this.#vertical ? vy : vx
-@@ -814,55 +1263,162 @@
- 
+@@ -814,55 +1269,162 @@
+
          this.#scrollToPage(page, 'snap').then(() => {
              const dir = page <= 0 ? -1 : page >= pages - 1 ? 1 : null
 -            if (dir) return this.#goTo({
@@ -1335,7 +1341,7 @@
 +            }
 +            return
 +        }
- 
+
 -        // XXX: Firefox seems to report scale as 1... sometimes...?
 -        // at this point I'm basically throwing `requestAnimationFrame` at
 -        // anything that doesn't work
@@ -1372,7 +1378,7 @@
      #getRectMapper() {
          if (this.scrolled) {
              const size = this.viewSize
-@@ -880,96 +1436,161 @@
+@@ -880,96 +1442,161 @@
                  ? ({ top, bottom }) => ({ left: top, right: bottom })
                  : f => f
      }
@@ -1551,7 +1557,7 @@
          if (reason !== 'selection' && reason !== 'navigation' && reason !== 'anchor')
              this.#anchor = range
          else this.#justAnchored = true
- 
+
          const index = this.#index
 -        const detail = { reason, range, index }
 -        if (this.scrolled) detail.fraction = this.start / this.viewSize
@@ -1575,11 +1581,11 @@
 -        const { index, src, anchor, onLoad, select } = await promise
 +        const res = await promise
 +        if (!res || res.index == null) return
-+        const { index, src, anchor, onLoad, select } = res
++        const { index, src, anchor, onLoad, select, preservePan = false } = res
          this.#index = index
          const hasFocus = this.#view?.document?.hasFocus()
          if (src) {
-@@ -979,6 +1600,18 @@
+@@ -979,6 +1606,18 @@
                      const $styleBefore = doc.createElement('style')
                      doc.head.prepend($styleBefore)
                      const $style = doc.createElement('style')
@@ -1598,7 +1604,7 @@
                      doc.head.append($style)
                      this.#styleMap.set(doc, [$styleBefore, $style])
                  }
-@@ -994,14 +1627,34 @@
+@@ -994,15 +1633,35 @@
              }))
              this.#view = view
          }
@@ -1616,13 +1622,13 @@
 +            console.warn('[foliate] could not resolve anchor; showing section start', err)
 +            resolvedAnchor = 0
 +        }
-+        // A bare section replacement (no explicit anchor) preserves the live
-+        // scale/pan stage while it mounts the new section at its start.
-+        const preservePan = Boolean(src) && anchor == null && !select
++        // Paged pan resets for every explicit navigation. Only an internal
++        // replacement path that opts in via `preservePan` keeps the live pan
++        // while mounting a replacement section inside the active stage.
 +        await this.#scrollToAnchor(
 +            resolvedAnchor,
 +            select ? 'selection' : 'navigation',
-+            preservePan,
++            preservePan === true,
 +        )
 +        if (typeof anchor === 'function') this.#anchor = anchor
          if (hasFocus) this.focusView()
@@ -1630,12 +1636,20 @@
      #canGoToIndex(index) {
          return index >= 0 && index <= this.sections.length - 1
      }
-     async #goTo({ index, anchor, select}) {
+-    async #goTo({ index, anchor, select}) {
+-        if (index === this.#index) await this.#display({ index, anchor, select })
++    async #goTo({ index, anchor, select, preservePan = false }) {
 +        if (!this.#canGoToIndex(index)) return
-         if (index === this.#index) await this.#display({ index, anchor, select })
++        if (index === this.#index) await this.#display({ index, anchor, select, preservePan })
          else {
              const oldIndex = this.#index
-@@ -1015,7 +1668,7 @@
+             const onLoad = detail => {
+@@ -1011,18 +1670,26 @@
+                 this.dispatchEvent(new CustomEvent('load', { detail }))
+             }
+             await this.#display(Promise.resolve(this.sections[index].load())
+-                .then(src => ({ index, src, anchor, onLoad, select }))
++                .then(src => ({ index, src, anchor, onLoad, select, preservePan }))
                  .catch(e => {
                      console.warn(e)
                      console.warn(new Error(`Failed to load section ${index}`))
@@ -1644,7 +1658,23 @@
                  }))
          }
      }
-@@ -1060,14 +1713,24 @@
+     async goTo(target) {
+         if (this.#locked) return
+         const resolved = await target
+-        if (this.#canGoToIndex(resolved.index)) return this.#goTo(resolved)
++        // Explicit navigation never opts into pan preservation, even if the
++        // caller's target object carries extra internal-looking properties.
++        if (this.#canGoToIndex(resolved?.index)) {
++            return this.#goTo({
++                index: resolved.index,
++                anchor: resolved.anchor,
++                select: resolved.select,
++            })
++        }
+     }
+     #scrollPrev(distance) {
+         if (!this.#view) return true
+@@ -1060,14 +1727,24 @@
      async #turnPage(dir, distance) {
          if (this.#locked) return
          this.#locked = true
@@ -1677,10 +1707,10 @@
      }
      prev(distance) {
          return this.#turnPage(-1, distance)
-@@ -1108,21 +1771,24 @@
+@@ -1108,21 +1785,24 @@
              $style.textContent = style
          } else $style.textContent = styles
- 
+
 -        // NOTE: needs `requestAnimationFrame` in Chromium
 -        requestAnimationFrame(() =>
 -            this.#background.style.background = getBackground(this.#view.document))
@@ -1689,7 +1719,7 @@
 +                this.#background.style.background = getBackground(this.#view.document)
 +            }
 +        })
- 
+
 -        // needed because the resize observer doesn't work in Firefox
 -        this.#view?.document?.fonts?.ready?.then(() => this.#view.expand())
 +        this.#view?.document?.fonts?.ready?.then(() => this.#view?.expand?.())

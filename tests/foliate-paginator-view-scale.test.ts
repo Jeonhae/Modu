@@ -119,6 +119,30 @@ async function loadSection(
     return { frame, doc };
 }
 
+async function finishSectionNavigation(
+    paginator: any,
+    go: Promise<void> | undefined,
+    previousFrame?: HTMLIFrameElement,
+) {
+    if (!go) throw new Error("section navigation was not started");
+    let frame: HTMLIFrameElement | undefined;
+    let doc: Document | undefined;
+    for (let attempt = 0; attempt < 20; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const currentDoc = paginator.getContents()[0]?.doc as Document | undefined;
+        const candidate = currentDoc?.defaultView?.frameElement as HTMLIFrameElement | null | undefined;
+        if (candidate && candidate !== previousFrame && candidate.tagName === "IFRAME") {
+            frame = candidate;
+            doc = currentDoc;
+            break;
+        }
+    }
+    if (!frame || !doc) throw new Error("section view frame was not created");
+    frame.dispatchEvent(new Event("load"));
+    await go;
+    return { frame, doc };
+}
+
 function destroyPaginator(paginator: any) {
     try {
         paginator.destroy?.();
@@ -619,7 +643,64 @@ describe("Foliate paginator geometric view scale", () => {
             expect(firstRefs.scaleStage.parentElement).toBe(firstRefs.container);
             expect(first.frame.parentElement).toBe(firstRefs.viewElement);
             expect(firstRefs.viewElement.isConnected).toBe(false);
-            expect(paginator.getStagePan()).toEqual({ x: 20, y: 30 });
+            expect(firstRefs.scaleStage.style.transform).toBe("scale(1.5)");
+            // Explicit numeric section navigation resets paged pan; only the
+            // persistent stage and scale lifecycle carry across replacement.
+            expect(paginator.getContents()[0].index).toBe(1);
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("resets paged pan on explicit section methods and numeric goTo navigation", async () => {
+        const paginator = createOpenPaginator([
+            { load: async () => "about:blank" },
+            { load: async () => "about:blank" },
+            { load: async () => "about:blank" },
+            { load: async () => "about:blank" },
+        ]);
+        try {
+            const first = await loadSection(paginator, 0);
+            const { container } = stageElements(first.frame);
+            mockContainerGeometry(container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+            });
+            paginator.setAttribute("view-scale", "1.5");
+
+            paginator.setStagePan(100, 150);
+            const next = await finishSectionNavigation(paginator, paginator.nextSection(), first.frame);
+            expect(paginator.getContents()[0].index).toBe(1);
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+            expect(stageElements(next.frame).scaleStage.style.transform).toBe("scale(1.5)");
+
+            paginator.setStagePan(80, 90);
+            const prev = await finishSectionNavigation(paginator, paginator.prevSection(), next.frame);
+            expect(paginator.getContents()[0].index).toBe(0);
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+
+            paginator.setStagePan(70, 80);
+            const last = await finishSectionNavigation(paginator, paginator.lastSection(), prev.frame);
+            expect(paginator.getContents()[0].index).toBe(3);
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+
+            paginator.setStagePan(60, 70);
+            const firstSection = await finishSectionNavigation(paginator, paginator.firstSection(), last.frame);
+            expect(paginator.getContents()[0].index).toBe(0);
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+
+            paginator.setStagePan(50, 60);
+            const numeric = await finishSectionNavigation(
+                paginator,
+                paginator.goTo({ index: 2 }),
+                firstSection.frame,
+            );
+            expect(paginator.getContents()[0].index).toBe(2);
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+            expect(stageElements(numeric.frame).viewElement.isConnected).toBe(true);
         } finally {
             destroyPaginator(paginator);
         }
@@ -799,6 +880,17 @@ describe("Foliate paginator geometric view scale", () => {
             expect(afterDestroy.defaultPrevented).toBe(false);
             expect(paginator.getStagePan()).toEqual({ x: 5, y: 7 });
             expect(starts).toHaveLength(2);
+
+            const afterDestroyContainer = new WheelEvent("wheel", {
+                deltaX: 3,
+                deltaY: 4,
+                bubbles: true,
+                cancelable: true,
+            });
+            firstRefs.container.dispatchEvent(afterDestroyContainer);
+            expect(afterDestroyContainer.defaultPrevented).toBe(false);
+            expect(paginator.getStagePan()).toEqual({ x: 5, y: 7 });
+            expect(starts).toHaveLength(2);
         } finally {
             destroyPaginator(paginator);
         }
@@ -971,7 +1063,161 @@ describe("Foliate paginator geometric view scale", () => {
                 clientY: 150,
                 movementY: undefined,
             });
-            expect(paginator.getStagePan().y).toBeCloseTo((50 / trackY) * 300, 6);
+            const expectedY = (50 / trackY) * 300;
+            expect(paginator.getStagePan().y).toBeCloseTo(expectedY, 6);
+            dispatchPointer(barY, "pointercancel", {
+                pointerId: 6,
+                clientX: 10,
+                clientY: 150,
+            });
+            expect(releaseCaptureY).toHaveBeenCalledWith(6);
+            dispatchPointer(barY, "pointermove", {
+                pointerId: 6,
+                clientX: 10,
+                clientY: 300,
+            });
+            expect(paginator.getStagePan().y).toBeCloseTo(expectedY, 6);
+
+            paginator.setAttribute("view-scale", "1.5");
+            expect(barX.hidden).toBe(false);
+            paginator.setStagePan(20, 30);
+            dispatchPointer(barX, "pointerdown", {
+                pointerId: 7,
+                clientX: 100,
+                clientY: 10,
+            });
+            paginator.setAttribute("view-scale", "1");
+            expect(barX.hidden).toBe(true);
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+            dispatchPointer(barX, "pointermove", {
+                pointerId: 7,
+                clientX: 200,
+                clientY: 10,
+            });
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("clamps pan scrollbar thumbs to 24px and honors line and page wheel delta units", async () => {
+        const paginator = createOpenPaginator([
+            { load: async () => "about:blank" },
+        ]);
+        try {
+            const { frame } = await loadSection(paginator, 0);
+            const { container } = stageElements(frame);
+            mockContainerGeometry(container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+            });
+            const barX = container.querySelector("#pan-scrollbar-x") as HTMLElement;
+            const barY = container.querySelector("#pan-scrollbar-y") as HTMLElement;
+            Object.defineProperty(barX, "clientWidth", { configurable: true, value: 400 });
+            Object.defineProperty(barY, "clientHeight", { configurable: true, value: 600 });
+            const thumbX = barX.firstElementChild as HTMLElement;
+            const thumbY = barY.firstElementChild as HTMLElement;
+
+            paginator.setAttribute("view-scale", "50");
+            expect(thumbX.style.width).toBe("24px");
+            expect(thumbY.style.height).toBe("24px");
+
+            paginator.setAttribute("view-scale", "3");
+            expect(paginator.stageMetrics).toMatchObject({ maxPanX: 800, maxPanY: 1200 });
+            paginator.resetStagePan();
+
+            const lineWheel = new WheelEvent("wheel", {
+                deltaX: 2,
+                deltaY: 3,
+                deltaMode: 1,
+                bubbles: true,
+                cancelable: true,
+            });
+            container.dispatchEvent(lineWheel);
+            expect(lineWheel.defaultPrevented).toBe(true);
+            expect(paginator.getStagePan()).toEqual({ x: 32, y: 48 });
+
+            paginator.resetStagePan();
+            const pageWheel = new WheelEvent("wheel", {
+                deltaX: 1,
+                deltaY: 1,
+                deltaMode: 2,
+                bubbles: true,
+                cancelable: true,
+            });
+            container.dispatchEvent(pageWheel);
+            expect(pageWheel.defaultPrevented).toBe(true);
+            expect(paginator.getStagePan()).toEqual({ x: 800, y: 800 });
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("ignores ctrl-wheel, fit-scale wheel, and scrolled wheel events", async () => {
+        const paginator = createOpenPaginator([
+            { load: async () => "about:blank" },
+        ]);
+        try {
+            const { frame } = await loadSection(paginator, 0);
+            const { container } = stageElements(frame);
+            mockContainerGeometry(container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+            });
+            const starts: Event[] = [];
+            paginator.addEventListener("stage-transform-start", (e: Event) => starts.push(e));
+
+            const fitWheel = new WheelEvent("wheel", {
+                deltaX: 10,
+                deltaY: 20,
+                bubbles: true,
+                cancelable: true,
+            });
+            container.dispatchEvent(fitWheel);
+            expect(fitWheel.defaultPrevented).toBe(false);
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+            expect(starts).toHaveLength(0);
+
+            paginator.setAttribute("view-scale", "1.5");
+            const ctrlWheel = new WheelEvent("wheel", {
+                deltaX: 10,
+                deltaY: 20,
+                ctrlKey: true,
+                bubbles: true,
+                cancelable: true,
+            });
+            container.dispatchEvent(ctrlWheel);
+            expect(ctrlWheel.defaultPrevented).toBe(false);
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+            expect(starts).toHaveLength(0);
+
+            const metaWheel = new WheelEvent("wheel", {
+                deltaX: 10,
+                deltaY: 20,
+                metaKey: true,
+                bubbles: true,
+                cancelable: true,
+            });
+            container.dispatchEvent(metaWheel);
+            expect(metaWheel.defaultPrevented).toBe(false);
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+            expect(starts).toHaveLength(0);
+
+            paginator.setAttribute("flow", "scrolled");
+            const scrolledWheel = new WheelEvent("wheel", {
+                deltaX: 10,
+                deltaY: 20,
+                bubbles: true,
+                cancelable: true,
+            });
+            container.dispatchEvent(scrolledWheel);
+            expect(scrolledWheel.defaultPrevented).toBe(false);
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+            expect(starts).toHaveLength(0);
         } finally {
             destroyPaginator(paginator);
         }

@@ -1075,7 +1075,6 @@ export class Paginator extends HTMLElement {
             this.#scaleStage.style.willChange = 'transform'
         }
         this.#refreshStageBounds()
-        this.#updatePanScrollbars()
     }
     #clampStagePan() {
         const { maxPanX, maxPanY } = this.stageMetrics
@@ -1089,13 +1088,12 @@ export class Paginator extends HTMLElement {
         }
         this.#updatePanScrollbars()
     }
-    #panScrollbarGeometry(axis) {
-        const metrics = this.stageMetrics
+    #panScrollbarGeometry(axis, metrics = this.stageMetrics) {
         const overflow = axis === 'x' ? metrics.maxPanX : metrics.maxPanY
         const bar = axis === 'x' ? this.#panBarX : this.#panBarY
         const fallback = Math.max(1, axis === 'x'
-            ? finitePositive(this.#container?.clientWidth, 1)
-            : finitePositive(this.#container?.clientHeight, 1))
+            ? finitePositive(metrics.width, 1)
+            : finitePositive(metrics.height, 1))
         const rendered = axis === 'x' ? bar?.clientWidth : bar?.clientHeight
         const span = Math.max(1, finitePositive(rendered, fallback))
         const thumb = overflow > 0
@@ -1111,17 +1109,20 @@ export class Paginator extends HTMLElement {
         const metrics = this.stageMetrics
         const showX = !this.scrolled && metrics.scale > 1 && metrics.maxPanX > 0
         const showY = !this.scrolled && metrics.scale > 1 && metrics.maxPanY > 0
+        // Compute both axes from one layout snapshot before mutating styles.
+        const geometryX = showX ? this.#panScrollbarGeometry('x', metrics) : null
+        const geometryY = showY ? this.#panScrollbarGeometry('y', metrics) : null
         this.#panBarX.hidden = !showX
         this.#panBarY.hidden = !showY
-        if (showX) {
-            const { thumb, track, ratio } = this.#panScrollbarGeometry('x')
-            this.#panBarX.firstElementChild.style.width = `${thumb}px`
-            this.#panBarX.firstElementChild.style.transform = `translateX(${ratio * track}px)`
+        if (geometryX) {
+            this.#panBarX.firstElementChild.style.width = `${geometryX.thumb}px`
+            this.#panBarX.firstElementChild.style.transform =
+                `translateX(${geometryX.ratio * geometryX.track}px)`
         }
-        if (showY) {
-            const { thumb, track, ratio } = this.#panScrollbarGeometry('y')
-            this.#panBarY.firstElementChild.style.height = `${thumb}px`
-            this.#panBarY.firstElementChild.style.transform = `translateY(${ratio * track}px)`
+        if (geometryY) {
+            this.#panBarY.firstElementChild.style.height = `${geometryY.thumb}px`
+            this.#panBarY.firstElementChild.style.transform =
+                `translateY(${geometryY.ratio * geometryY.track}px)`
         }
     }
     #attachWheelDoc(doc) {
@@ -1145,8 +1146,9 @@ export class Paginator extends HTMLElement {
         if (!bar) return
         let drag = null
         bar.addEventListener('pointerdown', e => {
-            const geometry = this.#panScrollbarGeometry(axis)
+            if (bar.hidden) return
             const metrics = this.stageMetrics
+            const geometry = this.#panScrollbarGeometry(axis, metrics)
             const startX = finiteNumber(e.clientX, 0)
             const startY = finiteNumber(e.clientY, 0)
             drag = {
@@ -1163,6 +1165,10 @@ export class Paginator extends HTMLElement {
         })
         bar.addEventListener('pointermove', e => {
             if (!drag || e.pointerId !== drag.pointerId || drag.max <= 0) return
+            if (bar.hidden) {
+                drag = null
+                return
+            }
             const client = axis === 'x'
                 ? finiteNumber(e.clientX, drag.startClientX)
                 : finiteNumber(e.clientY, drag.startClientY)
@@ -1183,7 +1189,7 @@ export class Paginator extends HTMLElement {
         bar.addEventListener('lostpointercapture', end)
     }
     #onWheel(e) {
-        if (this.scrolled || this.#viewScale <= 1) return
+        if (this.scrolled || this.#viewScale <= 1 || e.ctrlKey || e.metaKey) return
         const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 800 : 1
         const dx = finiteNumber(e.deltaX, 0) * unit
         const dy = finiteNumber(e.deltaY, 0) * unit
@@ -1590,7 +1596,7 @@ export class Paginator extends HTMLElement {
     async #display(promise) {
         const res = await promise
         if (!res || res.index == null) return
-        const { index, src, anchor, onLoad, select } = res
+        const { index, src, anchor, onLoad, select, preservePan = false } = res
         this.#index = index
         const hasFocus = this.#view?.document?.hasFocus()
         if (src) {
@@ -1639,13 +1645,13 @@ export class Paginator extends HTMLElement {
             console.warn('[foliate] could not resolve anchor; showing section start', err)
             resolvedAnchor = 0
         }
-        // A bare section replacement (no explicit anchor) preserves the live
-        // scale/pan stage while it mounts the new section at its start.
-        const preservePan = Boolean(src) && anchor == null && !select
+        // Paged pan resets for every explicit navigation. Only an internal
+        // replacement path that opts in via `preservePan` keeps the live pan
+        // while mounting a replacement section inside the active stage.
         await this.#scrollToAnchor(
             resolvedAnchor,
             select ? 'selection' : 'navigation',
-            preservePan,
+            preservePan === true,
         )
         if (typeof anchor === 'function') this.#anchor = anchor
         if (hasFocus) this.focusView()
@@ -1653,9 +1659,9 @@ export class Paginator extends HTMLElement {
     #canGoToIndex(index) {
         return index >= 0 && index <= this.sections.length - 1
     }
-    async #goTo({ index, anchor, select}) {
+    async #goTo({ index, anchor, select, preservePan = false }) {
         if (!this.#canGoToIndex(index)) return
-        if (index === this.#index) await this.#display({ index, anchor, select })
+        if (index === this.#index) await this.#display({ index, anchor, select, preservePan })
         else {
             const oldIndex = this.#index
             const onLoad = detail => {
@@ -1664,7 +1670,7 @@ export class Paginator extends HTMLElement {
                 this.dispatchEvent(new CustomEvent('load', { detail }))
             }
             await this.#display(Promise.resolve(this.sections[index].load())
-                .then(src => ({ index, src, anchor, onLoad, select }))
+                .then(src => ({ index, src, anchor, onLoad, select, preservePan }))
                 .catch(e => {
                     console.warn(e)
                     console.warn(new Error(`Failed to load section ${index}`))
@@ -1675,7 +1681,15 @@ export class Paginator extends HTMLElement {
     async goTo(target) {
         if (this.#locked) return
         const resolved = await target
-        if (this.#canGoToIndex(resolved.index)) return this.#goTo(resolved)
+        // Explicit navigation never opts into pan preservation, even if the
+        // caller's target object carries extra internal-looking properties.
+        if (this.#canGoToIndex(resolved?.index)) {
+            return this.#goTo({
+                index: resolved.index,
+                anchor: resolved.anchor,
+                select: resolved.select,
+            })
+        }
     }
     #scrollPrev(distance) {
         if (!this.#view) return true
