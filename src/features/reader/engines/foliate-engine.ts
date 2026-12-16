@@ -1010,7 +1010,7 @@ export class FoliateEngine {
         // without waiting for a RAF so theme changes are instant.
         this.applySettingsSync();
         this.applySettingsAsync().catch(() => undefined);
-        this.invalidateInkLayout();
+        this.invalidateInkLayout({ refreshNow: false, schedule: true });
     }
 
     private extractMetadata(): DocMetadata {

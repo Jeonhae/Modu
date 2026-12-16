@@ -1,4 +1,4 @@
-import type { Annotation, InkPointAnchor, InkReflowPayloadAny } from "../../../core/types";
+import type { Annotation, InkPointAnchor, InkPointAnchorV2, InkReflowPayloadAny } from "../../../core/types";
 import { isInkAnnotation } from "../../../core/lib/ink-annotation";
 import {
     createInkAnchorCache,
@@ -6,6 +6,7 @@ import {
     type InkAnchorCache,
     type InkAnchorPoint,
 } from "../lib/ink-anchors";
+import { ReflowV2MeasurementCache, resolveReflowV2StrokePoints } from "../lib/reflow-ink-v2";
 import {
     comicPointToPage,
     pagePointToComic,
@@ -13,6 +14,7 @@ import {
     type Rect as ComicRect,
 } from "../lib/comic-ink-coordinates";
 import {
+    DEFAULT_INK_FONT_SIZE,
     computeInkOverlayOffset,
     convertInkPointsToOverlay,
     getComicDisplayScale,
@@ -69,6 +71,7 @@ export class FoliateInkRenderer {
     private layoutGeneration = 0;
     private revision = 0;
     private readonly anchorCache: InkAnchorCache = createInkAnchorCache(0);
+    private readonly v2MeasurementCache = new ReflowV2MeasurementCache();
     private resolvedPointsCache: Map<string, ResolvedInkPointsEntry> = new Map();
     /** Ink keys last drawn on each overlayer so stale strokes can be removed. */
     private overlayerKeys: WeakMap<object, Set<string>> = new WeakMap();
@@ -77,6 +80,7 @@ export class FoliateInkRenderer {
     /** Last observed pagination/layout signature per loaded section. */
     private paginationSignatures: Map<number, string> = new Map();
     private refreshFrame: number | null = null;
+    private refreshGeneration: number | null = null;
 
     constructor(private readonly host: FoliateInkRenderHost) {}
 
@@ -94,6 +98,10 @@ export class FoliateInkRenderer {
 
     getAnchorCache(): InkAnchorCache {
         return this.anchorCache;
+    }
+
+    getV2MeasurementCache(): ReflowV2MeasurementCache {
+        return this.v2MeasurementCache;
     }
 
     getContents(): any[] {
@@ -157,40 +165,47 @@ export class FoliateInkRenderer {
         return this.safeSerialize(value).value;
     }
 
-    private reflowPointSignature(point: unknown): { key: string; valid: boolean } {
+    private reflowPointSignature(point: unknown, version: unknown): { key: string; valid: boolean } {
         if (!point || typeof point !== "object") {
             return { key: `invalid:${this.safeSerialize(point).value}`, valid: false };
         }
         const candidate = point as Record<string, unknown>;
         if (candidate.kind === "text") {
-            const valid = typeof candidate.cfi === "string"
-                && candidate.cfi.trim().length > 0
-                && typeof candidate.dx === "number"
-                && Number.isFinite(candidate.dx)
-                && typeof candidate.dy === "number"
-                && Number.isFinite(candidate.dy);
+            const isV2 = version === 2;
+            const dx = isV2 ? candidate.dxEm : candidate.dx;
+            const dy = isV2 ? candidate.dyEm : candidate.dy;
+            const valid = typeof candidate.cfi === "string" && candidate.cfi.trim().length > 0
+                && typeof dx === "number" && Number.isFinite(dx)
+                && typeof dy === "number" && Number.isFinite(dy);
             return {
-                key: `t:${this.scalarKey(candidate.cfi)}:${this.scalarKey(candidate.dx)}:${this.scalarKey(candidate.dy)}`,
+                key: `${isV2 ? "t2" : "t"}:${this.scalarKey(candidate.cfi)}:${this.scalarKey(dx)}:${this.scalarKey(dy)}`,
                 valid,
             };
         }
-        if (candidate.kind === "block") {
-            const valid = typeof candidate.locator === "string"
-                && candidate.locator.trim().length > 0
-                && typeof candidate.dx === "number"
-                && Number.isFinite(candidate.dx)
-                && typeof candidate.dy === "number"
-                && Number.isFinite(candidate.dy);
+        if (candidate.kind === "block" || candidate.kind === "box") {
+            const isV2 = version === 2;
+            if (candidate.kind === "box") {
+                const valid = isV2 && typeof candidate.locator === "string" && candidate.locator.trim().length > 0
+                    && typeof candidate.fx === "number" && Number.isFinite(candidate.fx)
+                    && typeof candidate.fy === "number" && Number.isFinite(candidate.fy);
+                return {
+                    key: `x:${this.scalarKey(candidate.locator)}:${this.scalarKey(candidate.fx)}:${this.scalarKey(candidate.fy)}`,
+                    valid,
+                };
+            }
+            const dx = isV2 ? candidate.dxEm : candidate.dx;
+            const dy = isV2 ? candidate.dyEm : candidate.dy;
+            const valid = typeof candidate.locator === "string" && candidate.locator.trim().length > 0
+                && typeof dx === "number" && Number.isFinite(dx)
+                && typeof dy === "number" && Number.isFinite(dy);
             return {
-                key: `b:${this.scalarKey(candidate.locator)}:${this.scalarKey(candidate.dx)}:${this.scalarKey(candidate.dy)}`,
+                key: `${isV2 ? "b2" : "b"}:${this.scalarKey(candidate.locator)}:${this.scalarKey(dx)}:${this.scalarKey(dy)}`,
                 valid,
             };
         }
         if (candidate.kind === "section") {
-            const valid = typeof candidate.fx === "number"
-                && Number.isFinite(candidate.fx)
-                && typeof candidate.fy === "number"
-                && Number.isFinite(candidate.fy);
+            const valid = typeof candidate.fx === "number" && Number.isFinite(candidate.fx)
+                && typeof candidate.fy === "number" && Number.isFinite(candidate.fy);
             return {
                 key: `s:${this.scalarKey(candidate.fx)}:${this.scalarKey(candidate.fy)}`,
                 valid,
@@ -239,7 +254,7 @@ export class FoliateInkRenderer {
                     } else {
                         const points: string[] = [];
                         for (const point of record.points) {
-                            const signature = this.reflowPointSignature(point);
+                            const signature = this.reflowPointSignature(point, record.version);
                             points.push(signature.key);
                             if (!signature.valid) comparable = false;
                         }
@@ -289,11 +304,13 @@ export class FoliateInkRenderer {
                 this.annotations.set(annotation.id, annotation);
             }
         }
+        this.cancelScheduledRefresh();
         this.layoutGeneration += 1;
         this.revision += 1;
         this.anchorCache.generation = this.layoutGeneration;
         this.anchorCache.clear();
         this.resolvedPointsCache.clear();
+        this.v2MeasurementCache.clear();
         this.renderedOverlayers = new WeakMap();
     }
 
@@ -394,7 +411,6 @@ export class FoliateInkRenderer {
         sectionIndex: number,
         doc: Document | null,
     ): InkAnchorPoint[] {
-        if (payload.version !== 1) return [];
         const cached = this.resolvedPointsCache.get(annotation.id);
         if (
             cached
@@ -404,12 +420,29 @@ export class FoliateInkRenderer {
         ) {
             return cached.points;
         }
-        const sectionBox = sectionBoxForDocument(doc);
-        const points = resolveReflowStrokePoints(
-            payload,
-            { view: this.host.getView(), doc, sectionIndex, sectionBox },
-            { allowAnchor: this.createAnchorSectionGuard(sectionIndex) },
-        );
+        let points: InkAnchorPoint[];
+        if (payload.version === 2) {
+            points = resolveReflowV2StrokePoints(
+                payload,
+                {
+                    view: this.host.getView(),
+                    doc,
+                    sectionIndex,
+                    fallbackFontSize: this.host.getRenderScale() * DEFAULT_INK_FONT_SIZE,
+                    cache: this.v2MeasurementCache,
+                },
+                { allowAnchor: this.createAnchorSectionGuard(sectionIndex) as (anchor: InkPointAnchorV2, index: number) => boolean },
+            );
+        } else if (payload.version === 1) {
+            const sectionBox = sectionBoxForDocument(doc);
+            points = resolveReflowStrokePoints(
+                payload,
+                { view: this.host.getView(), doc, sectionIndex, sectionBox },
+                { allowAnchor: this.createAnchorSectionGuard(sectionIndex) as (anchor: InkPointAnchor, index: number) => boolean },
+            );
+        } else {
+            points = [];
+        }
         this.resolvedPointsCache.set(annotation.id, {
             generation: this.layoutGeneration,
             sectionIndex,
@@ -419,10 +452,10 @@ export class FoliateInkRenderer {
         return points;
     }
 
-    private createAnchorSectionGuard(sectionIndex: number): (anchor: InkPointAnchor) => boolean {
+    private createAnchorSectionGuard(sectionIndex: number): (anchor: InkPointAnchor | InkPointAnchorV2) => boolean {
         const view = this.host.getView();
         if (!view) return () => false;
-        return (anchor: InkPointAnchor) => {
+        return (anchor: InkPointAnchor | InkPointAnchorV2) => {
             if (anchor.kind === "section") return true;
             const locator = anchor.kind === "text" ? anchor.cfi : anchor.locator;
             let resolved: unknown;
@@ -813,16 +846,34 @@ export class FoliateInkRenderer {
         }
     }
 
-    private scheduleRefresh(): void {
-        if (typeof requestAnimationFrame !== "function") return;
-        if (this.refreshFrame !== null) {
+    private cancelScheduledRefresh(): void {
+        if (this.refreshFrame !== null && typeof cancelAnimationFrame === "function") {
             cancelAnimationFrame(this.refreshFrame);
         }
-        this.refreshFrame = requestAnimationFrame(() => {
+        this.refreshFrame = null;
+        this.refreshGeneration = null;
+    }
+
+    private scheduleRefresh(): void {
+        if (this.refreshFrame !== null) {
+            this.refreshGeneration = this.layoutGeneration;
+            return;
+        }
+        this.refreshGeneration = this.layoutGeneration;
+        const runRefresh = (): void => {
+            const expectedGeneration = this.refreshGeneration;
             this.refreshFrame = null;
+            this.refreshGeneration = null;
+            if (expectedGeneration !== this.layoutGeneration) return;
             this.resolvedPointsCache.clear();
+            this.v2MeasurementCache.clear();
             this.refreshLoadedSections(true);
-        });
+        };
+        if (typeof requestAnimationFrame !== "function") {
+            runRefresh();
+            return;
+        }
+        this.refreshFrame = requestAnimationFrame(runRefresh);
     }
 
     invalidateLayout(options: FoliateInkRenderInvalidateOptions = {}): void {
@@ -831,25 +882,25 @@ export class FoliateInkRenderer {
         this.anchorCache.generation = this.layoutGeneration;
         this.anchorCache.clear();
         this.resolvedPointsCache.clear();
-        if (options.refreshNow !== false) {
+        this.v2MeasurementCache.clear();
+        const refreshNow = options.refreshNow !== false;
+        const schedule = options.schedule === true || (options.refreshNow === false && options.schedule !== false);
+        if (refreshNow) {
+            this.cancelScheduledRefresh();
             this.refreshLoadedSections(false);
         }
-        if (options.schedule !== false) {
-            this.scheduleRefresh();
-        }
+        if (schedule) this.scheduleRefresh();
     }
 
     resetForNewBook(): void {
-        if (this.refreshFrame !== null && typeof cancelAnimationFrame === "function") {
-            cancelAnimationFrame(this.refreshFrame);
-        }
-        this.refreshFrame = null;
+        this.cancelScheduledRefresh();
         this.annotations.clear();
         this.layoutGeneration += 1;
         this.revision += 1;
         this.anchorCache.generation = this.layoutGeneration;
         this.anchorCache.clear();
         this.resolvedPointsCache.clear();
+        this.v2MeasurementCache.clear();
         this.overlayerKeys = new WeakMap();
         this.overlayerSignatures = new WeakMap();
         this.renderedOverlayers = new WeakMap();
@@ -857,12 +908,10 @@ export class FoliateInkRenderer {
     }
 
     destroy(): void {
-        if (this.refreshFrame !== null && typeof cancelAnimationFrame === "function") {
-            cancelAnimationFrame(this.refreshFrame);
-        }
-        this.refreshFrame = null;
+        this.cancelScheduledRefresh();
         this.annotations.clear();
         this.resolvedPointsCache.clear();
+        this.v2MeasurementCache.clear();
         this.overlayerKeys = new WeakMap();
         this.overlayerSignatures = new WeakMap();
         this.renderedOverlayers = new WeakMap();

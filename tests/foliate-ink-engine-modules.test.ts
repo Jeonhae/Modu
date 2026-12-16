@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
-import type { Annotation, InkReflowPayload } from "../src/core/types";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Annotation, InkReflowPayload, InkReflowPayloadV2 } from "../src/core/types";
 import { getHighlightSolidColor } from "../src/core/lib/design-tokens";
 import { INK_PLACEHOLDER_TEXT } from "../src/core/lib/ink-annotation";
 import {
@@ -11,6 +11,16 @@ import {
     FoliateInkRenderer,
     type FoliateInkRenderHost,
 } from "../src/features/reader/engines/foliate-ink-render-cache";
+import {
+    ReflowV2MeasurementCache,
+    resolveReflowV2StrokePoints,
+} from "../src/features/reader/lib/reflow-ink-v2";
+
+afterEach(() => {
+    document.body.innerHTML = "";
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+});
 
 interface RectInit {
     left: number;
@@ -59,6 +69,7 @@ function makeOverlayerMock() {
 
 function makeSectionDoc(rect: RectInit = { left: 0, top: 0, width: 400, height: 800 }) {
     const doc = document.implementation.createHTMLDocument("section");
+    Object.defineProperty(doc, "defaultView", { configurable: true, value: window });
     doc.body.innerHTML = "<p>Hello</p>";
     mockElementRect(doc.documentElement, rect);
     const paragraph = doc.querySelector("p") as HTMLParagraphElement;
@@ -507,5 +518,307 @@ describe("FoliateInkInteractionController extracted state", () => {
         dispatchPointer(doc, "pointerup", { clientX: 50, clientY: 400, pointerId: 2, button: 0 });
         expect(interaction.hasActiveGesture()).toBe(false);
         interaction.destroy();
+    });
+});
+
+function installAnimationFrames() {
+    let nextId = 1;
+    const frames = new Map<number, FrameRequestCallback>();
+    const requestFrame = vi.fn((callback: FrameRequestCallback) => {
+        const id = nextId++;
+        frames.set(id, callback);
+        return id;
+    });
+    const cancelFrame = vi.fn((id: number) => {
+        frames.delete(id);
+    });
+    vi.stubGlobal("requestAnimationFrame", requestFrame);
+    vi.stubGlobal("cancelAnimationFrame", cancelFrame);
+    return { requestFrame, cancelFrame, frames };
+}
+
+function makeBlockRendererHarness(id: string) {
+    const harness = makeRendererHarness();
+    harness.resolveNavigation.mockImplementation((target: string) =>
+        target === "block"
+            ? { index: 0, anchor: () => harness.paragraph }
+            : undefined,
+    );
+    harness.renderer.add(makeAnnotation(id, [
+        { kind: "block", locator: "block", dx: 5, dy: 5 },
+        { kind: "block", locator: "block", dx: 25, dy: 15 },
+    ]));
+    harness.mock.addInk.mockClear();
+    harness.resolveNavigation.mockClear();
+    return harness;
+}
+
+describe("FoliateInkRenderer v2 cache and refresh coalescing", () => {
+    it("reuses computed font size and box measurements within one layout generation", () => {
+        const p = document.createElement("p");
+        document.body.appendChild(p);
+        let measureCount = 0;
+        Object.defineProperty(p, "getBoundingClientRect", {
+            configurable: true,
+            value: () => { measureCount += 1; return { left: 10, top: 20, width: 100, height: 30, right: 110, bottom: 50, x: 10, y: 20, toJSON: () => ({}) } as DOMRect; },
+        });
+        const getStyle = vi.spyOn(window, "getComputedStyle").mockReturnValue({ fontSize: "18px" } as CSSStyleDeclaration);
+        const cache = new ReflowV2MeasurementCache();
+        const view = { resolveNavigation: () => ({ index: 0, anchor: () => p }) };
+        const payload: InkReflowPayloadV2 = {
+            version: 2, kind: "reflow", color: "blue", widthLevel: 2, sectionIndex: 0,
+            points: [
+                { kind: "block", locator: "b", dxEm: 0.5, dyEm: 0.5 },
+                { kind: "block", locator: "b", dxEm: 1, dyEm: 1 },
+            ],
+        };
+        expect(resolveReflowV2StrokePoints(payload, { view, doc: document, sectionIndex: 0, fallbackFontSize: 18, cache }))
+            .toEqual([{ x: 19, y: 29 }, { x: 28, y: 38 }]);
+        expect(getStyle).toHaveBeenCalledTimes(1);
+        expect(measureCount).toBe(1);
+        cache.clear();
+        resolveReflowV2StrokePoints(payload, { view, doc: document, sectionIndex: 0, fallbackFontSize: 18, cache });
+        expect(getStyle).toHaveBeenCalledTimes(2);
+        expect(measureCount).toBe(2);
+    });
+
+    it("coalesces consecutive deferrals into one frame and draws explicit invalidations synchronously", () => {
+        const { renderer, doc, mock } = makeRendererHarness();
+        const annotation = makeAnnotation("ink-1", [
+            { kind: "section", fx: 0.5, fy: 0.5 },
+            { kind: "section", fx: 0.75, fy: 0.5 },
+        ]);
+        renderer.add(annotation);
+        expect(mock.addInk).toHaveBeenCalledTimes(1);
+        mock.addInk.mockClear();
+
+        const { requestFrame, cancelFrame, frames } = installAnimationFrames();
+
+        mockElementRect(doc.documentElement, { left: 0, top: 0, width: 500, height: 800 });
+        renderer.invalidateLayout({ refreshNow: false, schedule: true });
+        renderer.invalidateLayout({ refreshNow: false, schedule: true });
+        expect(mock.addInk).not.toHaveBeenCalled();
+        expect(requestFrame).toHaveBeenCalledTimes(1);
+        expect(cancelFrame).not.toHaveBeenCalled();
+        expect(frames.size).toBe(1);
+        const frame = Array.from(frames.values())[0];
+        frames.clear();
+        frame(16);
+        expect(mock.addInk).toHaveBeenCalledTimes(1);
+        expect(mock.addInk).toHaveBeenLastCalledWith(
+            "ink-1",
+            [{ x: 250, y: 400 }, { x: 375, y: 400 }],
+            getHighlightSolidColor("blue"),
+            3,
+        );
+
+        mock.addInk.mockClear();
+        mockElementRect(doc.documentElement, { left: 0, top: 0, width: 550, height: 800 });
+        renderer.invalidateLayout({ refreshNow: false, schedule: true });
+        expect(mock.addInk).not.toHaveBeenCalled();
+        expect(requestFrame).toHaveBeenCalledTimes(2);
+        expect(frames.size).toBe(1);
+        const nextFrame = Array.from(frames.values())[0];
+        frames.clear();
+        nextFrame(16);
+        expect(mock.addInk).toHaveBeenCalledTimes(1);
+        expect(mock.addInk).toHaveBeenLastCalledWith(
+            "ink-1",
+            [{ x: 275, y: 400 }, { x: 412.5, y: 400 }],
+            getHighlightSolidColor("blue"),
+            3,
+        );
+
+        mock.addInk.mockClear();
+        requestFrame.mockClear();
+        cancelFrame.mockClear();
+        mockElementRect(doc.documentElement, { left: 0, top: 0, width: 600, height: 800 });
+        renderer.invalidateLayout();
+        expect(mock.addInk).toHaveBeenCalledTimes(1);
+        expect(mock.addInk).toHaveBeenLastCalledWith(
+            "ink-1",
+            [{ x: 300, y: 400 }, { x: 450, y: 400 }],
+            getHighlightSolidColor("blue"),
+            3,
+        );
+        expect(requestFrame).not.toHaveBeenCalled();
+        expect(cancelFrame).not.toHaveBeenCalled();
+    });
+
+    it("cancels a pending scheduled frame when synchronous invalidation refreshes", () => {
+        const { renderer, paragraph, mock, resolveNavigation } = makeBlockRendererHarness("ink-1");
+        const { requestFrame, cancelFrame, frames } = installAnimationFrames();
+
+        mockElementRect(paragraph, { left: 100, top: 200, width: 300, height: 120 });
+        renderer.invalidateLayout({ refreshNow: false, schedule: true });
+        expect(requestFrame).toHaveBeenCalledTimes(1);
+        expect(mock.addInk).not.toHaveBeenCalled();
+        expect(resolveNavigation).not.toHaveBeenCalled();
+        const frameId = Array.from(frames.keys())[0];
+        const staleFrame = frames.get(frameId)!;
+
+        mockElementRect(paragraph, { left: 200, top: 300, width: 300, height: 120 });
+        renderer.invalidateLayout();
+        expect(cancelFrame).toHaveBeenCalledWith(frameId);
+        expect(mock.addInk).toHaveBeenCalledTimes(1);
+        expect(mock.addInk).toHaveBeenLastCalledWith(
+            "ink-1",
+            [{ x: 205, y: 305 }, { x: 225, y: 315 }],
+            getHighlightSolidColor("blue"),
+            3,
+        );
+        const resolutionsAfterSyncRefresh = resolveNavigation.mock.calls.length;
+        expect(resolutionsAfterSyncRefresh).toBeGreaterThan(0);
+
+        staleFrame(16);
+        expect(mock.addInk).toHaveBeenCalledTimes(1);
+        expect(resolveNavigation.mock.calls.length).toBe(resolutionsAfterSyncRefresh);
+    });
+
+    it("refreshes synchronously when requestAnimationFrame is unavailable", () => {
+        const { renderer, doc, mock } = makeRendererHarness();
+        const annotation = makeAnnotation("ink-1", [
+            { kind: "section", fx: 0.5, fy: 0.5 },
+            { kind: "section", fx: 0.75, fy: 0.5 },
+        ]);
+        renderer.add(annotation);
+        mock.addInk.mockClear();
+
+        vi.stubGlobal("requestAnimationFrame", undefined);
+        mockElementRect(doc.documentElement, { left: 0, top: 0, width: 500, height: 800 });
+        renderer.invalidateLayout({ refreshNow: false, schedule: true });
+        expect(mock.addInk).toHaveBeenCalledTimes(1);
+        expect(mock.addInk).toHaveBeenLastCalledWith(
+            "ink-1",
+            [{ x: 250, y: 400 }, { x: 375, y: 400 }],
+            getHighlightSolidColor("blue"),
+            3,
+        );
+
+        mock.addInk.mockClear();
+        mockElementRect(doc.documentElement, { left: 0, top: 0, width: 600, height: 800 });
+        renderer.invalidateLayout({ refreshNow: false, schedule: true });
+        expect(mock.addInk).toHaveBeenCalledTimes(1);
+        expect(mock.addInk).toHaveBeenLastCalledWith(
+            "ink-1",
+            [{ x: 300, y: 400 }, { x: 450, y: 400 }],
+            getHighlightSolidColor("blue"),
+            3,
+        );
+    });
+
+    it("clears renderer measurements and cached points on invalidation, reload, and scheduled refresh", () => {
+        const { renderer, paragraph, mock, resolveNavigation } = makeRendererHarness();
+        resolveNavigation.mockImplementation((target: string) =>
+            target === "block"
+                ? { index: 0, anchor: () => paragraph }
+                : undefined,
+        );
+        let rect = { left: 10, top: 20, width: 100, height: 30 };
+        let measureCount = 0;
+        Object.defineProperty(paragraph, "getBoundingClientRect", {
+            configurable: true,
+            value: () => {
+                measureCount += 1;
+                return domRect(rect);
+            },
+        });
+        let styleCount = 0;
+        vi.spyOn(window, "getComputedStyle").mockImplementation((element: Element) => {
+            if (element === paragraph) styleCount += 1;
+            return { fontSize: "18px", getPropertyValue: () => "" } as unknown as CSSStyleDeclaration;
+        });
+        const annotation = makeAnnotation("v2-cache", [
+            { kind: "section", fx: 0.5, fy: 0.5 },
+            { kind: "section", fx: 0.75, fy: 0.5 },
+        ], {
+            ink: {
+                version: 2, kind: "reflow", color: "blue", widthLevel: 2, sectionIndex: 0,
+                points: [
+                    { kind: "block", locator: "block", dxEm: 0.5, dyEm: 0.5 },
+                    { kind: "block", locator: "block", dxEm: 1, dyEm: 1 },
+                ],
+            },
+        });
+        renderer.add(annotation);
+        expect(measureCount).toBe(1);
+        expect(styleCount).toBe(1);
+        expect(mock.addInk).toHaveBeenLastCalledWith(
+            "v2-cache",
+            [{ x: 19, y: 29 }, { x: 28, y: 38 }],
+            getHighlightSolidColor("blue"),
+            3,
+        );
+
+        renderer.renderForSection(0, true);
+        expect(measureCount).toBe(1);
+        expect(styleCount).toBe(1);
+
+        renderer.invalidateLayout();
+        expect(measureCount).toBe(2);
+        expect(styleCount).toBe(2);
+
+        renderer.loadInkAnnotations([annotation]);
+        renderer.renderForSection(0, true);
+        expect(measureCount).toBe(3);
+        expect(styleCount).toBe(3);
+
+        const { frames } = installAnimationFrames();
+        rect = { left: 100, top: 200, width: 100, height: 30 };
+        mock.addInk.mockClear();
+        renderer.invalidateLayout({ refreshNow: false, schedule: true });
+        expect(frames.size).toBe(1);
+        expect(measureCount).toBe(3);
+        expect(styleCount).toBe(3);
+        renderer.renderForSection(0, true);
+        expect(measureCount).toBe(4);
+        expect(styleCount).toBe(4);
+        expect(mock.addInk).toHaveBeenLastCalledWith(
+            "v2-cache",
+            [{ x: 109, y: 209 }, { x: 118, y: 218 }],
+            getHighlightSolidColor("blue"),
+            3,
+        );
+
+        rect = { left: 200, top: 300, width: 100, height: 30 };
+        mock.addInk.mockClear();
+        const frame = Array.from(frames.values())[0];
+        frames.clear();
+        frame(16);
+        expect(measureCount).toBe(5);
+        expect(styleCount).toBe(5);
+        expect(mock.addInk).toHaveBeenCalledTimes(1);
+        expect(mock.addInk).toHaveBeenLastCalledWith(
+            "v2-cache",
+            [{ x: 209, y: 309 }, { x: 218, y: 318 }],
+            getHighlightSolidColor("blue"),
+            3,
+        );
+    });
+
+    it("cancels pending scheduled refresh on resetForNewBook and destroy", () => {
+        const first = makeBlockRendererHarness("ink-reset");
+        const firstQueue = installAnimationFrames();
+        mockElementRect(first.paragraph, { left: 100, top: 200, width: 300, height: 120 });
+        first.renderer.invalidateLayout({ refreshNow: false, schedule: true });
+        const resetFrameId = Array.from(firstQueue.frames.keys())[0];
+        const resetFrame = firstQueue.frames.get(resetFrameId)!;
+        first.renderer.resetForNewBook();
+        expect(firstQueue.cancelFrame).toHaveBeenCalledWith(resetFrameId);
+        resetFrame(16);
+        expect(first.mock.addInk).not.toHaveBeenCalled();
+        expect(first.resolveNavigation).not.toHaveBeenCalled();
+
+        const second = makeBlockRendererHarness("ink-destroy");
+        const secondQueue = installAnimationFrames();
+        mockElementRect(second.paragraph, { left: 100, top: 200, width: 300, height: 120 });
+        second.renderer.invalidateLayout({ refreshNow: false, schedule: true });
+        const destroyFrameId = Array.from(secondQueue.frames.keys())[0];
+        const destroyFrame = secondQueue.frames.get(destroyFrameId)!;
+        second.renderer.destroy();
+        expect(secondQueue.cancelFrame).toHaveBeenCalledWith(destroyFrameId);
+        destroyFrame(16);
+        expect(second.mock.addInk).not.toHaveBeenCalled();
+        expect(second.resolveNavigation).not.toHaveBeenCalled();
     });
 });

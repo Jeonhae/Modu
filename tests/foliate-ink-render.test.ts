@@ -63,6 +63,7 @@ function mockElementRect(element: Element, rect: RectInit): void {
 
 function makeSectionDoc(rect: RectInit = { left: 0, top: 0, width: 400, height: 800 }, html = "<p>Hello</p>"): Document {
     const doc = document.implementation.createHTMLDocument("section");
+    Object.defineProperty(doc, "defaultView", { configurable: true, value: window });
     doc.body.innerHTML = html;
     mockElementRect(doc.documentElement, rect);
     return doc;
@@ -163,12 +164,16 @@ const nextFrame = () => new Promise<void>((resolve) => {
     raf(() => resolve());
 });
 
+const rangeRectDescriptor = Object.getOwnPropertyDescriptor(Range.prototype, "getBoundingClientRect");
+
 beforeEach(() => {
     document.body.innerHTML = "";
 });
 
 afterEach(() => {
     vi.restoreAllMocks();
+    if (rangeRectDescriptor) Object.defineProperty(Range.prototype, "getBoundingClientRect", rangeRectDescriptor);
+    else delete (Range.prototype as unknown as Record<string, unknown>).getBoundingClientRect;
 });
 
 describe("foliate ink rendering core", () => {
@@ -700,7 +705,7 @@ describe("foliate ink rendering core", () => {
 });
 
 describe("FoliateEngine ink rendering", () => {
-    it("does not resolve v2 reflow payloads through the v1 section resolver", async () => {
+    it("resolves v2 reflow payloads through the v2 section resolver", async () => {
         const doc = makeSectionDoc();
         const mock = makeOverlayerMock();
         const view = { renderer: { getContents: () => [{ index: 0, doc, overlayer: mock.overlayer }] } };
@@ -730,13 +735,136 @@ describe("FoliateEngine ink rendering", () => {
             createdAt: new Date(2026, 0, 1),
             ink,
         };
-        expect(renderer.resolvePointsForAnnotation(annotation, ink, 0, doc)).toEqual([]);
+        expect(renderer.resolvePointsForAnnotation(annotation, ink, 0, doc))
+            .toEqual([{ x: 200, y: 400 }, { x: 300, y: 400 }]);
 
         const { engine } = makeHarness({
             sections: [{ index: 0, doc, overlayer: mock.overlayer }],
         });
         await engine.addInkAnnotation(annotation);
+        expect(mock.addInk).toHaveBeenCalledWith(
+            "v2-sections",
+            [{ x: 200, y: 400 }, { x: 300, y: 400 }],
+            getHighlightSolidColor("blue"),
+            3,
+        );
+    });
+
+    it("returns no points for unknown reflow payload versions", async () => {
+        const doc = makeSectionDoc();
+        const mock = makeOverlayerMock();
+        const view = { renderer: { getContents: () => [{ index: 0, doc, overlayer: mock.overlayer }] } };
+        const renderer = new FoliateInkRenderer({
+            getView: () => view,
+            getBook: () => ({}),
+            getRenderScale: () => 1,
+        });
+        const ink = {
+            version: 3,
+            kind: "reflow",
+            color: "blue",
+            widthLevel: 2,
+            sectionIndex: 0,
+            points: [
+                { kind: "section", fx: 0.5, fy: 0.5 },
+                { kind: "section", fx: 0.75, fy: 0.5 },
+            ],
+        } as unknown as InkReflowPayloadV2;
+        const annotation: Annotation = {
+            id: "v3-sections",
+            bookId: "book-1",
+            type: "note",
+            location: "section:0",
+            selectedText: INK_PLACEHOLDER_TEXT,
+            color: "blue",
+            createdAt: new Date(2026, 0, 1),
+            ink,
+        };
+        expect(renderer.resolvePointsForAnnotation(annotation, ink, 0, doc)).toEqual([]);
+        const { engine } = makeHarness({
+            sections: [{ index: 0, doc, overlayer: mock.overlayer }],
+        });
+        await engine.addInkAnnotation(annotation);
         expect(mock.addInk).not.toHaveBeenCalled();
+    });
+
+    it("resolves v2 section anchors against the unclamped content-flow box", async () => {
+        const doc = makeSectionDoc({ left: 0, top: 0, width: 400, height: 800 });
+        vi.spyOn(doc, "createRange").mockReturnValue({
+            selectNodeContents: vi.fn(),
+            getBoundingClientRect: () => domRect({ left: 10, top: 20, width: 200, height: 400 }),
+        } as unknown as Range);
+        const mock = makeOverlayerMock();
+        const { engine } = makeHarness({
+            sections: [{ index: 0, doc, overlayer: mock.overlayer }],
+        });
+        await engine.addInkAnnotation(sectionInk("v2-flow", 0, [], {
+            ink: {
+                version: 2, kind: "reflow", color: "blue", widthLevel: 2, sectionIndex: 0,
+                points: [
+                    { kind: "section", fx: 1.25, fy: 0.5 },
+                    { kind: "section", fx: 0.5, fy: 0.5 },
+                ],
+            },
+        }));
+        expect(mock.addInk).toHaveBeenLastCalledWith(
+            "v2-flow",
+            [{ x: 260, y: 220 }, { x: 110, y: 220 }],
+            getHighlightSolidColor("blue"),
+            3,
+        );
+    });
+
+    it("skips cross-section v2 anchors while allowing section anchors", async () => {
+        const doc = makeSectionDoc({ left: 0, top: 0, width: 400, height: 800 }, "<p>Hello</p><img id='pic'>");
+        const p = doc.querySelector("p")!;
+        const img = doc.querySelector("img")!;
+        const text = p.firstChild as Text;
+        mockElementRect(p, { left: 10, top: 20, width: 100, height: 30 });
+        mockElementRect(img, { left: 20, top: 80, width: 200, height: 100 });
+        Object.defineProperty(doc, "caretPositionFromPoint", { configurable: true, value: () => ({ offsetNode: text, offset: 0 }) });
+        const mock = makeOverlayerMock();
+        const resolveNavigation = vi.fn((target: string) => {
+            if (target === "cross-text") return { index: 2, anchor: () => p };
+            if (target === "cross-block") return { index: 2, anchor: () => p };
+            if (target === "cross-box") return { index: 2, anchor: () => img };
+            return null;
+        });
+        vi.spyOn(window, "getComputedStyle").mockReturnValue({ fontSize: "18px", getPropertyValue: () => "" } as unknown as CSSStyleDeclaration);
+        const { engine } = makeHarness({
+            sections: [{ index: 1, doc, overlayer: mock.overlayer }],
+            resolveNavigation,
+        });
+        await engine.addInkAnnotation(sectionInk("cross-only", 1, [], {
+            ink: {
+                version: 2, kind: "reflow", color: "blue", widthLevel: 2, sectionIndex: 1,
+                points: [
+                    { kind: "text", cfi: "cross-text", dxEm: 0.5, dyEm: 0.5 },
+                    { kind: "block", locator: "cross-block", dxEm: 0.5, dyEm: 0.5 },
+                    { kind: "box", locator: "cross-box", fx: 0.5, fy: 0.5 },
+                ],
+            },
+        }));
+        expect(mock.addInk).not.toHaveBeenCalled();
+
+        await engine.addInkAnnotation(sectionInk("cross-mixed", 1, [], {
+            ink: {
+                version: 2, kind: "reflow", color: "blue", widthLevel: 2, sectionIndex: 1,
+                points: [
+                    { kind: "text", cfi: "cross-text", dxEm: 0.5, dyEm: 0.5 },
+                    { kind: "block", locator: "cross-block", dxEm: 0.5, dyEm: 0.5 },
+                    { kind: "box", locator: "cross-box", fx: 0.5, fy: 0.5 },
+                    { kind: "section", fx: 0.25, fy: 0.25 },
+                    { kind: "section", fx: 0.5, fy: 0.5 },
+                ],
+            },
+        }));
+        expect(mock.addInk).toHaveBeenLastCalledWith(
+            "cross-mixed",
+            [{ x: 100, y: 200 }, { x: 200, y: 400 }],
+            getHighlightSolidColor("blue"),
+            3,
+        );
     });
 
     it("renders reflow ink through the dedicated overlayer API and never as text highlights", async () => {
@@ -1302,5 +1430,97 @@ describe("FoliateEngine ink rendering", () => {
         ])])).resolves.toBeUndefined();
         expect(textOnlyOverlayer.redraw).toHaveBeenCalled();
         expect(view.addAnnotation).not.toHaveBeenCalled();
+    });
+
+    it("scales v2 text, block, and media box ink when font size or zoom changes", async () => {
+        const doc = makeSectionDoc({ left: 0, top: 0, width: 400, height: 800 }, "<p>Hello</p><img id='pic'>");
+        const p = doc.querySelector("p")!;
+        const img = doc.querySelector("img")!;
+        const text = p.firstChild as Text;
+        mockElementRect(p, { left: 10, top: 20, width: 100, height: 30 });
+        mockElementRect(img, { left: 20, top: 80, width: 200, height: 100 });
+        Object.defineProperty(doc, "caretPositionFromPoint", { configurable: true, value: () => ({ offsetNode: text, offset: 0 }) });
+        let currentRangeRect = { left: 100, top: 50, width: 13, height: 20 };
+        Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+            configurable: true,
+            writable: true,
+            value: () => domRect(currentRangeRect),
+        });
+        const mock = makeOverlayerMock();
+        const resolveNavigation = vi.fn((target: string) => {
+            if (target === "text-cfi") return { index: 0, anchor: (d: Document) => { const r = d.createRange(); r.setStart(text, 0); r.setEnd(text, 1); return r; } };
+            if (target === "block-cfi") return { index: 0, anchor: () => p };
+            if (target === "img-cfi") return { index: 0, anchor: () => img };
+            return null;
+        });
+        const { engine, view } = makeHarness({
+            sections: [{ index: 0, doc, overlayer: mock.overlayer }],
+            resolveNavigation,
+        });
+        vi.spyOn(window, "getComputedStyle").mockReturnValue({ fontSize: "18px", getPropertyValue: () => "" } as unknown as CSSStyleDeclaration);
+        await engine.addInkAnnotation(sectionInk("v2", 0, [], {
+            ink: {
+                version: 2, kind: "reflow", color: "blue", widthLevel: 2, sectionIndex: 0,
+                points: [
+                    { kind: "text", cfi: "text-cfi", dxEm: 0.5, dyEm: -0.25 },
+                    { kind: "box", locator: "img-cfi", fx: 0.25, fy: 0.5 },
+                    { kind: "block", locator: "block-cfi", dxEm: 1, dyEm: 0.5 },
+                ],
+            },
+        }));
+        expect(mock.addInk).toHaveBeenLastCalledWith("v2", [
+            { x: 109, y: 45.5 }, { x: 70, y: 130 }, { x: 28, y: 29 },
+        ], getHighlightSolidColor("blue"), 3);
+
+        mockElementRect(p, { left: 10, top: 20, width: 200, height: 60 });
+        currentRangeRect = { left: 100, top: 80, width: 26, height: 40 };
+        vi.spyOn(window, "getComputedStyle").mockReturnValue({ fontSize: "36px", getPropertyValue: () => "" } as unknown as CSSStyleDeclaration);
+        engine.setZoomLevel(2);
+        expect(mock.addInk).toHaveBeenLastCalledWith("v2", [
+            { x: 118, y: 71 }, { x: 70, y: 130 }, { x: 46, y: 38 },
+        ], getHighlightSolidColor("blue"), 6);
+        expect(view.search).not.toHaveBeenCalled();
+    });
+
+    it("keeps fixed-pixel publisher text geometry while width follows global content scale", async () => {
+        const doc = makeSectionDoc({ left: 0, top: 0, width: 400, height: 800 }, "<p>Hello</p>");
+        const p = doc.querySelector("p")!;
+        const text = p.firstChild as Text;
+        mockElementRect(p, { left: 10, top: 20, width: 100, height: 30 });
+        Object.defineProperty(doc, "caretPositionFromPoint", { configurable: true, value: () => ({ offsetNode: text, offset: 0 }) });
+        const mock = makeOverlayerMock();
+        const { engine } = makeHarness({
+            sections: [{ index: 0, doc, overlayer: mock.overlayer }],
+            resolveNavigation: () => ({ index: 0, anchor: (d: Document) => {
+                const r = d.createRange(); r.setStart(text, 0); r.setEnd(text, 1); return r;
+            } }),
+        });
+        Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+            configurable: true,
+            writable: true,
+            value: () => domRect({ left: 100, top: 50, width: 8, height: 16 }),
+        });
+        vi.spyOn(window, "getComputedStyle").mockReturnValue({ fontSize: "18px", getPropertyValue: () => "" } as unknown as CSSStyleDeclaration);
+        await engine.addInkAnnotation(sectionInk("fixed-px", 0, [], {
+            ink: { version: 2, kind: "reflow", color: "blue", widthLevel: 2, sectionIndex: 0,
+                points: [{ kind: "text", cfi: "fixed", dxEm: 0.5, dyEm: 0.5 }, { kind: "text", cfi: "fixed", dxEm: 1, dyEm: 1 }] },
+        }));
+        engine.setZoomLevel(2);
+        expect(mock.addInk).toHaveBeenLastCalledWith("fixed-px",
+            [{ x: 109, y: 59 }, { x: 118, y: 68 }], getHighlightSolidColor("blue"), 6);
+    });
+
+    it("keeps v1 section placement unchanged after a layout refresh", async () => {
+        const doc = makeSectionDoc({ left: 0, top: 0, width: 400, height: 800 });
+        const mock = makeOverlayerMock();
+        const { engine } = makeHarness({ sections: [{ index: 0, doc, overlayer: mock.overlayer }] });
+        const v1 = sectionInk("legacy", 0, [
+            { kind: "section", fx: 0.5, fy: 0.5 },
+            { kind: "section", fx: 0.75, fy: 0.5 },
+        ]);
+        await engine.addInkAnnotation(v1);
+        expect(mock.addInk).toHaveBeenLastCalledWith("legacy", [{ x: 200, y: 400 }, { x: 300, y: 400 }], getHighlightSolidColor("blue"), 3);
+        engine.refreshInkLayout();
+        expect(mock.addInk).toHaveBeenLastCalledWith("legacy", [{ x: 200, y: 400 }, { x: 300, y: 400 }], getHighlightSolidColor("blue"), 3);
     });
 });
