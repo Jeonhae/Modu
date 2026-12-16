@@ -277,31 +277,46 @@
              '-webkit-line-box-contain': 'block glyphs replaced',
          })
          setStylesImportant(doc.body, {
-@@ -342,71 +366,81 @@
-         const { width, height, margin } = this.#layout
+@@ -339,74 +363,89 @@
+         this.expand()
+     }
+     setImageSize() {
+-        const { width, height, margin } = this.#layout
++        const { flow, width, height, margin } = this.#layout
          const vertical = this.#vertical
          const doc = this.document
 +        if (!doc?.body || !doc?.defaultView) return
-+        const maxH = Math.max(100, height - margin * 2)
-+        const maxW = Math.max(100, width - margin * 2)
++        // Scrolled flow never had finite image caps before (its layout omitted
++        // viewport dimensions), so keep only the flow's computed side there.
++        const hasViewport = flow !== 'scrolled'
++            && Number.isFinite(width) && Number.isFinite(height) && Number.isFinite(margin)
++        const maxH = hasViewport ? Math.max(100, height - margin * 2) : null
++        const maxW = hasViewport ? Math.max(100, width - margin * 2) : null
          for (const el of doc.body.querySelectorAll('img, svg, video')) {
 -            // preserve max size if they are already set
              const { maxHeight, maxWidth } = doc.defaultView.getComputedStyle(el)
-             setStylesImportant(el, {
-                 'max-height': vertical
-                     ? (maxHeight !== 'none' && maxHeight !== '0px' ? maxHeight : '100%')
+-            setStylesImportant(el, {
+-                'max-height': vertical
+-                    ? (maxHeight !== 'none' && maxHeight !== '0px' ? maxHeight : '100%')
 -                    : `${height - margin * 2}px`,
-+                    : `${maxH}px`,
-                 'max-width': vertical
+-                'max-width': vertical
 -                    ? `${width - margin * 2}px`
-+                    ? `${maxW}px`
-                     : (maxWidth !== 'none' && maxWidth !== '0px' ? maxWidth : '100%'),
+-                    : (maxWidth !== 'none' && maxWidth !== '0px' ? maxWidth : '100%'),
++            const styles = {
++                ...(vertical
++                    ? { 'max-height': maxHeight !== 'none' && maxHeight !== '0px' ? maxHeight : '100%' }
++                    : maxH != null ? { 'max-height': `${maxH}px` } : {}),
++                ...(vertical
++                    ? maxW != null ? { 'max-width': `${maxW}px` } : {}
++                    : { 'max-width': maxWidth !== 'none' && maxWidth !== '0px' ? maxWidth : '100%' }),
                  'object-fit': 'contain',
                  'page-break-inside': 'avoid',
 +                '-webkit-column-break-inside': 'avoid',
                  'break-inside': 'avoid',
                  'box-sizing': 'border-box',
-             })
+-            })
++            }
++            setStylesImportant(el, styles)
          }
      }
      expand() {
@@ -407,7 +422,7 @@
      }
      set overlayer(overlayer) {
          this.#overlayer = overlayer
-@@ -416,14 +450,14 @@
+@@ -416,14 +455,14 @@
          return this.#overlayer
      }
      destroy() {
@@ -425,7 +440,7 @@
          'max-inline-size', 'max-block-size', 'max-column-count',
      ]
      #root = this.attachShadow({ mode: 'closed' })
-@@ -431,6 +465,8 @@
+@@ -431,6 +470,8 @@
      #top
      #background
      #container
@@ -434,7 +449,7 @@
      #header
      #footer
      #view
-@@ -438,9 +474,9 @@
+@@ -438,9 +479,9 @@
      #rtl = false
      #margin = 0
      #index = -1
@@ -446,7 +461,7 @@
      #styles
      #styleMap = new WeakMap()
      #mediaQuery = matchMedia('(prefers-color-scheme: dark)')
-@@ -449,6 +485,13 @@
+@@ -449,6 +490,13 @@
      #touchState
      #touchScrolled
      #lastVisibleRange
@@ -460,7 +475,7 @@
      constructor() {
          super()
          this.#root.innerHTML = `<style>
-@@ -499,19 +542,63 @@
+@@ -499,19 +547,63 @@
                  }
              }
          }
@@ -526,7 +541,7 @@
          }
          #header {
              grid-column: 3 / 4;
-@@ -544,7 +631,7 @@
+@@ -544,7 +636,7 @@
          <div id="top">
              <div id="background" part="filter"></div>
              <div id="header"></div>
@@ -535,7 +550,7 @@
              <div id="footer"></div>
          </div>
          `
-@@ -552,8 +639,11 @@
+@@ -552,8 +644,11 @@
          this.#top = this.#root.getElementById('top')
          this.#background = this.#root.getElementById('background')
          this.#container = this.#root.getElementById('container')
@@ -547,7 +562,7 @@
  
          this.#observer.observe(this.#container)
          this.#container.addEventListener('scroll', () => this.dispatchEvent(new Event('scroll')))
-@@ -568,7 +658,9 @@
+@@ -568,7 +663,9 @@
          this.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
          this.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)
          this.addEventListener('touchend', this.#onTouchEnd.bind(this))
@@ -558,7 +573,7 @@
              doc.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
              doc.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)
              doc.addEventListener('touchend', this.#onTouchEnd.bind(this))
-@@ -583,40 +675,66 @@
+@@ -583,40 +680,66 @@
                  else setSelectionTo(this.#anchor, -1)
              }
          })
@@ -647,7 +662,7 @@
          })
  
          this.#mediaQueryListener = () => {
-@@ -637,10 +755,13 @@
+@@ -637,10 +760,13 @@
                  this.#top.style.setProperty('--_' + name, value)
                  break
              case 'max-inline-size':
@@ -662,7 +677,7 @@
          }
      }
      open(book) {
-@@ -650,29 +771,62 @@
+@@ -650,29 +776,62 @@
              if (detail.type !== 'text/css') return
              const w = innerWidth
              const h = innerHeight
@@ -738,7 +753,7 @@
          return this.#view
      }
      #beforeRender({ vertical, rtl, background }) {
-@@ -680,42 +834,28 @@
+@@ -680,42 +839,28 @@
          this.#rtl = rtl
          this.#top.classList.toggle('vertical', vertical)
  
@@ -794,7 +809,7 @@
              this.setAttribute('dir', vertical ? 'rtl' : 'ltr')
              this.#top.style.padding = '0'
              const columnWidth = maxInlineSize
-@@ -725,15 +865,15 @@
+@@ -725,15 +870,15 @@
              this.#header.replaceChildren()
              this.#footer.replaceChildren()
  
@@ -814,7 +829,7 @@
              : divisor
          const marginalStyle = {
              gridTemplateColumns: `repeat(${marginalDivisor}, 1fr)`,
-@@ -749,10 +889,32 @@
+@@ -749,10 +894,31 @@
          this.#header.replaceChildren(...heads)
          this.#footer.replaceChildren(...feet)
  
@@ -822,10 +837,9 @@
 +        return { height: safeHeight, width: safeWidth, margin, gap, columnWidth }
      }
      render() {
-         if (!this.#view) return
-+        
 +        void this.offsetWidth
 +        this.#refreshStageBounds()
+         if (!this.#view) return
 +        const { width, height } = this.#readLogicalViewport()
 +        const measuredWidth = finitePositive(width, 0)
 +        const measuredHeight = finitePositive(height, 0)
@@ -848,7 +862,7 @@
          this.#view.render(this.#beforeRender({
              vertical: this.#vertical,
              rtl: this.#rtl,
-@@ -773,33 +935,163 @@
+@@ -773,33 +939,165 @@
              : scrolled ? 'height' : 'width'
      }
      get size() {
@@ -906,18 +920,20 @@
 +            const rect = container.getBoundingClientRect?.()
 +            const rectWidth = finitePositive(rect?.width, 0)
 +            const rectHeight = finitePositive(rect?.height, 0)
++            const offsetWidth = finiteNumber(container.offsetWidth, 0)
++            const offsetHeight = finiteNumber(container.offsetHeight, 0)
 +            const clientWidth = finitePositive(container.clientWidth, 0)
 +            const clientHeight = finitePositive(container.clientHeight, 0)
 +            if (this.scrolled) {
-+                // Scrollbars consume part of the container's border box; keep
-+                // logical bounds stable across gutter appearance changes.
-+                const gutter = Math.max(
-+                    Math.max(0, finiteNumber(container.offsetWidth, 0) - clientWidth),
-+                    Math.max(0, finiteNumber(container.offsetHeight, 0) - clientHeight),
-+                )
++                // Scrollbars consume part of the container's border box per
++                // axis; keep logical bounds stable across gutter appearance.
++                const gutterX = Math.max(0, offsetWidth - clientWidth)
++                const gutterY = Math.max(0, offsetHeight - clientHeight)
++                const width = clientWidth > 0 ? clientWidth : rectWidth - gutterX
++                const height = clientHeight > 0 ? clientHeight : rectHeight - gutterY
 +                return {
-+                    width: finitePositive(rectWidth - gutter, clientWidth),
-+                    height: finitePositive(rectHeight - gutter, clientHeight),
++                    width: Math.max(0, finiteNumber(width, 0)),
++                    height: Math.max(0, finiteNumber(height, 0)),
 +                }
 +            }
 +            return {
@@ -940,6 +956,7 @@
 +            this.#scaleStage.style.height = height > 0 ? `${height}px` : '100%'
 +            this.#scaleStage.style.removeProperty('min-height')
 +        }
++        this.#clampStagePan()
 +    }
 +    #applyViewScale() {
 +        const scale = finitePositive(parseFloat(this.getAttribute('view-scale')), 1)
@@ -952,7 +969,6 @@
 +            this.#scaleStage.style.transform = `scale(${scale})`
 +            this.#scaleStage.style.willChange = 'transform'
 +        }
-+        this.#clampStagePan()
 +        this.#refreshStageBounds()
 +    }
 +    #clampStagePan() {
@@ -1023,7 +1039,7 @@
      }
      snap(vx, vy) {
          const velocity = this.#vertical ? vy : vx
-@@ -814,55 +1106,162 @@
+@@ -814,55 +1112,162 @@
  
          this.#scrollToPage(page, 'snap').then(() => {
              const dir = page <= 0 ? -1 : page >= pages - 1 ? 1 : null
@@ -1202,7 +1218,7 @@
      #getRectMapper() {
          if (this.scrolled) {
              const size = this.viewSize
-@@ -881,95 +1280,157 @@
+@@ -881,95 +1286,157 @@
                  : f => f
      }
      async #scrollToRect(rect, reason) {
@@ -1402,7 +1418,7 @@
          this.#index = index
          const hasFocus = this.#view?.document?.hasFocus()
          if (src) {
-@@ -979,6 +1440,18 @@
+@@ -979,6 +1446,18 @@
                      const $styleBefore = doc.createElement('style')
                      doc.head.prepend($styleBefore)
                      const $style = doc.createElement('style')
@@ -1421,7 +1437,7 @@
                      doc.head.append($style)
                      this.#styleMap.set(doc, [$styleBefore, $style])
                  }
-@@ -994,14 +1467,27 @@
+@@ -994,14 +1473,27 @@
              }))
              this.#view = view
          }
@@ -1451,7 +1467,7 @@
          if (index === this.#index) await this.#display({ index, anchor, select })
          else {
              const oldIndex = this.#index
-@@ -1015,7 +1501,7 @@
+@@ -1015,7 +1507,7 @@
                  .catch(e => {
                      console.warn(e)
                      console.warn(new Error(`Failed to load section ${index}`))
@@ -1460,7 +1476,7 @@
                  }))
          }
      }
-@@ -1060,14 +1546,24 @@
+@@ -1060,14 +1552,24 @@
      async #turnPage(dir, distance) {
          if (this.#locked) return
          this.#locked = true
@@ -1493,7 +1509,7 @@
      }
      prev(distance) {
          return this.#turnPage(-1, distance)
-@@ -1108,21 +1604,22 @@
+@@ -1108,21 +1610,22 @@
              $style.textContent = style
          } else $style.textContent = styles
  

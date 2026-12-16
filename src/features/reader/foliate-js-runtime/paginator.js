@@ -363,27 +363,32 @@ class View {
         this.expand()
     }
     setImageSize() {
-        const { width, height, margin } = this.#layout
+        const { flow, width, height, margin } = this.#layout
         const vertical = this.#vertical
         const doc = this.document
         if (!doc?.body || !doc?.defaultView) return
-        const maxH = Math.max(100, height - margin * 2)
-        const maxW = Math.max(100, width - margin * 2)
+        // Scrolled flow never had finite image caps before (its layout omitted
+        // viewport dimensions), so keep only the flow's computed side there.
+        const hasViewport = flow !== 'scrolled'
+            && Number.isFinite(width) && Number.isFinite(height) && Number.isFinite(margin)
+        const maxH = hasViewport ? Math.max(100, height - margin * 2) : null
+        const maxW = hasViewport ? Math.max(100, width - margin * 2) : null
         for (const el of doc.body.querySelectorAll('img, svg, video')) {
             const { maxHeight, maxWidth } = doc.defaultView.getComputedStyle(el)
-            setStylesImportant(el, {
-                'max-height': vertical
-                    ? (maxHeight !== 'none' && maxHeight !== '0px' ? maxHeight : '100%')
-                    : `${maxH}px`,
-                'max-width': vertical
-                    ? `${maxW}px`
-                    : (maxWidth !== 'none' && maxWidth !== '0px' ? maxWidth : '100%'),
+            const styles = {
+                ...(vertical
+                    ? { 'max-height': maxHeight !== 'none' && maxHeight !== '0px' ? maxHeight : '100%' }
+                    : maxH != null ? { 'max-height': `${maxH}px` } : {}),
+                ...(vertical
+                    ? maxW != null ? { 'max-width': `${maxW}px` } : {}
+                    : { 'max-width': maxWidth !== 'none' && maxWidth !== '0px' ? maxWidth : '100%' }),
                 'object-fit': 'contain',
                 'page-break-inside': 'avoid',
                 '-webkit-column-break-inside': 'avoid',
                 'break-inside': 'avoid',
                 'box-sizing': 'border-box',
-            })
+            }
+            setStylesImportant(el, styles)
         }
     }
     expand() {
@@ -892,10 +897,9 @@ export class Paginator extends HTMLElement {
         return { height: safeHeight, width: safeWidth, margin, gap, columnWidth }
     }
     render() {
-        if (!this.#view) return
-        
         void this.offsetWidth
         this.#refreshStageBounds()
+        if (!this.#view) return
         const { width, height } = this.#readLogicalViewport()
         const measuredWidth = finitePositive(width, 0)
         const measuredHeight = finitePositive(height, 0)
@@ -984,18 +988,20 @@ export class Paginator extends HTMLElement {
             const rect = container.getBoundingClientRect?.()
             const rectWidth = finitePositive(rect?.width, 0)
             const rectHeight = finitePositive(rect?.height, 0)
+            const offsetWidth = finiteNumber(container.offsetWidth, 0)
+            const offsetHeight = finiteNumber(container.offsetHeight, 0)
             const clientWidth = finitePositive(container.clientWidth, 0)
             const clientHeight = finitePositive(container.clientHeight, 0)
             if (this.scrolled) {
-                // Scrollbars consume part of the container's border box; keep
-                // logical bounds stable across gutter appearance changes.
-                const gutter = Math.max(
-                    Math.max(0, finiteNumber(container.offsetWidth, 0) - clientWidth),
-                    Math.max(0, finiteNumber(container.offsetHeight, 0) - clientHeight),
-                )
+                // Scrollbars consume part of the container's border box per
+                // axis; keep logical bounds stable across gutter appearance.
+                const gutterX = Math.max(0, offsetWidth - clientWidth)
+                const gutterY = Math.max(0, offsetHeight - clientHeight)
+                const width = clientWidth > 0 ? clientWidth : rectWidth - gutterX
+                const height = clientHeight > 0 ? clientHeight : rectHeight - gutterY
                 return {
-                    width: finitePositive(rectWidth - gutter, clientWidth),
-                    height: finitePositive(rectHeight - gutter, clientHeight),
+                    width: Math.max(0, finiteNumber(width, 0)),
+                    height: Math.max(0, finiteNumber(height, 0)),
                 }
             }
             return {
@@ -1018,6 +1024,7 @@ export class Paginator extends HTMLElement {
             this.#scaleStage.style.height = height > 0 ? `${height}px` : '100%'
             this.#scaleStage.style.removeProperty('min-height')
         }
+        this.#clampStagePan()
     }
     #applyViewScale() {
         const scale = finitePositive(parseFloat(this.getAttribute('view-scale')), 1)
@@ -1030,7 +1037,6 @@ export class Paginator extends HTMLElement {
             this.#scaleStage.style.transform = `scale(${scale})`
             this.#scaleStage.style.willChange = 'transform'
         }
-        this.#clampStagePan()
         this.#refreshStageBounds()
     }
     #clampStagePan() {
