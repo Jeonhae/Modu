@@ -184,6 +184,14 @@ Required coverage:
 - Peripheral tests for eraser hit-testing, Ink-tab navigation/deletion, Undo/Redo, page navigation, and returning to a section with v2 ink.
 - A tracked real Chromium/Tauri EPUB E2E scenario under `e2e/specs/` using the existing E2E harness (not a new browser-test framework): draw over text, change font size and zoom in paged and scroll layouts, change line-height, resize the window, exercise an image/media block fallback, repaginate/turn pages, and confirm strokes remain attached and proportionally sized. Keep local Chrome-headless characterization/mock coverage independent of the Tauri harness, and note any environment-only E2E limitation in task notes.
 
+#### Performance verification notes
+
+Deterministic call-count coverage replaces wall-clock CI gates:
+
+- `tests/reflow-ink-v2.test.ts`: a dense 1024-point stroke mixing two text blocks and one media box resolves 1024 finite points with exactly 2 `getComputedStyle` calls (one per text block) and one `getBoundingClientRect` measurement per unique element (3 total). A second 1024-point pass in the same layout reuses the shared `ReflowV2MeasurementCache` with no additional measurements; clearing the cache causes exactly one fresh measurement per unique element. A multi-stroke pass of three distinct 1024-point payloads sharing one cache performs the same 2 computed-style and 3 unique-element rect measurements total (bounded per unique element, not per point or per stroke).
+- `tests/foliate-ink-engine-modules.test.ts`: three 1024-point v2 annotations sharing block and media anchors rendered through `FoliateInkRenderer` measure each unique anchored element once per layout generation (2 ink-element computed-style calls, 3 rect measurements). A repeated forced render in the same generation performs no extra measurements or redraws; an explicit invalidation performs exactly one fresh measurement per unique element and redraws changed strokes; two scheduled invalidations coalesce into one animation frame that likewise adds exactly one measurement per unique element with no duplicate stroke redraw when geometry is unchanged.
+- No wall-clock millisecond threshold is asserted in CI.
+
 ### 10. Migration and rollout
 
 1. Add v2 types, validation, and schema/signature handling while keeping v1 support.
