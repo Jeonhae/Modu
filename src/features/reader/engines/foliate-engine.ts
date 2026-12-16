@@ -456,6 +456,8 @@ export class FoliateEngine {
         
         this.format = format;
         this.isFixedLayoutFormat = isFixedLayout(format);
+        this._lastCssSettingsKey = '';
+        this._lastCssResult = null;
         if (!this.container) {
             throw new Error('Engine not initialized');
         }
@@ -1072,6 +1074,8 @@ export class FoliateEngine {
                 themeName: this.theme,
                 format: this.format,
                 flow: this.flow,
+                zoomLevel: this.zoom_level,
+                isFixedLayoutFormat: this.isFixedLayoutFormat,
                 mediaActiveClass: this.book?.media?.activeClass,
                 viewStyle: this.view?.style,
             });
@@ -1272,7 +1276,9 @@ export class FoliateEngine {
         if (this.zoom_level === newLevel) return;
         
         this.zoom_level = newLevel;
-        this.applyZoomSync();
+        this._lastCssSettingsKey = '';
+        this.applySettingsSync();
+        this.applySettingsAsync().catch(() => undefined);
         this.invalidateInkLayout();
     }
 

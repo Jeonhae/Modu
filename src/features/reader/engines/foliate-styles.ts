@@ -3,19 +3,25 @@ import {
     getHighlightSolidColor,
     getThemeColors,
 } from "../../../core/lib/design-tokens";
-import type {
-    BookFormat,
-    HighlightColor,
-    PageLayout,
-    ReaderTheme,
-    ReadingFlow,
-    TocItem,
+import {
+    isFixedLayout,
+    type BookFormat,
+    type HighlightColor,
+    type PageLayout,
+    type ReaderTheme,
+    type ReadingFlow,
+    type TocItem,
 } from "../../../core/types";
 
 export type EffectiveReaderSettings = NonNullable<ReturnType<typeof getCurrentReaderSettings>>;
 import { COMIC_SCROLL_CSS, isComicFormat } from "./comic-flow";
 import { getCSS } from "../foliate/reader.js";
 import { getTheme } from "../foliate/themes";
+import {
+    formatEffectiveFontSizePx,
+    resolveEffectiveReaderFontSize,
+    resolveReaderMeasureCap,
+} from "../lib/reader-typography";
 
 export const SELECTION_OVERLAY_CLASS = "theorem-selection-overlay";
 /** Same look as PDF selection (see .textLayer ::selection). */
@@ -80,10 +86,12 @@ export function applyRendererLayoutAttributes(params: {
 
     renderer.setAttribute("max-column-count", String(columnCount));
 
-    renderer.setAttribute(
-        "max-inline-size",
-        `${currentSettings?.fontSize ? Math.max(480, currentSettings.fontSize * 40) : 720}px`,
-    );
+    const maxInlineSize = isFixedLayoutFormat
+        ? `${currentSettings?.fontSize ? Math.max(480, currentSettings.fontSize * 40) : 720}px`
+        : `${resolveReaderMeasureCap(
+            resolveEffectiveReaderFontSize(currentSettings?.fontSize, zoomLevel),
+        )}px`;
+    renderer.setAttribute("max-inline-size", maxInlineSize);
     renderer.setAttribute("max-block-size", "800px");
     // The page band above and below the text. On desktop the reader toolbar
     // (45px) sits over the top of the page, so the paginator's default 48px
@@ -129,10 +137,25 @@ export function buildFoliateStyles(params: {
     themeName: ReaderTheme;
     format: BookFormat;
     flow: ReadingFlow;
+    zoomLevel?: number;
+    isFixedLayoutFormat?: boolean;
     mediaActiveClass?: string;
     viewStyle?: CSSStyleDeclaration;
 }): string | [string, string] {
-    const { currentSettings, themeName, format, flow, mediaActiveClass, viewStyle } = params;
+    const {
+        currentSettings,
+        themeName,
+        format,
+        flow,
+        zoomLevel = 1,
+        isFixedLayoutFormat = isFixedLayout(format),
+        mediaActiveClass,
+        viewStyle,
+    } = params;
+    const effectiveFontSize = resolveEffectiveReaderFontSize(currentSettings.fontSize, zoomLevel);
+    const htmlFontSize = isFixedLayoutFormat
+        ? `calc(${currentSettings.fontSize}px * var(--reader-zoom, 1))`
+        : formatEffectiveFontSizePx(effectiveFontSize);
 
     const alignValue = currentSettings.textAlign === "justify"
         ? "justify"
@@ -258,7 +281,7 @@ export function buildFoliateStyles(params: {
 
         @media screen {
             html {
-                font-size: calc(${currentSettings.fontSize}px * var(--reader-zoom, 1)) !important;
+                font-size: ${htmlFontSize} !important;
                 line-height: ${currentSettings.lineHeight} !important;
                 color: ${colors.fg} !important;
                 background: ${colors.bg} !important;
