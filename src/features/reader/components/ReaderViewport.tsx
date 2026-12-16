@@ -6,7 +6,7 @@ import { FootnotePopover } from './FootnotePopover';
 import type { FootnoteData, MediaOverlayPlayer } from '../engines/foliate-engine';
 import { cn } from "../../../core/lib/utils";
 import { PageLoader } from "../../../ui";
-import type { DocLocation, DocMetadata, TocItem, HighlightColor, Annotation, BookFormat, InkWidthLevel, ReaderSettings } from "../../../core/types";
+import { isFixedLayout, type DocLocation, type DocMetadata, type TocItem, type HighlightColor, type Annotation, type BookFormat, type InkWidthLevel, type ReaderSettings } from "../../../core/types";
 import type { ReaderAnnotationTool } from "../hooks/useReaderAnnotationController";
 import { isInkShortcutEditableTarget, type InkShortcutAction } from "../lib/ink-keyboard";
 import { shouldPanWithKeyboard } from "../lib/reflow-gesture-rules";
@@ -69,7 +69,7 @@ interface ReaderViewportProps {
     onLocationsSaved?: (locations: string) => void;
     onViewportTap?: () => void;
     shouldForceViewportTap?: () => boolean;
-    onZoomGestureChange?: (zoom: number) => void;
+    onZoomGestureChange?: (zoom: number, focal?: { x: number; y: number }) => void;
     initialLocation?: string;
     savedLocations?: string;
     onHistoryChange?: (state: { canGoBack: boolean; canGoForward: boolean }) => void;
@@ -242,9 +242,21 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         const container = containerRef.current;
         if (!container) return;
         const handleViewZoomRequest = (event: Event) => {
-            const detail = (event as CustomEvent<{ zoomPercent?: unknown }>).detail;
+            const detail = (event as CustomEvent<{
+                zoomPercent?: unknown;
+                focalX?: unknown;
+                focalY?: unknown;
+            }>).detail;
             const zoomPercent = detail?.zoomPercent;
             if (typeof zoomPercent !== "number" || !Number.isFinite(zoomPercent)) return;
+            const focalX = detail?.focalX;
+            const focalY = detail?.focalY;
+            if (typeof focalX === "number" && Number.isFinite(focalX)
+                && typeof focalY === "number" && Number.isFinite(focalY)) {
+                getEngine()?.setZoomFocalPoint?.(focalX, focalY);
+                onZoomGestureChangeRef.current?.(zoomPercent, { x: focalX, y: focalY });
+                return;
+            }
             onZoomGestureChangeRef.current?.(zoomPercent);
         };
         const handleStageTransformStart = () => {
@@ -257,7 +269,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
             container.removeEventListener("view-zoom-request", handleViewZoomRequest);
             container.removeEventListener("stage-transform-start", handleStageTransformStart);
         };
-    }, [containerRef]);
+    }, [containerRef, getEngine]);
 
     useEffect(() => {
         const engine = getEngine();
@@ -364,16 +376,19 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
                 if (!shouldPanWithKeyboard({ editable, selectionExtending })) {
                     return;
                 }
-                e.preventDefault();
-                const step = resolveKeyboardPanStep(window.innerWidth);
-                let dx = 0;
-                let dy = 0;
-                if (e.key === 'ArrowLeft') dx = -step;
-                else if (e.key === 'ArrowRight') dx = step;
-                else if (e.key === 'ArrowUp') dy = -step;
-                else dy = step;
-                panBy(dx, dy);
-                return;
+                if (!isFixedLayout(format)) {
+                    e.preventDefault();
+                    const step = resolveKeyboardPanStep(window.innerWidth);
+                    let dx = 0;
+                    let dy = 0;
+                    if (e.key === 'ArrowLeft') dx = -step;
+                    else if (e.key === 'ArrowRight') dx = step;
+                    else if (e.key === 'ArrowUp') dy = -step;
+                    else dy = step;
+                    panBy(dx, dy);
+                    return;
+                }
+                // Fixed-layout keeps its existing page-navigation path below.
             }
 
             switch (e.key) {
@@ -415,7 +430,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         return () => {
             window.removeEventListener('keydown', handleKeyDown);
         };
-    }, [next, prev, goToFraction, showNavFeedback, panBy, getSelection]);
+    }, [next, prev, goToFraction, showNavFeedback, panBy, getSelection, format]);
 
     useEffect(() => {
         
@@ -442,14 +457,20 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         const clampZoom = (value: number) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, value));
         const getTouchDistance = (touchA: Touch, touchB: Touch) =>
             Math.hypot(touchA.clientX - touchB.clientX, touchA.clientY - touchB.clientY);
+        const toFocalPoint = (clientX: number, clientY: number) => {
+            const rect = container.getBoundingClientRect();
+            return { x: clientX - rect.left, y: clientY - rect.top };
+        };
         const isReaderHostTarget = (target: EventTarget | null): boolean => {
             if (!(target instanceof Element)) return false;
             return target.closest('foliate-view, foliate-paginator') !== null;
         };
+        let pendingPinchFocal: { x: number; y: number } | null = null;
 
-        const emitZoom = (nextZoom: number) => {
+        const emitZoom = (nextZoom: number, focal?: { x: number; y: number }) => {
             const clampedZoom = clampZoom(Math.round(nextZoom));
             pendingPinchZoomRef.current = clampedZoom;
+            pendingPinchFocal = focal ?? null;
             if (pinchAnimationFrameRef.current !== null) {
                 return;
             }
@@ -457,13 +478,18 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
                 pinchAnimationFrameRef.current = null;
                 const pendingZoom = pendingPinchZoomRef.current;
                 pendingPinchZoomRef.current = null;
+                const focalPoint = pendingPinchFocal;
+                pendingPinchFocal = null;
                 if (pendingZoom === null) {
                     return;
                 }
                 if (pendingZoom !== 100) {
                     previousNonDefaultZoomRef.current = pendingZoom;
                 }
-                onZoomGestureChange?.(pendingZoom);
+                if (focalPoint) {
+                    getEngine()?.setZoomFocalPoint?.(focalPoint.x, focalPoint.y);
+                }
+                onZoomGestureChange?.(pendingZoom, focalPoint ?? undefined);
             });
         };
 
@@ -506,7 +532,12 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
 
             const scaleFactor = currentDistance / pinchStartDistanceRef.current;
             suppressSwipeRef.current = true;
-            emitZoom(pinchStartZoomRef.current * scaleFactor);
+            const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+            const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+            emitZoom(
+                pinchStartZoomRef.current * scaleFactor,
+                toFocalPoint(midX, midY),
+            );
             e.preventDefault();
         };
 
@@ -544,7 +575,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
 
             if (isTap) {
                 const previousTap = lastTapRef.current;
-                if (previousTap) {
+                if (inkTool === "none" && previousTap) {
                     const distanceSinceLastTap = Math.hypot(
                         touchEndX - previousTap.x,
                         touchEndY - previousTap.y,
@@ -554,7 +585,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
                         const targetZoom = currentZoomRef.current === 100
                             ? previousNonDefaultZoomRef.current || 130
                             : 100;
-                        emitZoom(targetZoom);
+                        emitZoom(targetZoom, toFocalPoint(touchEndX, touchEndY));
                         suppressSwipeRef.current = true;
                         lastTapRef.current = null;
                         e.preventDefault();
@@ -601,6 +632,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
             pinchStartDistanceRef.current = 0;
             suppressSwipeRef.current = false;
             lastTapRef.current = null;
+            pendingPinchFocal = null;
         };
 
         const seenEvents = new WeakSet<Event>();
@@ -633,7 +665,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
                 target.removeEventListener('touchcancel', guardedCancel);
             }
         };
-    }, [getSelection, next, onZoomGestureChange, prev, settings.flow, showNavFeedback]);
+    }, [getEngine, getSelection, inkTool, next, onZoomGestureChange, prev, settings.flow, showNavFeedback]);
 
     const displayError = error?.message?.replace(/\s+/g, " ").trim();
 

@@ -1,0 +1,884 @@
+// @vitest-environment jsdom
+import React, { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "../src/features/reader/foliate-js-runtime/paginator.js";
+import { FoliateEngine } from "../src/features/reader/engines/foliate-engine";
+import { resolveKeyboardPanStep } from "../src/features/reader/lib/reader-view-scale";
+
+const hookMocks = vi.hoisted(() => ({
+    useDocumentReader: vi.fn(),
+}));
+
+vi.mock("../src/features/reader/hooks/useDocumentReader", () => ({
+    useDocumentReader: hookMocks.useDocumentReader,
+    default: hookMocks.useDocumentReader,
+}));
+
+import { ReaderViewport } from "../src/features/reader/components/ReaderViewport";
+import { useSettingsStore } from "../src/core/store";
+
+const iframeSrcDescriptor = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src");
+
+beforeEach(() => {
+    Object.defineProperty(HTMLIFrameElement.prototype, "src", {
+        configurable: true,
+        get() {
+            return iframeSrcDescriptor?.get?.call(this) ?? "";
+        },
+        set() {},
+    });
+});
+
+afterEach(() => {
+    if (iframeSrcDescriptor) {
+        Object.defineProperty(HTMLIFrameElement.prototype, "src", iframeSrcDescriptor);
+    }
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    document.body.innerHTML = "";
+});
+
+function createOpenPaginator(sections: any[] = []) {
+    const paginator = document.createElement("foliate-paginator") as any;
+    paginator.open({ dir: "ltr", sections, transformTarget: new EventTarget() });
+    document.body.appendChild(paginator);
+    return paginator;
+}
+
+function mockContainerGeometry(container: HTMLElement, width: number, height: number) {
+    Object.defineProperties(container, {
+        getBoundingClientRect: { configurable: true, value: () => new DOMRect(0, 0, width, height) },
+        offsetWidth: { configurable: true, get: () => width },
+        offsetHeight: { configurable: true, get: () => height },
+        clientWidth: { configurable: true, get: () => width },
+        clientHeight: { configurable: true, get: () => height },
+    });
+}
+
+function mockViewGeometry(viewElement: HTMLElement, width: number, height: number) {
+    Object.defineProperty(viewElement, "getBoundingClientRect", {
+        configurable: true,
+        value: () => new DOMRect(0, 0, width, height),
+    });
+}
+
+function stageElements(frame: HTMLIFrameElement) {
+    const viewElement = frame.parentElement as HTMLElement;
+    const panStage = viewElement?.parentElement as HTMLElement;
+    const scaleStage = panStage?.parentElement as HTMLElement;
+    const container = scaleStage?.parentElement as HTMLElement;
+    return { viewElement, panStage, scaleStage, container };
+}
+
+async function loadSection(
+    paginator: any,
+    index: number,
+    options: {
+        previousFrame?: HTMLIFrameElement;
+        beforeLoad?: (doc: Document, frame: HTMLIFrameElement) => void;
+    } = {},
+) {
+    const go = paginator.goTo({ index });
+    let frame: HTMLIFrameElement | undefined;
+    let doc: Document | undefined;
+    for (let attempt = 0; attempt < 20; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const currentDoc = paginator.getContents()[0]?.doc as Document | undefined;
+        const candidate = currentDoc?.defaultView?.frameElement as HTMLIFrameElement | null | undefined;
+        if (candidate && candidate !== options.previousFrame && candidate.tagName === "IFRAME") {
+            frame = candidate;
+            doc = currentDoc;
+            break;
+        }
+    }
+    if (!frame || !doc) throw new Error("section view frame was not created");
+    options.beforeLoad?.(doc, frame);
+    frame.dispatchEvent(new Event("load"));
+    await go;
+    return { frame, doc };
+}
+
+function destroyPaginator(paginator: any) {
+    try {
+        paginator.destroy?.();
+    } finally {
+        paginator.remove();
+    }
+}
+
+function installFrameQueue() {
+    let nextId = 1;
+    const frames = new Map<number, FrameRequestCallback>();
+    const raf = vi.fn((callback: FrameRequestCallback) => {
+        const id = nextId++;
+        frames.set(id, callback);
+        return id;
+    });
+    const caf = vi.fn((id: number) => {
+        frames.delete(id);
+    });
+    vi.stubGlobal("requestAnimationFrame", raf);
+    vi.stubGlobal("cancelAnimationFrame", caf);
+    return {
+        raf,
+        caf,
+        step(time = 16) {
+            const callbacks = Array.from(frames.values());
+            frames.clear();
+            for (const callback of callbacks) callback(time);
+        },
+        clear() {
+            frames.clear();
+        },
+        pending: () => frames.size,
+    };
+}
+
+function touch(clientX: number, clientY: number) {
+    return { clientX, clientY, screenX: clientX, screenY: clientY };
+}
+
+function dispatchTouch(
+    target: EventTarget,
+    type: string,
+    touches: any[],
+    changedTouches: any[] = touches,
+    timeStamp: number = performance.now(),
+) {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperties(event, {
+        touches: { value: touches },
+        changedTouches: { value: changedTouches },
+        timeStamp: { value: timeStamp },
+    });
+    target.dispatchEvent(event);
+    return event;
+}
+
+function dispatchPointer(
+    target: EventTarget,
+    type: string,
+    init: {
+        clientX?: number;
+        clientY?: number;
+        pointerId?: number;
+        pointerType?: string;
+        button?: number;
+        isPrimary?: boolean;
+    } = {},
+) {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperties(event, {
+        clientX: { value: init.clientX ?? 0 },
+        clientY: { value: init.clientY ?? 0 },
+        pointerId: { value: init.pointerId ?? 1 },
+        pointerType: { value: init.pointerType ?? "mouse" },
+        button: { value: init.button ?? 0 },
+        isPrimary: { value: init.isPrimary ?? true },
+    });
+    target.dispatchEvent(event);
+    return event;
+}
+
+function selectParagraph(doc: Document) {
+    const paragraph = doc.querySelector("p");
+    if (!paragraph) throw new Error("missing paragraph");
+    const selection = doc.getSelection();
+    if (!selection) throw new Error("missing selection");
+    const range = doc.createRange();
+    range.selectNodeContents(paragraph);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return selection;
+}
+
+describe("reflow paginator gesture runtime", () => {
+    it("routes iframe touch drags once and cleans up listeners across section replacement and destroy", async () => {
+        const paginator = createOpenPaginator([
+            { load: async () => "about:blank" },
+            { load: async () => "about:blank" },
+        ]);
+        try {
+            const first = await loadSection(paginator, 0);
+            const firstRefs = stageElements(first.frame);
+            mockContainerGeometry(firstRefs.container, 400, 600);
+            mockViewGeometry(firstRefs.viewElement, 3000, 900);
+            paginator.setAttribute("view-scale", "1.5");
+            paginator.resetStagePan();
+            const starts: Event[] = [];
+            paginator.addEventListener("stage-transform-start", (event: Event) => starts.push(event));
+
+            dispatchTouch(first.doc.body, "touchstart", [touch(200, 100)]);
+            const move = dispatchTouch(first.doc.body, "touchmove", [touch(160, 100)]);
+            expect(move.defaultPrevented).toBe(true);
+            expect(paginator.getStagePan()).toEqual({ x: 40, y: 0 });
+            expect(starts).toHaveLength(1);
+
+            const second = await loadSection(paginator, 1, { previousFrame: first.frame });
+            const secondRefs = stageElements(second.frame);
+            mockContainerGeometry(secondRefs.container, 400, 600);
+            mockViewGeometry(secondRefs.viewElement, 3000, 900);
+            paginator.setAttribute("view-scale", "1.5");
+            paginator.resetStagePan();
+            const staleStartCount = starts.length;
+            const stale = dispatchTouch(first.doc.body, "touchmove", [touch(100, 100)]);
+            expect(stale.defaultPrevented).toBe(false);
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+            expect(starts).toHaveLength(staleStartCount);
+
+            dispatchTouch(second.doc.body, "touchstart", [touch(200, 100)]);
+            const fresh = dispatchTouch(second.doc.body, "touchmove", [touch(170, 100)]);
+            expect(fresh.defaultPrevented).toBe(true);
+            expect(paginator.getStagePan()).toEqual({ x: 30, y: 0 });
+
+            paginator.destroy();
+            const afterDestroy = dispatchTouch(second.doc.body, "touchmove", [touch(100, 100)]);
+            expect(afterDestroy.defaultPrevented).toBe(false);
+            expect(paginator.getStagePan()).toEqual({ x: 30, y: 0 });
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("turns pages only when a zoomed touch drag continues past the pan boundary", async () => {
+        const paginator = createOpenPaginator([
+            { load: async () => "about:blank" },
+            { load: async () => "about:blank" },
+        ]);
+        try {
+            const { frame, doc } = await loadSection(paginator, 0);
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 3000, 900);
+            paginator.setAttribute("view-scale", "1.5");
+            await paginator.scrollToAnchor(0);
+            paginator.resetStagePan();
+            paginator.setStagePan(200, 0);
+            dispatchTouch(doc.body, "touchstart", [touch(250, 100)]);
+            for (const x of [200, 150, 100]) {
+                dispatchTouch(doc.body, "touchmove", [touch(x, 100)]);
+            }
+            expect(paginator.page).toBe(1);
+            dispatchTouch(doc.body, "touchend", [], [touch(100, 100)]);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(paginator.page).toBeGreaterThan(1);
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("does not misclassify an 11-12px paged drag as a tap and snaps the page back", async () => {
+        for (const distance of [11, 12]) {
+            const frames = installFrameQueue();
+            const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+            try {
+                const { frame } = await loadSection(paginator, 0);
+                const { container, viewElement } = stageElements(frame);
+                mockContainerGeometry(container, 400, 600);
+                mockViewGeometry(viewElement, 3000, 900);
+                await paginator.scrollToAnchor(0);
+                paginator.resetStagePan();
+                frames.clear();
+                const zooms: number[] = [];
+                paginator.addEventListener("view-zoom-request", (e: any) => zooms.push(e.detail.zoomPercent));
+                const initialTransform = viewElement.style.transform;
+
+                dispatchTouch(paginator, "touchstart", [touch(200, 100)], undefined, 0);
+                const move = dispatchTouch(
+                    paginator,
+                    "touchmove",
+                    [touch(200 - distance, 100)],
+                    undefined,
+                    150,
+                );
+                expect(move.defaultPrevented, `distance ${distance}`).toBe(true);
+                expect(viewElement.style.transform, `distance ${distance}`).not.toBe(initialTransform);
+                dispatchTouch(
+                    paginator,
+                    "touchend",
+                    [],
+                    [touch(200 - distance, 100)],
+                    150,
+                );
+                expect(zooms, `distance ${distance}`).toEqual([]);
+                expect(frames.pending(), `distance ${distance}`).toBe(1);
+                frames.step();
+                expect(viewElement.style.transform, `distance ${distance}`).toBe(initialTransform);
+            } finally {
+                destroyPaginator(paginator);
+            }
+        }
+    });
+
+    it("coalesces pinch zoom requests with focal point and preserves focal content on scale change", async () => {
+        const frames = installFrameQueue();
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame, doc } = await loadSection(paginator, 0);
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 3000, 900);
+            paginator.resetStagePan();
+            const requests: any[] = [];
+            paginator.addEventListener("view-zoom-request", (e: any) => requests.push(e.detail));
+
+            dispatchTouch(doc.body, "touchstart", [touch(100, 100), touch(200, 100)]);
+            dispatchTouch(doc.body, "touchmove", [touch(50, 100), touch(250, 100)]);
+            dispatchTouch(doc.body, "touchmove", [touch(25, 100), touch(275, 100)]);
+            expect(requests).toHaveLength(0);
+            expect(frames.pending()).toBeGreaterThanOrEqual(1);
+            frames.step();
+            expect(requests).toHaveLength(1);
+            expect(requests[0]).toMatchObject({
+                zoomPercent: 250,
+                focalX: 150,
+                focalY: 100,
+            });
+
+            paginator.setAttribute("view-scale", "2.5");
+            expect(paginator.getStagePan()).toEqual({ x: 225, y: 150 });
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("commits the final pinch zoom on touchend and omits cancelled pinch frames", async () => {
+        const frames = installFrameQueue();
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame, doc } = await loadSection(paginator, 0);
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 3000, 900);
+            paginator.resetStagePan();
+            const requests: any[] = [];
+            paginator.addEventListener("view-zoom-request", (e: any) => requests.push(e.detail));
+
+            dispatchTouch(doc.body, "touchstart", [touch(100, 100), touch(200, 100)]);
+            dispatchTouch(doc.body, "touchmove", [touch(50, 100), touch(250, 100)]);
+            dispatchTouch(doc.body, "touchend", [], [touch(50, 100)]);
+            expect(requests).toHaveLength(1);
+            expect(requests[0].zoomPercent).toBe(200);
+            frames.step();
+            expect(requests).toHaveLength(1);
+
+            // Touchcancel discards the pending pinch frame and clears the gesture.
+            dispatchTouch(doc.body, "touchstart", [touch(100, 100), touch(200, 100)]);
+            dispatchTouch(doc.body, "touchmove", [touch(50, 100), touch(250, 100)]);
+            dispatchTouch(doc.body, "touchcancel", [], []);
+            frames.step();
+            expect(requests).toHaveLength(1);
+            const afterCancel = dispatchTouch(doc.body, "touchmove", [touch(10, 10)]);
+            expect(afterCancel.defaultPrevented).toBe(false);
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("two-finger midpoint drag pans paged zoomed and scroll flow stages", async () => {
+        const paged = createOpenPaginator([{ load: async () => "about:blank" }]);
+        const scrolled = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const pagedLoaded = await loadSection(paged, 0);
+            const pagedRefs = stageElements(pagedLoaded.frame);
+            mockContainerGeometry(pagedRefs.container, 400, 600);
+            mockViewGeometry(pagedRefs.viewElement, 3000, 900);
+            paged.setAttribute("view-scale", "1.5");
+            paged.setAttribute("ink-tool", "pen");
+            paged.resetStagePan();
+            const pagedStarts: Event[] = [];
+            paged.addEventListener("stage-transform-start", (e: Event) => pagedStarts.push(e));
+            const pagedRequests: any[] = [];
+            paged.addEventListener("view-zoom-request", (e: any) => pagedRequests.push(e.detail));
+
+            dispatchTouch(pagedLoaded.doc.body, "touchstart", [touch(100, 100), touch(200, 100)]);
+            const pagedMove = dispatchTouch(pagedLoaded.doc.body, "touchmove", [touch(80, 80), touch(180, 80)]);
+            expect(pagedMove.defaultPrevented).toBe(true);
+            expect(paged.getStagePan()).toEqual({ x: 30, y: 30 });
+            expect(pagedStarts).toHaveLength(1);
+            expect(pagedRequests).toEqual([]);
+            dispatchTouch(pagedLoaded.doc.body, "touchend", [], [touch(80, 80)]);
+
+            const scrolledLoaded = await loadSection(scrolled, 0);
+            const scrolledRefs = stageElements(scrolledLoaded.frame);
+            mockContainerGeometry(scrolledRefs.container, 400, 600);
+            mockViewGeometry(scrolledRefs.viewElement, 400, 1200);
+            scrolled.setAttribute("flow", "scrolled");
+            const scrollBy = vi.fn();
+            (scrolledRefs.container as any).scrollBy = scrollBy;
+            const scrolledRequests: any[] = [];
+            scrolled.addEventListener("view-zoom-request", (e: any) => scrolledRequests.push(e.detail));
+            dispatchTouch(scrolledLoaded.doc.body, "touchstart", [touch(100, 100), touch(200, 100)]);
+            dispatchTouch(scrolledLoaded.doc.body, "touchmove", [touch(90, 90), touch(190, 90)]);
+            expect(scrollBy).toHaveBeenCalledWith(10, 10);
+            expect(scrolledRequests).toEqual([]);
+        } finally {
+            destroyPaginator(paged);
+            destroyPaginator(scrolled);
+        }
+    });
+
+    it("double tap carries focal point, suppresses zoom in Pen mode, and preserves focal content", async () => {
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame } = await loadSection(paginator, 0);
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 3000, 900);
+            paginator.resetStagePan();
+            const requests: any[] = [];
+            paginator.addEventListener("view-zoom-request", (e: any) => requests.push(e.detail));
+
+            const first = touch(150, 100);
+            dispatchTouch(paginator, "touchstart", [first]);
+            dispatchTouch(paginator, "touchend", [], [first]);
+            const second = touch(150, 100);
+            dispatchTouch(paginator, "touchstart", [second]);
+            dispatchTouch(paginator, "touchend", [], [second]);
+            expect(requests).toHaveLength(1);
+            expect(requests[0]).toMatchObject({
+                zoomPercent: 130,
+                focalX: 150,
+                focalY: 100,
+            });
+            paginator.setAttribute("view-scale", "1.3");
+            expect(paginator.getStagePan()).toEqual({ x: 45, y: 30 });
+
+            paginator.setAttribute("view-scale", "1");
+            paginator.setAttribute("ink-tool", "pen");
+            requests.length = 0;
+            const penTap = touch(150, 100);
+            dispatchTouch(paginator, "touchstart", [penTap]);
+            dispatchTouch(paginator, "touchend", [], [penTap]);
+            dispatchTouch(paginator, "touchstart", [penTap]);
+            dispatchTouch(paginator, "touchend", [], [penTap]);
+            expect(requests).toEqual([]);
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("preserves the focal content point when scaling scroll flow", async () => {
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame } = await loadSection(paginator, 0);
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 400, 1200);
+            Object.defineProperties(container, {
+                scrollWidth: { configurable: true, get: () => 1000 },
+                scrollHeight: { configurable: true, get: () => 1000 },
+            });
+            paginator.setAttribute("flow", "scrolled");
+            container.scrollLeft = 100;
+            container.scrollTop = 50;
+
+            const tap = touch(150, 100);
+            dispatchTouch(paginator, "touchstart", [tap]);
+            dispatchTouch(paginator, "touchend", [], [tap]);
+            dispatchTouch(paginator, "touchstart", [tap]);
+            dispatchTouch(paginator, "touchend", [], [tap]);
+            paginator.setAttribute("view-scale", "1.3");
+            expect(container.scrollLeft).toBeCloseTo(175, 5);
+            expect(container.scrollTop).toBeCloseTo(95, 5);
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("auto-pans selection drags at viewport edges in both axes, continues, stops on release, and never auto-turns touch selection", async () => {
+        const frames = installFrameQueue();
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame, doc } = await loadSection(paginator, 0, {
+                beforeLoad: (d) => {
+                    d.body.innerHTML = "<p>Select me please</p>";
+                },
+            });
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 3000, 900);
+            paginator.setAttribute("view-scale", "1.5");
+            paginator.setStagePan(100, 100);
+            selectParagraph(doc);
+            frames.clear();
+
+            // Interior pointer does not start auto-pan.
+            dispatchPointer(doc.body, "pointerdown", { clientX: 200, clientY: 200, pointerId: 1 });
+            doc.dispatchEvent(new Event("selectionchange"));
+            expect(frames.pending()).toBe(0);
+            expect(paginator.getStagePan()).toEqual({ x: 100, y: 100 });
+
+            // Bottom-right edge pans right/down continuously across frames.
+            const edgeMove = dispatchPointer(doc.body, "pointermove", {
+                clientX: 350,
+                clientY: 500,
+                pointerId: 1,
+            });
+            expect(edgeMove.defaultPrevented).toBe(false);
+            expect(frames.pending()).toBe(1);
+            frames.step();
+            expect(paginator.getStagePan()).toEqual({ x: 124, y: 124 });
+            expect(frames.pending()).toBe(1);
+            frames.step();
+            expect(paginator.getStagePan()).toEqual({ x: 148, y: 148 });
+
+            // Moving inside stops the continuous loop; release also stops it.
+            dispatchPointer(doc.body, "pointermove", { clientX: 200, clientY: 200, pointerId: 1 });
+            expect(frames.pending()).toBe(0);
+            const stoppedAt = paginator.getStagePan();
+            frames.step();
+            expect(paginator.getStagePan()).toEqual(stoppedAt);
+
+            // Top-left edge pans in the opposite direction.
+            dispatchPointer(doc.body, "pointermove", { clientX: 10, clientY: 10, pointerId: 1 });
+            expect(frames.pending()).toBe(1);
+            frames.step();
+            expect(paginator.getStagePan()).toEqual({ x: 124, y: 124 });
+            dispatchPointer(doc.body, "pointerup", { pointerId: 1 });
+            expect(frames.pending()).toBe(0);
+            frames.step();
+            expect(paginator.getStagePan()).toEqual({ x: 124, y: 124 });
+
+            // Touch selection handles at the pan boundary must never turn pages.
+            paginator.setStagePan(200, 300);
+            const nextSpy = vi.spyOn(paginator, "next");
+            const prevSpy = vi.spyOn(paginator, "prev");
+            dispatchPointer(doc.body, "pointerdown", {
+                clientX: 200,
+                clientY: 200,
+                pointerId: 2,
+                pointerType: "touch",
+            });
+            doc.dispatchEvent(new Event("selectionchange"));
+            dispatchPointer(doc.body, "pointermove", {
+                clientX: 500,
+                clientY: 700,
+                pointerId: 2,
+                pointerType: "touch",
+            });
+            expect(frames.pending()).toBe(1);
+            frames.step();
+            expect(paginator.getStagePan()).toEqual({ x: 200, y: 300 });
+            expect(frames.pending()).toBe(0);
+            expect(nextSpy).not.toHaveBeenCalled();
+            expect(prevSpy).not.toHaveBeenCalled();
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("keeps keyboard Shift selection working after touch and pointer selection", async () => {
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame, doc } = await loadSection(paginator, 0);
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 3000, 900);
+            await paginator.scrollToAnchor(0);
+            doc.body.innerHTML = "<p>Keyboard selection</p>";
+            selectParagraph(doc);
+            const relocates: any[] = [];
+            paginator.addEventListener("relocate", (event: CustomEvent) => relocates.push(event.detail));
+
+            // Complete touch and mouse pointer selections first; their pointer
+            // state must reset so the keyboard Shift branch runs afterwards.
+            dispatchPointer(doc.body, "pointerdown", {
+                clientX: 10,
+                clientY: 10,
+                pointerId: 3,
+                pointerType: "touch",
+            });
+            doc.dispatchEvent(new Event("selectionchange"));
+            dispatchPointer(doc.body, "pointerup", { pointerId: 3, pointerType: "touch" });
+            dispatchPointer(doc.body, "pointerdown", {
+                clientX: 200,
+                clientY: 200,
+                pointerId: 4,
+                pointerType: "mouse",
+            });
+            doc.dispatchEvent(new Event("selectionchange"));
+            dispatchPointer(doc.body, "pointerup", { pointerId: 4, pointerType: "mouse" });
+            relocates.length = 0;
+
+            doc.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", shiftKey: true }));
+            doc.dispatchEvent(new Event("selectionchange"));
+            expect(relocates.length).toBeGreaterThan(0);
+            expect(relocates.at(-1)?.reason).toBe("anchor");
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+});
+
+describe("foliate engine and viewport gesture integration", () => {
+    function createEngineHarness(selectionState: { rangeCount: number; isCollapsed: boolean } = {
+        rangeCount: 0,
+        isCollapsed: true,
+    }) {
+        const engine = new FoliateEngine({});
+        const keydownHandlers: Array<(event: any) => void> = [];
+        const selection = {
+            get rangeCount() { return selectionState.rangeCount; },
+            get isCollapsed() { return selectionState.isCollapsed; },
+        };
+        const doc = document.implementation.createHTMLDocument("section");
+        doc.body.innerHTML = "<p>Hello</p>";
+        const win: any = {
+            innerWidth: 800,
+            getSelection: () => selection,
+            addEventListener: (type: string, handler: (event: any) => void) => {
+                if (type === "keydown") keydownHandlers.push(handler);
+            },
+        };
+        Object.defineProperty(doc, "defaultView", { configurable: true, value: win });
+        Object.defineProperty(doc, "getSelection", { configurable: true, value: () => selection });
+        const scrollStageBy = vi.fn();
+        const renderer = {
+            getContents: () => [],
+            scrollStageBy,
+            setAttribute: vi.fn(),
+            setZoomFocalPoint: vi.fn(),
+        };
+        const view = Object.assign(new EventTarget(), {
+            renderer,
+            next: vi.fn(async () => undefined),
+            prev: vi.fn(async () => undefined),
+            goTo: vi.fn(async () => undefined),
+            resolveNavigation: vi.fn(),
+            getCFI: vi.fn(),
+        });
+        Object.assign(engine as any, {
+            view,
+            book: {},
+            flow: "paged",
+            container: { scrollBy: vi.fn() },
+            isFixedLayoutFormat: false,
+        });
+        (engine as any).setupEventListeners();
+        view.dispatchEvent(new CustomEvent("load", { detail: { doc } }));
+        const pressShiftArrow = (key: string, target: EventTarget | null) => {
+            const preventDefault = vi.fn();
+            const event: any = {
+                key,
+                shiftKey: true,
+                ctrlKey: false,
+                metaKey: false,
+                altKey: false,
+                target: target ?? doc.body,
+                preventDefault,
+            };
+            for (const handler of keydownHandlers) handler(event);
+            return { event, preventDefault };
+        };
+        return {
+            engine,
+            view,
+            renderer,
+            scrollStageBy,
+            pressShiftArrow,
+            selectionState,
+            doc,
+        };
+    }
+
+    it("lets native iframe Shift+Arrow selection win without preventDefault or page movement", () => {
+        const context = createEngineHarness({ rangeCount: 1, isCollapsed: false });
+        const { preventDefault } = context.pressShiftArrow("ArrowRight", context.doc.body);
+        expect(preventDefault).not.toHaveBeenCalled();
+        expect(context.scrollStageBy).not.toHaveBeenCalled();
+        expect(context.view.next).not.toHaveBeenCalled();
+        expect(context.view.prev).not.toHaveBeenCalled();
+        context.engine.destroy();
+    });
+
+    it("ignores editable Shift+Arrow and pans normal reader focus and fixed layout consistently", () => {
+        const context = createEngineHarness({ rangeCount: 0, isCollapsed: true });
+        const input = context.doc.createElement("input");
+        context.doc.body.appendChild(input);
+        const editable = context.pressShiftArrow("ArrowRight", input);
+        expect(editable.preventDefault).not.toHaveBeenCalled();
+        expect(context.scrollStageBy).not.toHaveBeenCalled();
+
+        const panRight = context.pressShiftArrow("ArrowRight", context.doc.body);
+        expect(panRight.preventDefault).toHaveBeenCalled();
+        expect(context.scrollStageBy).toHaveBeenCalledWith(80, 0);
+
+        const panDown = context.pressShiftArrow("ArrowDown", context.doc.body);
+        expect(panDown.preventDefault).toHaveBeenCalled();
+        expect(context.scrollStageBy).toHaveBeenLastCalledWith(0, 80);
+
+        context.renderer.setZoomFocalPoint.mockClear();
+        context.engine.setZoomFocalPoint(120, 80);
+        expect(context.renderer.setZoomFocalPoint).toHaveBeenCalledWith(120, 80);
+
+        Object.assign(context.engine as any, { isFixedLayoutFormat: true });
+        context.scrollStageBy.mockClear();
+        context.view.next.mockClear();
+        const fixed = context.pressShiftArrow("ArrowRight", context.doc.body);
+        expect(fixed.preventDefault).toHaveBeenCalled();
+        expect(context.scrollStageBy).not.toHaveBeenCalled();
+        expect(context.view.next).toHaveBeenCalled();
+        context.engine.destroy();
+    });
+
+    it("forwards zoom focal points and stage transform events from ReaderViewport and honors keyboard precedence", () => {
+        let root: Root | null = null;
+        let host: HTMLDivElement | null = null;
+        try {
+            (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+            host = document.createElement("div");
+            document.body.append(host);
+            root = createRoot(host);
+            const engine = {
+                setZoomFocalPoint: vi.fn(),
+                setInkDrawing: vi.fn(),
+                getSectionFractions: vi.fn(() => []),
+                getMediaOverlay: vi.fn(() => null),
+                startMediaOverlay: vi.fn(async () => undefined),
+            };
+            const panBy = vi.fn();
+            let selection: { text: string; cfi: string } | null = null;
+            const hookResult = {
+                containerRef: { current: null },
+                isLoading: false,
+                isInitialized: false,
+                error: null,
+                open: vi.fn(async () => undefined),
+                close: vi.fn(),
+                next: vi.fn(async () => undefined),
+                prev: vi.fn(async () => undefined),
+                goTo: vi.fn(async () => undefined),
+                goToAnnotation: vi.fn(async () => undefined),
+                goToInkAnnotation: vi.fn(async () => undefined),
+                goToFraction: vi.fn(),
+                goBack: vi.fn(),
+                goForward: vi.fn(),
+                panBy,
+                canGoBack: false,
+                canGoForward: false,
+                search: vi.fn(),
+                clearSearch: vi.fn(),
+                getEngine: () => engine,
+                setLayout: vi.fn(),
+                setFlow: vi.fn(),
+                setZoom: vi.fn(),
+                setMargins: vi.fn(),
+                applyTheme: vi.fn(),
+                addHighlight: vi.fn(),
+                addAnnotation: vi.fn(),
+                removeHighlight: vi.fn(),
+                addInkAnnotation: vi.fn(async () => undefined),
+                removeInkAnnotation: vi.fn(async () => undefined),
+                updateInkAnnotation: vi.fn(async () => undefined),
+                loadAnnotations: vi.fn(async () => undefined),
+                clearSelection: vi.fn(),
+                getSelection: vi.fn(() => selection),
+                getVisibleTextForTts: vi.fn(() => null),
+                getAllSectionsForAudio: vi.fn(async () => []),
+                getNextPageTextForTts: vi.fn(() => null),
+            };
+            hookMocks.useDocumentReader.mockReset();
+            hookMocks.useDocumentReader.mockImplementation(() => hookResult);
+            const onZoomGestureChange = vi.fn();
+            const settings = useSettingsStore.getState().settings.readerSettings;
+            act(() => {
+                root?.render(
+                    <ReaderViewport
+                        file={null}
+                        settings={settings}
+                        onZoomGestureChange={onZoomGestureChange}
+                    />,
+                );
+            });
+            const container = host!.querySelector(".reader-viewport") as HTMLElement;
+            expect(container).not.toBeNull();
+            const stageSignal = vi.fn();
+            window.addEventListener("theorem-reader-stage-transform", stageSignal);
+            act(() => {
+                container.dispatchEvent(new CustomEvent("view-zoom-request", {
+                    detail: { zoomPercent: 150, focalX: 120, focalY: 80 },
+                    bubbles: true,
+                    composed: true,
+                }));
+                container.dispatchEvent(new CustomEvent("stage-transform-start", {
+                    bubbles: true,
+                    composed: true,
+                }));
+            });
+            expect(engine.setZoomFocalPoint).toHaveBeenCalledWith(120, 80);
+            expect(onZoomGestureChange).toHaveBeenCalledWith(150, { x: 120, y: 80 });
+            expect(stageSignal).toHaveBeenCalledTimes(1);
+
+            selection = null;
+            const step = resolveKeyboardPanStep(window.innerWidth);
+            const press = (target: EventTarget, key = "ArrowRight") => {
+                const event = new KeyboardEvent("keydown", {
+                    key,
+                    shiftKey: true,
+                    bubbles: true,
+                    cancelable: true,
+                });
+                target.dispatchEvent(event);
+                return event;
+            };
+            const panEvent = press(document.body);
+            expect(panEvent.defaultPrevented).toBe(true);
+            expect(panBy).toHaveBeenLastCalledWith(step, 0);
+
+            panBy.mockClear();
+            selection = { text: "selected", cfi: "epubcfi(/6/2!/4/2)" };
+            const selectionEvent = press(document.body);
+            expect(selectionEvent.defaultPrevented).toBe(false);
+            expect(panBy).not.toHaveBeenCalled();
+
+            selection = null;
+            const editable = document.createElement("div");
+            editable.setAttribute("contenteditable", "true");
+            document.body.appendChild(editable);
+            const editableEvent = press(editable);
+            expect(editableEvent.defaultPrevented).toBe(false);
+            expect(panBy).not.toHaveBeenCalled();
+            editable.remove();
+
+            // Fixed-layout Shift+Arrow falls through to existing page navigation.
+            hookResult.next.mockClear();
+            hookResult.panBy.mockClear();
+            act(() => {
+                root?.render(
+                    <ReaderViewport
+                        file={null}
+                        settings={settings}
+                        format="cbz"
+                        onZoomGestureChange={onZoomGestureChange}
+                    />,
+                );
+            });
+            const fixedContainer = host!.querySelector(".reader-viewport") as HTMLElement;
+            const fixedPanBy = panBy;
+            fixedPanBy.mockClear();
+            const fixedEvent = press(document.body);
+            expect(fixedEvent.defaultPrevented).toBe(true);
+            expect(fixedPanBy).not.toHaveBeenCalled();
+            expect(hookResult.next).toHaveBeenCalled();
+
+            window.removeEventListener("theorem-reader-stage-transform", stageSignal);
+            act(() => root?.unmount());
+            root = null;
+            engine.setZoomFocalPoint.mockClear();
+            act(() => {
+                container.dispatchEvent(new CustomEvent("view-zoom-request", {
+                    detail: { zoomPercent: 150, focalX: 1, focalY: 2 },
+                    bubbles: true,
+                    composed: true,
+                }));
+            });
+            expect(engine.setZoomFocalPoint).not.toHaveBeenCalled();
+            expect(fixedContainer).toBeTruthy();
+        } finally {
+            if (root) act(() => root?.unmount());
+            host?.remove();
+        }
+    });
+});

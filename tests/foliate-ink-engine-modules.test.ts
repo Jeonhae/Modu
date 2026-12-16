@@ -459,7 +459,7 @@ describe("FoliateInkInteractionController extracted state", () => {
         expect(renderer.addLocalStroke).toHaveBeenCalledTimes(1);
     });
 
-    it("ignores extra pointerdowns during an eraser gesture and cancels uncaptured erasers on leave", () => {
+    it("cancels an eraser gesture on an extra pointerdown without stopping the second pointer, and cancels uncaptured erasers on leave", () => {
         const { doc } = makeSectionDoc();
         const mock = makeOverlayerMock();
         const contents = [{ index: 0, doc, overlayer: mock.overlayer }];
@@ -502,22 +502,33 @@ describe("FoliateInkInteractionController extracted state", () => {
         doc.documentElement.dispatchEvent(leave);
         expect(interaction.hasActiveGesture()).toBe(false);
 
-        // An extra primary pointerdown during an active eraser gesture is ignored.
+        // A second pointer during an active eraser gesture cancels it and is
+        // left unstoppable so the paginator can receive the pinch/pan gesture.
         dispatchPointer(doc, "pointerdown", { clientX: 50, clientY: 700, pointerId: 2 });
         expect(interaction.hasActiveGesture()).toBe(true);
-        dispatchPointer(doc, "pointerdown", { clientX: 50, clientY: 400, pointerId: 3 });
-        expect(interaction.hasActiveGesture()).toBe(true);
+        const secondPointer = dispatchPointer(doc, "pointerdown", {
+            clientX: 50,
+            clientY: 400,
+            pointerId: 3,
+        });
+        expect(secondPointer.defaultPrevented).toBe(false);
+        expect(interaction.hasActiveGesture()).toBe(false);
         expect(onRemove).not.toHaveBeenCalled();
         dispatchPointer(doc, "pointermove", { clientX: 50, clientY: 400, pointerId: 3 });
+        dispatchPointer(doc, "pointermove", { clientX: 50, clientY: 400, pointerId: 2 });
         expect(onRemove).not.toHaveBeenCalled();
 
-        // The active pointer still erases through the whole-stroke hit test.
-        dispatchPointer(doc, "pointermove", { clientX: 50, clientY: 400, pointerId: 2 });
+        // A fresh eraser gesture still works through the whole-stroke hit test.
+        const fresh = dispatchPointer(doc, "pointerdown", {
+            clientX: 50,
+            clientY: 400,
+            pointerId: 4,
+        });
+        expect(fresh.defaultPrevented).toBe(true);
+        expect(interaction.hasActiveGesture()).toBe(true);
         expect(onRemove).toHaveBeenCalledTimes(1);
         expect(onRemove.mock.calls[0][0].id).toBe("stroke-1");
-        dispatchPointer(doc, "pointerup", { clientX: 50, clientY: 400, pointerId: 3, button: 0 });
-        expect(interaction.hasActiveGesture()).toBe(true);
-        dispatchPointer(doc, "pointerup", { clientX: 50, clientY: 400, pointerId: 2, button: 0 });
+        dispatchPointer(doc, "pointerup", { clientX: 50, clientY: 400, pointerId: 4, button: 0 });
         expect(interaction.hasActiveGesture()).toBe(false);
         interaction.destroy();
     });
@@ -564,6 +575,55 @@ describe("FoliateInkInteractionController extracted state", () => {
             expect(onRemove.mock.calls.length, `viewScale ${viewScale}`).toBe(shouldErase ? 1 : 0);
             interaction.destroy();
         }
+    });
+
+    it("cancels an active ink gesture on multi-touch and stops suppressing touch events until the sequence ends", () => {
+        const { doc } = makeSectionDoc();
+        const mock = makeOverlayerMock();
+        const contents = [{ index: 0, doc, overlayer: mock.overlayer }];
+        const renderer = {
+            getContents: () => contents,
+            findContent: () => contents[0],
+            getAnchorCache: () => ({ generation: 0, clear: vi.fn() }),
+            getV2MeasurementCache: () => new ReflowV2MeasurementCache(),
+            addLocalStroke: vi.fn(),
+            removeLocalStroke: vi.fn(),
+            getAnnotations: () => [],
+            resolvePointsForAnnotation: vi.fn(() => []),
+        };
+        const view = {
+            renderer: { getContents: () => contents },
+            getCFI: vi.fn(() => "block-cfi"),
+        };
+        const interaction = new FoliateInkInteractionController({
+            getView: () => view,
+            getRenderScale: () => 1,
+            isFixedLayout: () => false,
+        }, renderer as never);
+        interaction.configure({ tool: "pen", bookId: "book-1" });
+        const dispatchTouch = (type: string, touches: unknown[]) => {
+            const event = new Event(type, { bubbles: true, cancelable: true });
+            Object.defineProperty(event, "touches", { value: touches });
+            doc.dispatchEvent(event);
+            return event;
+        };
+
+        dispatchPointer(doc, "pointerdown", { clientX: 10, clientY: 10, pointerId: 1 });
+        expect(interaction.hasActiveGesture()).toBe(true);
+
+        const secondFingerStart = dispatchTouch("touchstart", [{}, {}]);
+        expect(interaction.hasActiveGesture()).toBe(false);
+        expect(renderer.addLocalStroke).not.toHaveBeenCalled();
+        expect(secondFingerStart.defaultPrevented).toBe(false);
+        expect(dispatchTouch("touchmove", [{}, {}]).defaultPrevented).toBe(false);
+        expect(dispatchTouch("touchend", [{}]).defaultPrevented).toBe(false);
+        expect(dispatchTouch("touchend", []).defaultPrevented).toBe(false);
+
+        // The next single-touch sequence is suppressed again.
+        expect(dispatchTouch("touchstart", [{}]).defaultPrevented).toBe(true);
+        expect(dispatchTouch("touchmove", [{}]).defaultPrevented).toBe(true);
+        expect(dispatchTouch("touchend", []).defaultPrevented).toBe(true);
+        interaction.destroy();
     });
 });
 

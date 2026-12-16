@@ -914,7 +914,7 @@ describe("comic continuous scroll page ink", () => {
         expect(pages[0].querySelector('[data-ink-id="mode-ink"]')).toBeNull();
     });
 
-    it("ignores pointer-down outside the loaded image and palm input while keeping the active stroke; cancels on lost capture; eraser stays on its page", async () => {
+    it("ignores pointer-down outside the loaded image, cancels active strokes on palm/secondary pointers, cancels on lost capture, and keeps the eraser on its page", async () => {
         const { pages, images } = await openStripWithTwoPages();
         const { engine } = makeScrollEngine({ pages, images });
         await engine.loadAnnotations([
@@ -949,37 +949,47 @@ describe("comic continuous scroll page ink", () => {
         expect(onAdd).not.toHaveBeenCalled();
         expect(pages[0].querySelector('[data-ink-id="__theorem_ink_preview__"]')).toBeNull();
 
-        // A non-primary (palm) pointer is ignored and the active primary pen
-        // stroke continues to commit.
+        // A non-primary (palm) pointer cancels the active primary pen stroke
+        // and is not stopped so the paginator can own the following gesture.
         dispatchPointer(images[0], "pointerdown", { clientX: 75, clientY: 210, pointerId: 3, button: 0 });
         dispatchPointer(images[0], "pointermove", { clientX: 180, clientY: 210, pointerId: 3, button: 0 });
-        dispatchPointer(images[0], "pointerdown", {
+        expect(pages[0].querySelector('[data-ink-id="__theorem_ink_preview__"]')).not.toBeNull();
+        const palm = dispatchPointer(images[0], "pointerdown", {
             clientX: 280,
             clientY: 300,
             pointerId: 4,
             button: 0,
             isPrimary: false,
         });
-        expect(pages[0].querySelector('[data-ink-id="__theorem_ink_preview__"]')).not.toBeNull();
+        expect(palm.defaultPrevented).toBe(false);
+        expect(pages[0].querySelector('[data-ink-id="__theorem_ink_preview__"]')).toBeNull();
         expect(onAdd).not.toHaveBeenCalled();
         dispatchPointer(images[0], "pointermove", { clientX: 220, clientY: 210, pointerId: 3, button: 0 });
         dispatchPointer(images[0], "pointerup", { clientX: 220, clientY: 210, pointerId: 3, button: 0 });
+        expect(onAdd).not.toHaveBeenCalled();
+        expect(engine.getInkAnnotations().map((annotation) => annotation.id).sort())
+            .toEqual(["page-1-stroke", "page-2-stroke"]);
+
+        // A fresh single-pointer stroke still commits normally.
+        dispatchPointer(images[0], "pointerdown", { clientX: 75, clientY: 210, pointerId: 5, button: 0 });
+        dispatchPointer(images[0], "pointermove", { clientX: 220, clientY: 210, pointerId: 5, button: 0 });
+        dispatchPointer(images[0], "pointerup", { clientX: 220, clientY: 210, pointerId: 5, button: 0 });
         expect(onAdd).toHaveBeenCalledTimes(1);
-        const palmProtectedStroke = onAdd.mock.calls[0][0] as Annotation;
-        expect((palmProtectedStroke.ink as InkPagePayload).points[0].x).toBeCloseTo(0.25, 5);
-        expect((palmProtectedStroke.ink as InkPagePayload).points.at(-1)!.x).toBeCloseTo(220 / 300, 5);
+        const freshStroke = onAdd.mock.calls[0][0] as Annotation;
+        expect((freshStroke.ink as InkPagePayload).points[0].x).toBeCloseTo(0.25, 5);
+        expect((freshStroke.ink as InkPagePayload).points.at(-1)!.x).toBeCloseTo(220 / 300, 5);
         expect(pages[0].querySelector('[data-ink-id="__theorem_ink_preview__"]')).toBeNull();
-        expect(pages[0].querySelector(`[data-ink-id="${palmProtectedStroke.id}"]`)).not.toBeNull();
+        expect(pages[0].querySelector(`[data-ink-id="${freshStroke.id}"]`)).not.toBeNull();
 
         // Eraser drag beginning on page 1 cannot remove page 2's stroke even if
         // the pointer coordinates travel across page 2's geometry.
         engine.setInkDrawing({ tool: "eraser", bookId: "book-1", onAdd, onRemove });
-        dispatchPointer(images[0], "pointerdown", { clientX: 290, clientY: 395, pointerId: 5, button: 0 });
-        dispatchPointer(images[0], "pointermove", { clientX: 225, clientY: 610, pointerId: 5, button: 0 });
-        dispatchPointer(images[0], "pointerup", { clientX: 225, clientY: 610, pointerId: 5, button: 0 });
+        dispatchPointer(images[0], "pointerdown", { clientX: 290, clientY: 395, pointerId: 6, button: 0 });
+        dispatchPointer(images[0], "pointermove", { clientX: 225, clientY: 610, pointerId: 6, button: 0 });
+        dispatchPointer(images[0], "pointerup", { clientX: 225, clientY: 610, pointerId: 6, button: 0 });
         expect(onRemove).not.toHaveBeenCalled();
         expect(engine.getInkAnnotations().map((annotation) => annotation.id).sort())
-            .toEqual(["page-1-stroke", "page-2-stroke", palmProtectedStroke.id].sort());
+            .toEqual(["page-1-stroke", "page-2-stroke", freshStroke.id].sort());
         expect(pages[1].querySelector('[data-ink-id="page-2-stroke"]')).not.toBeNull();
     });
 });

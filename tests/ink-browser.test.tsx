@@ -462,29 +462,48 @@ describe("reflowable pen drawing", () => {
         expect(ink.points).toHaveLength(2);
     });
 
-    it("ignores extra pointers and palm input while the active pen stroke continues and commits", () => {
+    it("cancels an active pen stroke on a second pointer or palm touch without committing or blocking the gesture", () => {
         const onAdd = vi.fn();
         const { engine, section, mock } = makeHarness();
         engine.setInkDrawing({ tool: "pen", bookId: "book-1", onAdd });
 
         dispatchPointer(section.doc, "pointerdown", { clientX: 10, clientY: 10, pointerId: 1, buttons: 1 });
         dispatchPointer(section.doc, "pointermove", { clientX: 30, clientY: 10, pointerId: 1, buttons: 1 });
-        dispatchPointer(section.doc, "pointerdown", { clientX: 60, clientY: 60, pointerId: 2, buttons: 1 });
         expect(mock.strokes.has(INK_PREVIEW_KEY)).toBe(true);
+        const second = dispatchPointer(section.doc, "pointerdown", {
+            clientX: 60,
+            clientY: 60,
+            pointerId: 2,
+            buttons: 1,
+        });
+        expect(second.defaultPrevented).toBe(false);
+        expect(mock.strokes.has(INK_PREVIEW_KEY)).toBe(false);
+        expect(engine.getInkAnnotations()).toHaveLength(0);
         dispatchPointer(section.doc, "pointermove", { clientX: 80, clientY: 60, pointerId: 2, buttons: 1 });
         dispatchPointer(section.doc, "pointerup", { clientX: 80, clientY: 60, pointerId: 2, buttons: 0 });
-        dispatchPointer(section.doc, "pointerdown", {
+        dispatchPointer(section.doc, "pointerup", { clientX: 50, clientY: 10, pointerId: 1, buttons: 0 });
+        expect(onAdd).not.toHaveBeenCalled();
+
+        // A palm (non-primary) pointer cancels the next active stroke too.
+        dispatchPointer(section.doc, "pointerdown", { clientX: 10, clientY: 10, pointerId: 5, buttons: 1 });
+        dispatchPointer(section.doc, "pointermove", { clientX: 30, clientY: 10, pointerId: 5, buttons: 1 });
+        expect(mock.strokes.has(INK_PREVIEW_KEY)).toBe(true);
+        const palm = dispatchPointer(section.doc, "pointerdown", {
             clientX: 70,
             clientY: 70,
-            pointerId: 3,
+            pointerId: 6,
             buttons: 1,
             isPrimary: false,
         });
-        expect(mock.strokes.has(INK_PREVIEW_KEY)).toBe(true);
+        expect(palm.defaultPrevented).toBe(false);
+        expect(mock.strokes.has(INK_PREVIEW_KEY)).toBe(false);
+        dispatchPointer(section.doc, "pointerup", { clientX: 50, clientY: 10, pointerId: 5, buttons: 0 });
         expect(onAdd).not.toHaveBeenCalled();
 
-        dispatchPointer(section.doc, "pointermove", { clientX: 50, clientY: 10, pointerId: 1, buttons: 1 });
-        dispatchPointer(section.doc, "pointerup", { clientX: 50, clientY: 10, pointerId: 1, buttons: 0 });
+        // A fresh single-pointer stroke still draws and commits normally.
+        dispatchPointer(section.doc, "pointerdown", { clientX: 10, clientY: 10, pointerId: 7, buttons: 1 });
+        dispatchPointer(section.doc, "pointermove", { clientX: 50, clientY: 10, pointerId: 7, buttons: 1 });
+        dispatchPointer(section.doc, "pointerup", { clientX: 50, clientY: 10, pointerId: 7, buttons: 0 });
         expect(onAdd).toHaveBeenCalledTimes(1);
         const ink = onAdd.mock.calls[0][0].ink as InkReflowPayloadV2;
         expect(ink.points).toEqual([
@@ -679,7 +698,7 @@ describe("reflowable eraser", () => {
         expect(onRemove).toHaveBeenCalledTimes(2);
     });
 
-    it("recovers an eraser gesture when pointerup is missed outside the document or capture is unavailable, and ignores extra pointers", async () => {
+    it("recovers an eraser gesture when pointerup is missed outside the document or capture is unavailable, and cancels on a second pointer", async () => {
         const onRemove = vi.fn();
         const section = makeSectionDoc({ index: 0, rootRect: { left: 0, top: 0, width: 400, height: 800 } });
         const { engine, mock } = makeHarness({ section });
@@ -716,28 +735,30 @@ describe("reflowable eraser", () => {
         dispatchPointer(section.doc, "pointermove", { clientX: 50, clientY: 100, pointerId: 2, buttons: 1 });
         expect(onRemove).not.toHaveBeenCalled();
 
-        // A new primary pointerdown during an active eraser gesture is an extra
-        // pointer and is ignored; the active pointer continues erasing.
+        // A second pointer during an active eraser gesture cancels it without
+        // erasing or stopping the incoming pointer event.
         dispatchPointer(section.doc, "pointerdown", { clientX: 50, clientY: 250, pointerId: 3, buttons: 1 });
-        dispatchPointer(section.doc, "pointerdown", { clientX: 50, clientY: 200, pointerId: 4, buttons: 1 });
+        const secondPointer = dispatchPointer(section.doc, "pointerdown", {
+            clientX: 50,
+            clientY: 200,
+            pointerId: 4,
+            buttons: 1,
+        });
+        expect(secondPointer.defaultPrevented).toBe(false);
         expect(onRemove).not.toHaveBeenCalled();
         dispatchPointer(section.doc, "pointermove", { clientX: 50, clientY: 200, pointerId: 4, buttons: 1 });
-        expect(onRemove).not.toHaveBeenCalled();
-        dispatchPointer(section.doc, "pointerup", { clientX: 50, clientY: 200, pointerId: 4, button: 0, buttons: 0 });
-        expect(mock.strokes.has("stroke-2")).toBe(true);
-
-        // The active pointer still erases when it reaches the same stroke later.
         dispatchPointer(section.doc, "pointermove", { clientX: 50, clientY: 200, pointerId: 3, buttons: 1 });
+        expect(onRemove).not.toHaveBeenCalled();
+        expect(mock.strokes.has("stroke-1")).toBe(true);
+        expect(mock.strokes.has("stroke-2")).toBe(true);
+        dispatchPointer(section.doc, "pointerup", { clientX: 50, clientY: 200, pointerId: 4, button: 0, buttons: 0 });
+        dispatchPointer(section.doc, "pointerup", { clientX: 50, clientY: 200, pointerId: 3, button: 0, buttons: 0 });
+
+        // The next eraser gesture works normally afterwards.
+        dispatchPointer(section.doc, "pointerdown", { clientX: 50, clientY: 200, pointerId: 5, buttons: 1 });
         expect(onRemove).toHaveBeenCalledTimes(1);
         expect(onRemove.mock.calls[0][0].id).toBe("stroke-2");
         expect(mock.strokes.has("stroke-2")).toBe(false);
-        dispatchPointer(section.doc, "pointerup", { clientX: 50, clientY: 200, pointerId: 3, button: 0, buttons: 0 });
-        expect(onRemove).toHaveBeenCalledTimes(1);
-
-        // The next eraser gesture works normally afterwards.
-        dispatchPointer(section.doc, "pointerdown", { clientX: 50, clientY: 100, pointerId: 5, buttons: 1 });
-        expect(onRemove).toHaveBeenCalledTimes(2);
-        expect(onRemove.mock.calls[1][0].id).toBe("stroke-1");
     });
 
     it("erases a stroke when the eraser polyline crosses it mid-drag", async () => {

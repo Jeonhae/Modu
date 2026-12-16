@@ -137,6 +137,7 @@ export class FoliateInkInteractionController {
     private readonly docSessions: Map<Document, InkDocSession> = new Map();
     private readonly comicScopeSessions: Map<EventTarget, InkDocSession> = new Map();
     private gesture: InkGesture | null = null;
+    private cancelledTouchByMultitouch = false;
     private globalListenersAttached = false;
     private globalListenerCleanup: Array<() => void> = [];
 
@@ -399,6 +400,7 @@ export class FoliateInkInteractionController {
 
     detachAllSessions(): void {
         this.cancelActiveGesture();
+        this.cancelledTouchByMultitouch = false;
         this.detachAllDocSessions();
         this.detachAllComicScopeSessions();
         this.removeGlobalListeners();
@@ -915,25 +917,27 @@ export class FoliateInkInteractionController {
 
     private handlePointerDown(session: InkDocSession, event: Event): void {
         if (!this.isDrawingSupported()) return;
+        const pointerId = this.readPointerId(event);
+        const isPrimary = (event as { isPrimary?: unknown }).isPrimary;
+        if (this.gesture) {
+            // A second pointer or touch cancels the unfinished stroke/preview
+            // without committing and is not stopped, so the paginator can own
+            // the pinch/pan gesture that follows.
+            this.cancelActiveGesture();
+            this.cancelledTouchByMultitouch = true;
+            return;
+        }
         const button = this.readPointerButton(event);
         if (button !== undefined && button !== 0) {
             this.stopEvent(event);
             return;
         }
-        const pointerId = this.readPointerId(event);
-        const isPrimary = (event as { isPrimary?: unknown }).isPrimary;
         if (isPrimary === false) {
             this.stopEvent(event);
             return;
         }
 
         this.stopEvent(event);
-        // One pointer is active at a time: any further pointerdown (palm,
-        // secondary touch, or a second mouse button source) is ignored while
-        // the active pen or eraser gesture keeps running.
-        if (this.gesture) {
-            return;
-        }
 
         const point = this.readPointerPoint(event);
         if (!point) return;
@@ -1162,6 +1166,16 @@ export class FoliateInkInteractionController {
         const touchCount = touches && typeof touches.length === "number" ? touches.length : 0;
         if (touchCount >= 2) {
             this.cancelActiveGesture();
+            this.cancelledTouchByMultitouch = true;
+            return;
+        }
+        if (event.type === "touchstart" && touchCount === 1) {
+            this.cancelledTouchByMultitouch = false;
+            this.stopEvent(event);
+            return;
+        }
+        if (this.cancelledTouchByMultitouch) {
+            if (touchCount === 0) this.cancelledTouchByMultitouch = false;
             return;
         }
         this.stopEvent(event);

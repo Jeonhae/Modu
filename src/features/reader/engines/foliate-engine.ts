@@ -714,7 +714,12 @@ export class FoliateEngine {
                     this._keyboardAttached.add(doc);
                     win.addEventListener('keydown', (ev: KeyboardEvent) => {
                         const editable = isInkShortcutEditableTarget(ev.target);
-                        if (ev.shiftKey && !editable && !this.isFixedLayoutFormat) {
+                        if (editable) return;
+                        const arrowKey = ev.key === 'ArrowLeft'
+                            || ev.key === 'ArrowRight'
+                            || ev.key === 'ArrowUp'
+                            || ev.key === 'ArrowDown';
+                        if (ev.shiftKey && arrowKey) {
                             let selectionExtending = false;
                             try {
                                 const winSelection = win.getSelection?.();
@@ -726,7 +731,10 @@ export class FoliateEngine {
                             } catch {
                                 selectionExtending = false;
                             }
-                            if (!selectionExtending) {
+                            // Native Shift+Arrow selection extension wins without
+                            // preventDefault or any page/scroll movement.
+                            if (selectionExtending) return;
+                            if (!this.isFixedLayoutFormat) {
                                 let dx = 0;
                                 let dy = 0;
                                 const step = resolveKeyboardPanStep(doc.defaultView?.innerWidth ?? 800);
@@ -736,14 +744,13 @@ export class FoliateEngine {
                                     case 'ArrowUp': dy = -step; break;
                                     case 'ArrowDown': dy = step; break;
                                 }
-                                if (dx !== 0 || dy !== 0) {
-                                    ev.preventDefault();
-                                    this.panBy(dx, dy);
-                                    return;
-                                }
+                                ev.preventDefault();
+                                this.panBy(dx, dy);
+                                return;
                             }
+                            // Fixed-layout keeps its existing page-navigation
+                            // path below, matching the outer viewport handler.
                         }
-                        if (editable) return;
                         switch (ev.key) {
                             case 'ArrowLeft': ev.preventDefault(); this.prev(); break;
                             case 'ArrowRight': ev.preventDefault(); this.next(); break;
@@ -1313,6 +1320,15 @@ export class FoliateEngine {
     goForward(): void {
         this.cancelActiveInkGesture();
         this.view?.history?.forward();
+    }
+
+    setZoomFocalPoint(focalX: number, focalY: number): void {
+        if (this.isFixedLayoutFormat) return;
+        if (!Number.isFinite(focalX) || !Number.isFinite(focalY)) return;
+        const renderer = this.view?.renderer as any;
+        if (renderer && typeof renderer.setZoomFocalPoint === 'function') {
+            renderer.setZoomFocalPoint(focalX, focalY);
+        }
     }
 
     panBy(dx: number, dy: number): void {
