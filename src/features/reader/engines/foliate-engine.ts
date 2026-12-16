@@ -294,11 +294,7 @@ export class FoliateEngine {
         if (flow === 'scroll') {
             return MIN_READER_ZOOM_LEVEL;
         }
-        
-        if (this.isFixedLayoutFormat) {
-            return MIN_PAGED_READER_ZOOM_LEVEL;
-        }
-        return MIN_READER_ZOOM_LEVEL;
+        return MIN_PAGED_READER_ZOOM_LEVEL;
     }
 
     private clampZoomLevel(level: number, flow: ReadingFlow = this.flow): number {
@@ -1008,6 +1004,9 @@ export class FoliateEngine {
         if (currentSettings.flow && currentSettings.flow !== this.flow) {
             this.flow = currentSettings.flow;
         }
+        if (currentSettings.layout) {
+            this.layout = currentSettings.layout;
+        }
         this.zoom_level = this.clampZoomLevel(currentSettings.zoom / 100, this.flow);
         
         // Bust the CSS cache so applySettingsAsync always recomputes with new theme/zoom.
@@ -1034,6 +1033,7 @@ export class FoliateEngine {
 
     private applySettingsSync(): void {
         if (!this.view?.renderer || typeof this.view.renderer.setAttribute !== 'function') return;
+        this.applyZoomSync();
         applyRendererLayoutAttributes({
             renderer: this.view.renderer,
             flow: this.flow,
@@ -1042,7 +1042,6 @@ export class FoliateEngine {
             isFixedLayoutFormat: this.isFixedLayoutFormat,
             currentSettings: getCurrentReaderSettings(),
         });
-        this.applyZoomSync();
     }
 
     private async applySettingsAsync(): Promise<void> {
@@ -1071,7 +1070,6 @@ export class FoliateEngine {
             if (renderer.setStyles) renderer.setStyles(this._lastCssResult);
             return;
         }
-        this._lastCssSettingsKey = cssKey;
 
         if (renderer.setStyles) {
             const styles = buildFoliateStyles({
@@ -1084,8 +1082,9 @@ export class FoliateEngine {
                 mediaActiveClass: this.book?.media?.activeClass,
                 viewStyle: this.view?.style,
             });
-            this._lastCssResult = styles;
             renderer.setStyles(styles);
+            this._lastCssResult = styles;
+            this._lastCssSettingsKey = cssKey;
         }
     }
 

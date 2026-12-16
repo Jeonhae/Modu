@@ -6,7 +6,6 @@ import { FootnotePopover } from './FootnotePopover';
 import type { FootnoteData, MediaOverlayPlayer } from '../engines/foliate-engine';
 import { cn } from "../../../core/lib/utils";
 import { PageLoader } from "../../../ui";
-import { getSettingsChanges } from "../../../core/lib/design-tokens";
 import type { DocLocation, DocMetadata, TocItem, HighlightColor, Annotation, BookFormat, InkWidthLevel, ReaderSettings } from "../../../core/types";
 import type { ReaderAnnotationTool } from "../hooks/useReaderAnnotationController";
 import type { InkShortcutAction } from "../lib/ink-keyboard";
@@ -124,8 +123,6 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
     const [footnote, setFootnote] = useState<FootnoteData | null>(null);
     const navTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     
-    const pendingEngineUpdateRef = useRef<number | null>(null);
-    const lastAppliedSettingsRef = useRef<ReaderSettings | null>(null);
     const pinchAnimationFrameRef = useRef<number | null>(null);
     const pendingPinchZoomRef = useRef<number | null>(null);
     const pinchActiveRef = useRef(false);
@@ -166,11 +163,6 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         search,
         clearSearch,
         getEngine,
-        setLayout,
-        setFlow,
-        setZoom,
-        setMargins,
-        applyTheme,
         addHighlight,
         addAnnotation,
         removeHighlight,
@@ -264,9 +256,6 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
             if (navTimeoutRef.current) {
                 clearTimeout(navTimeoutRef.current);
             }
-            if (pendingEngineUpdateRef.current) {
-                cancelAnimationFrame(pendingEngineUpdateRef.current);
-            }
             if (pinchAnimationFrameRef.current) {
                 cancelAnimationFrame(pinchAnimationFrameRef.current);
             }
@@ -309,10 +298,6 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
                     format,
                     nativeFilePath
                 );
-                
-                if (!cancelled) {
-                    lastAppliedSettingsRef.current = { ...settings };
-                }
             } catch (err) {
                 if (!cancelled) {
                 }
@@ -329,91 +314,10 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
 
     useEffect(() => {
         const engine = getEngine();
-        if (!engine || !lastAppliedSettingsRef.current) {
-            
-            lastAppliedSettingsRef.current = { ...settings };
-            return;
-        }
-
-        const { cssChanged, engineChanged, changedKeys } = getSettingsChanges(
-            lastAppliedSettingsRef.current,
-            settings
-        );
-
-        if (!cssChanged && !engineChanged) return;
-
-        if (engineChanged) {
-            
-            if (pendingEngineUpdateRef.current) {
-                cancelAnimationFrame(pendingEngineUpdateRef.current);
-            }
-
-            pendingEngineUpdateRef.current = requestAnimationFrame(async () => {
-                pendingEngineUpdateRef.current = null;
-
-                if (changedKeys.includes('layout')) {
-                    setLayout(settings.layout);
-                }
-
-                if (changedKeys.includes('flow')) {
-                    setFlow(settings.flow);
-                }
-
-                if (changedKeys.includes('zoom')) {
-                    setZoom(settings.zoom);
-                }
-
-                if (changedKeys.includes('margins')) {
-                    setMargins(settings.margins);
-                }
-
-                const needsThemeUpdate = 
-                    changedKeys.includes('fontSize') ||
-                    changedKeys.includes('lineHeight') ||
-                    changedKeys.includes('fontFamily') ||
-                    changedKeys.includes('textAlign') ||
-                    changedKeys.includes('hyphenation') ||
-                    changedKeys.includes('theme') ||
-                    changedKeys.includes('forcePublisherStyles');
-
-                if (needsThemeUpdate) {
-                    const { getThemeColors } = await import('../../../core/lib/design-tokens');
-                    const themeColors = getThemeColors(settings.theme);
-
-                    applyTheme({
-                        fontSize: settings.fontSize,
-                        lineHeight: settings.lineHeight,
-                        fontFamily: settings.fontFamily,
-                        letterSpacing: settings.letterSpacing,
-                        wordSpacing: settings.wordSpacing,
-                        paragraphSpacing: settings.paragraphSpacing,
-                        textAlign: settings.textAlign,
-                        hyphenation: settings.hyphenation,
-                        flow: settings.flow,
-                        layout: settings.layout,
-                        margins: settings.margins,
-                        zoom: settings.zoom,
-                        backgroundColor: themeColors.bg,
-                        textColor: themeColors.fg,
-                        linkColor: themeColors.link,
-                        forcePublisherStyles: settings.forcePublisherStyles,
-                    });
-                }
-
-                lastAppliedSettingsRef.current = { ...settings };
-            });
-        }
-
-        if (cssChanged && !engineChanged) {
-            lastAppliedSettingsRef.current = { ...settings };
-        }
-
-        return () => {
-            if (pendingEngineUpdateRef.current) {
-                cancelAnimationFrame(pendingEngineUpdateRef.current);
-            }
-        };
-    }, [settings, getEngine, setLayout, setFlow, setZoom, setMargins, applyTheme]);
+        if (!engine) return;
+        engine.setLayout?.(settings.layout);
+        engine.setFlow?.(settings.flow);
+    }, [getEngine, isInitialized, settings]);
 
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {

@@ -23,6 +23,7 @@ vi.mock("../src/features/reader/hooks/useDocumentReader", () => ({
 
 import { ReaderViewport } from "../src/features/reader/components/ReaderViewport";
 import { useSettingsStore } from "../src/core/store";
+import * as designTokens from "../src/core/lib/design-tokens";
 
 const created = new Date(2026, 11, 15, 12, 0, 0);
 const annotation: Annotation = {
@@ -371,5 +372,102 @@ describe("ReaderViewport ink engine wiring", () => {
         expect(engine.setInkDrawing).toHaveBeenLastCalledWith(expect.objectContaining({
             tool: "none",
         }));
+    });
+
+    it("syncs effective layout and flow props to the engine without applyReaderStyles", () => {
+        const engine = {
+            setInkDrawing: vi.fn(),
+            setLayout: vi.fn(),
+            setFlow: vi.fn(),
+            getSectionFractions: vi.fn(() => []),
+            getMediaOverlay: vi.fn(() => null),
+            startMediaOverlay: vi.fn(async () => undefined),
+        };
+        const setLayout = vi.fn();
+        const setFlow = vi.fn();
+        const hookResult = {
+            containerRef: { current: null },
+            isLoading: false,
+            isInitialized: true,
+            error: null,
+            open: vi.fn(async () => undefined),
+            close: vi.fn(),
+            next: vi.fn(async () => undefined),
+            prev: vi.fn(async () => undefined),
+            goTo: vi.fn(async () => undefined),
+            goToAnnotation: vi.fn(async () => undefined),
+            goToInkAnnotation: vi.fn(async () => undefined),
+            goToFraction: vi.fn(),
+            goBack: vi.fn(),
+            goForward: vi.fn(),
+            canGoBack: false,
+            canGoForward: false,
+            search: vi.fn(),
+            clearSearch: vi.fn(),
+            getEngine: () => engine,
+            setLayout,
+            setFlow,
+            setZoom: vi.fn(),
+            setMargins: vi.fn(),
+            applyTheme: vi.fn(),
+            addHighlight: vi.fn(),
+            addAnnotation: vi.fn(),
+            removeHighlight: vi.fn(),
+            addInkAnnotation: vi.fn(async () => undefined),
+            removeInkAnnotation: vi.fn(async () => undefined),
+            updateInkAnnotation: vi.fn(async () => undefined),
+            loadAnnotations: vi.fn(async () => undefined),
+            clearSelection: vi.fn(),
+            getSelection: vi.fn(() => null),
+            getVisibleTextForTts: vi.fn(() => null),
+            getAllSectionsForAudio: vi.fn(async () => []),
+            getNextPageTextForTts: vi.fn(() => null),
+        };
+        hookMocks.useDocumentReader.mockImplementation(() => hookResult);
+        const settings = useSettingsStore.getState().settings.readerSettings;
+        const applyStylesSpy = vi.spyOn(designTokens, "applyReaderStyles");
+        try {
+            act(() => {
+                root?.render(
+                    <ReaderViewport
+                        file={null}
+                        settings={{ ...settings, layout: "single", flow: "scroll" }}
+                    />,
+                );
+            });
+            expect(engine.setLayout).toHaveBeenLastCalledWith("single");
+            expect(engine.setFlow).toHaveBeenLastCalledWith("scroll");
+
+            engine.setLayout.mockClear();
+            engine.setFlow.mockClear();
+            act(() => {
+                root?.render(
+                    <ReaderViewport
+                        file={null}
+                        settings={{ ...settings, layout: "single", flow: "scroll", fontSize: 24 }}
+                    />,
+                );
+            });
+            expect(engine.setLayout).toHaveBeenCalledTimes(1);
+            expect(engine.setLayout).toHaveBeenLastCalledWith("single");
+            expect(engine.setFlow).toHaveBeenCalledTimes(1);
+            expect(engine.setFlow).toHaveBeenLastCalledWith("scroll");
+
+            act(() => {
+                root?.render(
+                    <ReaderViewport
+                        file={null}
+                        settings={{ ...settings, layout: "double", flow: "paged" }}
+                    />,
+                );
+            });
+            expect(engine.setLayout).toHaveBeenLastCalledWith("double");
+            expect(engine.setFlow).toHaveBeenLastCalledWith("paged");
+            expect(setLayout).not.toHaveBeenCalled();
+            expect(setFlow).not.toHaveBeenCalled();
+            expect(applyStylesSpy).not.toHaveBeenCalled();
+        } finally {
+            applyStylesSpy.mockRestore();
+        }
     });
 });
