@@ -13,7 +13,10 @@ import type {
     HighlightColor,
     InkPagePayload,
     InkPointAnchor,
+    InkPointAnchorV2,
     InkReflowPayload,
+    InkReflowPayloadAny,
+    InkReflowPayloadV2,
     InkWidthLevel,
 } from "../../../core/types";
 import {
@@ -25,6 +28,7 @@ import {
     type StoredAnchorResolutionContext,
 } from "../lib/ink-anchors";
 import { clampComicPagePoint, type Point, type Rect } from "../lib/comic-ink-coordinates";
+import { isValidReflowV2Anchor, quantizeReflowV2Anchor } from "../lib/reflow-ink-v2";
 import { quantize, strokeWidthForLevel } from "../lib/ink-stroke";
 
 /**
@@ -213,12 +217,12 @@ export function getInkStrokeStyle(
  */
 export function getRenderableReflowInk(
     annotation: Annotation | null | undefined,
-): InkReflowPayload | null {
+): InkReflowPayloadAny | null {
     if (!annotation || typeof annotation !== "object") return null;
     if (!isInkAnnotation(annotation)) return null;
     const ink = annotation.ink;
     if (ink === undefined || !isSupportedInkPayload(ink)) return null;
-    if (ink.kind !== "reflow" || ink.version !== 1) return null;
+    if (ink.kind !== "reflow") return null;
     if (!Array.isArray(ink.points) || ink.points.length < 2) return null;
     return ink;
 }
@@ -652,10 +656,10 @@ function toDate(value: BuildReflowInkAnnotationInput["createdAt"]): Date {
     return new Date();
 }
 
-function getReflowInkLocation(payload: InkReflowPayload): string {
+function getReflowInkLocation(payload: InkReflowPayloadAny): string {
     const first = payload.points[0];
     if (first?.kind === "text") return first.cfi;
-    if (first?.kind === "block") return first.locator;
+    if (first?.kind === "block" || first?.kind === "box") return first.locator;
     return `section:${payload.sectionIndex}`;
 }
 
@@ -672,6 +676,60 @@ export function buildReflowInkAnnotation(
     const id = typeof input.id === "string" && input.id.trim().length > 0
         ? input.id
         : createInkId();
+    return {
+        id,
+        bookId: input.bookId,
+        type: "note",
+        location: getReflowInkLocation(payload),
+        selectedText: INK_PLACEHOLDER_TEXT,
+        color: payload.color,
+        createdAt: toDate(input.createdAt),
+        ink: payload,
+    };
+}
+
+export interface BuildReflowInkV2PayloadInput {
+    sectionIndex: number;
+    color?: HighlightColor | string | null;
+    widthLevel?: InkWidthLevel | number | null;
+    points: readonly InkPointAnchorV2[] | readonly unknown[];
+}
+
+function normalizeV2Anchors(points: readonly unknown[]): InkPointAnchorV2[] {
+    const anchors: InkPointAnchorV2[] = [];
+    for (const value of points) {
+        if (!isValidReflowV2Anchor(value)) continue;
+        anchors.push(quantizeReflowV2Anchor(value));
+    }
+    return anchors;
+}
+
+export function buildReflowInkPayloadV2(input: BuildReflowInkV2PayloadInput): InkReflowPayloadV2 | null {
+    if (!input || typeof input !== "object") return null;
+    if (!Number.isInteger(input.sectionIndex) || input.sectionIndex < 0) return null;
+    const points = normalizeV2Anchors(Array.isArray(input.points) ? input.points : []);
+    if (points.length < 2) return null;
+    return {
+        version: 2,
+        kind: "reflow",
+        color: normalizeInkColor(input.color),
+        widthLevel: normalizeInkWidthLevel(input.widthLevel),
+        sectionIndex: input.sectionIndex,
+        points,
+    };
+}
+
+export interface BuildReflowInkV2AnnotationInput extends BuildReflowInkV2PayloadInput {
+    bookId: string;
+    id?: string;
+    createdAt?: Date | string | number | null;
+}
+
+export function buildReflowInkAnnotationV2(input: BuildReflowInkV2AnnotationInput): Annotation | null {
+    if (!input || typeof input !== "object" || typeof input.bookId !== "string") return null;
+    const payload = buildReflowInkPayloadV2(input);
+    if (!payload) return null;
+    const id = typeof input.id === "string" && input.id.trim().length > 0 ? input.id : createInkId();
     return {
         id,
         bookId: input.bookId,

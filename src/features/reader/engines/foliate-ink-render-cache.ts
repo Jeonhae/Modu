@@ -1,4 +1,4 @@
-import type { Annotation, InkPointAnchor, InkReflowPayload } from "../../../core/types";
+import type { Annotation, InkPointAnchor, InkReflowPayloadAny } from "../../../core/types";
 import { isInkAnnotation } from "../../../core/lib/ink-annotation";
 import {
     createInkAnchorCache,
@@ -390,10 +390,11 @@ export class FoliateInkRenderer {
     /** Resolve (and cache) a reflow stroke's section-local points. */
     resolvePointsForAnnotation(
         annotation: Annotation,
-        payload: InkReflowPayload,
+        payload: InkReflowPayloadAny,
         sectionIndex: number,
         doc: Document | null,
     ): InkAnchorPoint[] {
+        if (payload.version !== 1) return [];
         const cached = this.resolvedPointsCache.get(annotation.id);
         if (
             cached

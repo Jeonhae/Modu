@@ -27,9 +27,10 @@ import {
     segmentsIntersect,
 } from "../src/features/reader/engines/foliate-ink-core";
 import { FoliateEngine } from "../src/features/reader/engines/foliate-engine";
+import { FoliateInkRenderer } from "../src/features/reader/engines/foliate-ink-render-cache";
 import { getHighlightSolidColor } from "../src/core/lib/design-tokens";
 import { INK_PLACEHOLDER_TEXT, isSupportedInkPayload } from "../src/core/lib/ink-annotation";
-import type { Annotation, InkPointAnchor, InkReflowPayload } from "../src/core/types";
+import type { Annotation, InkPointAnchor, InkReflowPayload, InkReflowPayloadV2 } from "../src/core/types";
 
 interface RectInit {
     left: number;
@@ -418,6 +419,146 @@ describe("foliate ink rendering core", () => {
         })).toMatchObject({ color: "blue", widthLevel: 2 });
     });
 
+    it("builds v2 reflow payloads and box locators while keeping v1 legacy builders", async () => {
+        const { buildReflowInkPayloadV2, buildReflowInkAnnotationV2 } = await import("../src/features/reader/engines/foliate-ink-core");
+        const points = [
+            { kind: "text" as const, cfi: "cfi-text", dxEm: 0.5, dyEm: -0.25 },
+            { kind: "box" as const, locator: "media-1", fx: 1.2, fy: 0.5 },
+        ];
+        const payload = buildReflowInkPayloadV2({ sectionIndex: 2, color: "red", widthLevel: 3, points });
+        expect(payload).toMatchObject({ version: 2, kind: "reflow", sectionIndex: 2, color: "red", widthLevel: 3 });
+        const annotation = buildReflowInkAnnotationV2({ bookId: "b", sectionIndex: 2, points });
+        expect(annotation?.location).toBe("cfi-text");
+        const boxOnly = buildReflowInkAnnotationV2({
+            bookId: "b", sectionIndex: 2,
+            points: [{ kind: "box", locator: "media-1", fx: 0.5, fy: 0.5 }, { kind: "section", fx: 0.2, fy: 0.3 }],
+        });
+        expect(boxOnly?.location).toBe("media-1");
+        expect(getRenderableReflowInk(boxOnly!)).toMatchObject({ version: 2 });
+        const legacy = buildReflowInkPayload({
+            sectionIndex: 0,
+            points: [
+                { kind: "text", cfi: "c", dx: 1, dy: 2 },
+                { kind: "section", fx: 0.5, fy: 0.5 },
+            ],
+        });
+        expect(legacy?.version).toBe(1);
+    });
+
+    it("validates, normalizes and quantizes v2 reflow builders", async () => {
+        const { buildReflowInkPayloadV2, buildReflowInkAnnotationV2 } = await import("../src/features/reader/engines/foliate-ink-core");
+        const points = [
+            { kind: "text" as const, cfi: "cfi-text", dxEm: 0.5, dyEm: -0.25 },
+            { kind: "section" as const, fx: 0.2, fy: 0.3 },
+        ];
+
+        const mixed = buildReflowInkPayloadV2({
+            sectionIndex: 1,
+            points: [
+                { kind: "text", cfi: "cfi-q", dxEm: 0.123456, dyEm: -0.000004 },
+                { kind: "text", cfi: "missing-dy", dxEm: 0.5 },
+                { kind: "block", locator: "non-finite", dxEm: Number.POSITIVE_INFINITY, dyEm: 0 },
+                { kind: "box", locator: "media-q", fx: 0.333333, fy: 0.5 },
+            ],
+        });
+        expect(mixed?.points).toEqual([
+            { kind: "text", cfi: "cfi-q", dxEm: 0.12346, dyEm: 0 },
+            { kind: "box", locator: "media-q", fx: 0.33333, fy: 0.5 },
+        ]);
+
+        expect(buildReflowInkPayloadV2({
+            sectionIndex: 0,
+            points: [
+                { kind: "text", cfi: "t", dxEm: 0.5, dyEm: 0 },
+                { kind: "block", locator: "b", dxEm: Number.NaN, dyEm: 0 },
+            ],
+        })).toBeNull();
+        expect(buildReflowInkPayloadV2({ sectionIndex: -1, points })).toBeNull();
+        expect(buildReflowInkPayloadV2({ sectionIndex: 1.5, points })).toBeNull();
+        expect(buildReflowInkPayloadV2({ sectionIndex: Number.NaN, points })).toBeNull();
+        expect(buildReflowInkPayloadV2({ sectionIndex: 0, points })).toMatchObject({
+            color: "blue",
+            widthLevel: 2,
+        });
+        expect(buildReflowInkPayloadV2({
+            sectionIndex: 0,
+            color: "not-a-color",
+            widthLevel: 99,
+            points,
+        })).toMatchObject({
+            version: 2,
+            color: "blue",
+            widthLevel: 2,
+        });
+
+        const sectionOnly = buildReflowInkAnnotationV2({
+            bookId: "b",
+            sectionIndex: 2,
+            points: [
+                { kind: "section", fx: 0.2, fy: 0.3 },
+                { kind: "section", fx: 0.4, fy: 0.5 },
+            ],
+        });
+        expect(sectionOnly?.location).toBe("section:2");
+
+        const createdAt = new Date(2026, 0, 2, 3, 4, 5);
+        const explicit = buildReflowInkAnnotationV2({
+            bookId: "b",
+            sectionIndex: 2,
+            points,
+            id: "ink-v2-fixed",
+            createdAt,
+        });
+        expect(explicit?.id).toBe("ink-v2-fixed");
+        expect(explicit?.createdAt).toEqual(createdAt);
+        expect(explicit?.ink).toMatchObject({ version: 2, kind: "reflow", sectionIndex: 2 });
+
+        const annotationWithInk = (id: string, ink: unknown): Annotation => ({
+            id,
+            bookId: "b",
+            type: "note",
+            location: "section:0",
+            selectedText: INK_PLACEHOLDER_TEXT,
+            color: "blue",
+            createdAt: new Date(2026, 0, 1),
+            ink: ink as never,
+        });
+        const validV2 = buildReflowInkAnnotationV2({ bookId: "b", sectionIndex: 2, points })!;
+        expect(getRenderableReflowInk(validV2)).toMatchObject({ version: 2, kind: "reflow" });
+        expect(getRenderableReflowInk(annotationWithInk("malformed-v2", {
+            version: 2,
+            kind: "reflow",
+            color: "blue",
+            widthLevel: 2,
+            sectionIndex: 0,
+            points: [{ kind: "text", cfi: "t", dxEm: 0.5 }],
+        }))).toBeNull();
+        expect(getRenderableReflowInk(annotationWithInk("single-v2", {
+            version: 2,
+            kind: "reflow",
+            color: "blue",
+            widthLevel: 2,
+            sectionIndex: 0,
+            points: [{ kind: "section", fx: 0.5, fy: 0.5 }],
+        }))).toBeNull();
+        expect(getRenderableReflowInk(annotationWithInk("v3", {
+            version: 3,
+            kind: "reflow",
+            color: "blue",
+            widthLevel: 2,
+            sectionIndex: 0,
+            points,
+        }))).toBeNull();
+        expect(getRenderableReflowInk(annotationWithInk("page", {
+            version: 1,
+            kind: "page",
+            color: "blue",
+            widthLevel: 2,
+            pageNumber: 1,
+            points: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+        }))).toBeNull();
+    });
+
     it("resolves reflow stroke points with per-point skipping, guards and conversion", () => {
         const doc = makeSectionDoc({ left: 0, top: 0, width: 200, height: 400 });
         const p = doc.createElement("p");
@@ -559,6 +700,45 @@ describe("foliate ink rendering core", () => {
 });
 
 describe("FoliateEngine ink rendering", () => {
+    it("does not resolve v2 reflow payloads through the v1 section resolver", async () => {
+        const doc = makeSectionDoc();
+        const mock = makeOverlayerMock();
+        const view = { renderer: { getContents: () => [{ index: 0, doc, overlayer: mock.overlayer }] } };
+        const renderer = new FoliateInkRenderer({
+            getView: () => view,
+            getBook: () => ({}),
+            getRenderScale: () => 1,
+        });
+        const ink: InkReflowPayloadV2 = {
+            version: 2,
+            kind: "reflow",
+            color: "blue",
+            widthLevel: 2,
+            sectionIndex: 0,
+            points: [
+                { kind: "section", fx: 0.5, fy: 0.5 },
+                { kind: "section", fx: 0.75, fy: 0.5 },
+            ],
+        };
+        const annotation: Annotation = {
+            id: "v2-sections",
+            bookId: "book-1",
+            type: "note",
+            location: "section:0",
+            selectedText: INK_PLACEHOLDER_TEXT,
+            color: "blue",
+            createdAt: new Date(2026, 0, 1),
+            ink,
+        };
+        expect(renderer.resolvePointsForAnnotation(annotation, ink, 0, doc)).toEqual([]);
+
+        const { engine } = makeHarness({
+            sections: [{ index: 0, doc, overlayer: mock.overlayer }],
+        });
+        await engine.addInkAnnotation(annotation);
+        expect(mock.addInk).not.toHaveBeenCalled();
+    });
+
     it("renders reflow ink through the dedicated overlayer API and never as text highlights", async () => {
         const doc = makeSectionDoc({ left: 0, top: 0, width: 400, height: 800 });
         const mock = makeOverlayerMock();
