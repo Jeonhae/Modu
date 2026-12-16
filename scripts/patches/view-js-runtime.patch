@@ -378,7 +378,7 @@
          doc.documentElement.lang ||= this.language.canonical ?? ''
          if (!this.language.isCJK)
              doc.documentElement.dir ||= this.language.direction ?? ''
-@@ -350,17 +573,74 @@
+@@ -350,17 +573,79 @@
      #handleLinks(doc, index) {
          const { book } = this
          const section = book.sections[index]
@@ -426,6 +426,11 @@
 +                                    if (text) {
 +                                        const rect = a.getBoundingClientRect()
 +                                        const frameRect = doc.defaultView?.frameElement?.getBoundingClientRect()
++                                        const rawScale = this.renderer?.viewScale
++                                            ?? parseFloat(this.renderer?.getAttribute?.('view-scale'))
++                                        const scale = Number.isFinite(rawScale) && rawScale > 0 ? rawScale : 1
++                                        const offsetLeft = frameRect?.left || 0
++                                        const offsetTop = frameRect?.top || 0
 +                                        window.parent?.postMessage({
 +                                            type: 'foliate-footnote',
 +                                            text,
@@ -433,12 +438,12 @@
 +                                            href,
 +                                            title: a.getAttribute('title') || a.textContent?.trim() || 'Theorem Lens',
 +                                            rect: {
-+                                                top: (frameRect?.top || 0) + rect.top,
-+                                                left: (frameRect?.left || 0) + rect.left,
-+                                                bottom: (frameRect?.top || 0) + rect.bottom,
-+                                                right: (frameRect?.left || 0) + rect.right,
-+                                                width: rect.width,
-+                                                height: rect.height,
++                                                top: offsetTop + rect.top * scale,
++                                                left: offsetLeft + rect.left * scale,
++                                                bottom: offsetTop + rect.bottom * scale,
++                                                right: offsetLeft + rect.right * scale,
++                                                width: rect.width * scale,
++                                                height: rect.height * scale,
 +                                            }
 +                                        }, '*')
 +                                        return
@@ -456,7 +461,7 @@
                  .then(x => x ? this.goTo(href) : null)
                  .catch(e => console.error(e))
          })
-@@ -388,9 +668,25 @@
+@@ -388,9 +673,25 @@
              const { overlayer, doc } = obj
              overlayer.remove(value)
              if (!remove) {
@@ -485,7 +490,7 @@
              }
          }
          const label = this.#tocProgress.getProgress(index)?.label ?? ''
-@@ -405,7 +701,40 @@
+@@ -405,7 +706,40 @@
      }
      #createOverlayer({ doc, index }) {
          const overlayer = new Overlayer()
@@ -526,7 +531,7 @@
              const [value, range] = overlayer.hitTest(e)
              if (value && !value.startsWith(SEARCH_PREFIX)) {
                  this.#emit('show-annotation', { value, index, range })
-@@ -423,9 +752,17 @@
+@@ -423,9 +757,17 @@
          const resolved = await this.goTo(value)
          if (resolved) {
              const { index, anchor } = resolved
@@ -547,7 +552,7 @@
          }
      }
      getCFI(index, range) {
-@@ -589,8 +926,9 @@
+@@ -589,8 +931,9 @@
              this.renderer.scrollToAnchor(range, true)), granularity)
      }
      startMediaOverlay() {

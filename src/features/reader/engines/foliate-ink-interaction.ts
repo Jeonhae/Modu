@@ -1198,7 +1198,11 @@ export class FoliateInkInteractionController {
         const content = this.renderer.findContent(gesture.sectionIndex, gesture.doc);
         const overlayer = content?.overlayer;
         if (!overlayer || typeof overlayer.addInk !== "function") return;
-        const offset = computeInkOverlayOffset(inkOverlayContextFor(gesture.doc, overlayer));
+        const offset = computeInkOverlayOffset(inkOverlayContextFor(
+            gesture.doc,
+            overlayer,
+            this.host.getViewScale?.() ?? 1,
+        ));
         const overlayPoints = convertInkPointsToOverlay(gesture.points, offset);
         if (overlayPoints.length < 2) return;
         try {

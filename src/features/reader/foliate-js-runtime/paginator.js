@@ -2229,7 +2229,38 @@ export class Paginator extends HTMLElement {
         const rawPage = Math.floor(offset / (this.size || 1)) + (this.#rtl ? -1 : 1)
         const maxPage = Math.max(1, this.pages > 2 ? this.pages - 2 : 1)
         const targetPage = Math.max(1, Math.min(rawPage, maxPage))
-        return this.#scrollToPage(targetPage, reason, undefined, !preservePan)
+        await this.#scrollToPage(targetPage, reason, undefined, !preservePan)
+        if (this.#viewScale > 1) {
+            const metrics = this.stageMetrics
+            const scale = finitePositive(this.#viewScale, 1)
+            const pageSize = finitePositive(this.size, 1)
+            // #getRectMapper maps rects into logical page-reading coordinates.
+            // Each page spans one viewport-sized range; the padding page before
+            // content is at index 0 for LTR/vertical and after content for RTL.
+            const pageStart = (targetPage + (this.#rtl ? 1 : -1)) * pageSize
+            const readingBase = finiteNumber(mapped?.left, 0) - pageStart
+            let baseX = 0
+            let baseY = 0
+            if (this.#rtl) {
+                // RTL reading coordinates run right-to-left physically: the
+                // page start is the right edge of the viewport.
+                baseX = pageSize - readingBase
+                baseY = finiteNumber(rect.top, 0)
+            } else if (this.#vertical) {
+                baseX = finiteNumber(rect.left, 0)
+                baseY = readingBase
+            } else {
+                baseX = readingBase
+                baseY = finiteNumber(rect.top, 0)
+            }
+            const targetX = Math.max(0, baseX * scale)
+            const targetY = Math.max(0, baseY * scale)
+            this.setStagePan(
+                targetX - metrics.width / 2,
+                targetY - metrics.height / 2,
+            )
+        }
+        return
     }
     async #scrollTo(offset, reason, smooth) {
         const { size } = this

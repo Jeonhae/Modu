@@ -607,6 +607,7 @@ export function ReaderSettings({
                                         step={zoomSlider.step}
                                         value={zoomSlider.value}
                                         aria-label="Zoom"
+                                        aria-describedby={!isFixed ? "reflow-zoom-help" : undefined}
                                         onChange={zoomSlider.handleChange}
                                         onMouseDown={zoomSlider.handleMouseDown}
                                         onMouseUp={zoomSlider.handleMouseUp}
@@ -621,6 +622,14 @@ export function ReaderSettings({
                                         <Plus className="w-4 h-4" />
                                     </button>
                                 </div>
+                                {!isFixed && (
+                                    <p
+                                        id="reflow-zoom-help"
+                                        className="mt-2 text-[10px] leading-relaxed text-[color:var(--color-text-secondary)]"
+                                    >
+                                        Magnifies the page without changing line breaks or pagination.
+                                    </p>
+                                )}
                             </div>
                         </div>
                     )}

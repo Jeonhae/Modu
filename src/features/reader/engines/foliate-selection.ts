@@ -1,8 +1,10 @@
 import type { FootnoteData } from "./foliate-engine";
+import { normalizeViewScale } from "../lib/reader-view-scale";
 
 export interface FoliateSelectionHost {
     getView: () => any;
     getBook: () => any;
+    getViewScale?: () => number;
     getCFIFromRange: (index: number, range: Range) => string;
     pendingTimeouts: Set<number>;
     setSelectionNavLockUntil: (until: number) => void;
@@ -118,7 +120,7 @@ export class FoliateSelectionController {
                         const doc = content.doc;
                         const selection = doc.getSelection();
                         const frameElement = doc.defaultView?.frameElement;
-                        const frameRect = frameElement instanceof HTMLElement
+                        const frameRect = frameElement && typeof frameElement.getBoundingClientRect === "function"
                             ? frameElement.getBoundingClientRect()
                             : null;
 
@@ -131,17 +133,12 @@ export class FoliateSelectionController {
                                     try {
                                         callback(cfi, text, range.cloneRange());
                                     } catch {
+                                        const scale = normalizeViewScale(this.host.getViewScale?.() ?? 1);
+                                        const localX = clientX || (rect?.left + rect?.width / 2) || 0;
+                                        const localY = clientY || rect?.top || 0;
                                         const syntheticEvent = new MouseEvent("mouseup", {
-                                            clientX: (
-                                                frameRect
-                                                    ? frameRect.left + (clientX || (rect?.left + rect?.width / 2) || 0)
-                                                    : (clientX || (rect?.left + rect?.width / 2) || 0)
-                                            ),
-                                            clientY: (
-                                                frameRect
-                                                    ? frameRect.top + (clientY || (rect?.top) || 0)
-                                                    : (clientY || (rect?.top) || 0)
-                                            ),
+                                            clientX: frameRect ? frameRect.left + localX * scale : localX,
+                                            clientY: frameRect ? frameRect.top + localY * scale : localY,
                                             bubbles: true,
                                         });
                                         callback(cfi, text, syntheticEvent);
@@ -310,10 +307,11 @@ export class FoliateSelectionController {
                                 x: rect.left + rect.width / 2,
                                 y: rect.top,
                             };
+                            const scale = normalizeViewScale(this.host.getViewScale?.() ?? 1);
                             const iframeRect = iframe.getBoundingClientRect();
                             const syntheticEvent = new MouseEvent("mouseup", {
-                                clientX: iframeRect.left + point.x,
-                                clientY: iframeRect.top + point.y,
+                                clientX: iframeRect.left + point.x * scale,
+                                clientY: iframeRect.top + point.y * scale,
                                 bubbles: true,
                             });
                             callback(cfi, text, syntheticEvent);

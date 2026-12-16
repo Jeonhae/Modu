@@ -35,6 +35,7 @@ import {
     resolveReaderFontSize,
 } from '../lib/reader-typography';
 import { normalizeViewScale, resolveKeyboardPanStep } from '../lib/reader-view-scale';
+import { baseRectToVisualRect } from '../lib/reader-view-geometry';
 import {
     comicPointToPage,
     pagePointToComic,
@@ -249,6 +250,7 @@ export class FoliateEngine {
             getView: () => this.view,
             getBook: () => this.book,
             getRenderScale: () => this.getInkRenderScale(),
+            getViewScale: () => this.getViewScale(),
             isComic: () => this.isComicInkContext(),
             getComicSurfaces: () => this.getComicInkSurfaces(),
         });
@@ -263,6 +265,7 @@ export class FoliateEngine {
         this.selectionController = new FoliateSelectionController({
             getView: () => this.view,
             getBook: () => this.book,
+            getViewScale: () => this.getViewScale(),
             getCFIFromRange: (index, range) => this.getCFIFromRange(index, range),
             pendingTimeouts: this.pendingTimeouts,
             setSelectionNavLockUntil: (until) => { this.selectionNavLockUntil = until; },
@@ -1046,20 +1049,28 @@ export class FoliateEngine {
                         this.options.onTextSelected(annotation.location, annotation.selectedText || '', range.cloneRange());
                     } else {
                         const rect = range?.getBoundingClientRect?.();
-                        let rectLeft = rect?.left ?? 0;
-                        let rectTop = rect?.top ?? 0;
-                        if (range) {
-                            const rangeDoc = range.startContainer?.ownerDocument;
-                            const frameElement = rangeDoc?.defaultView?.frameElement;
-                            if (frameElement instanceof HTMLElement) {
-                                const frameRect = frameElement.getBoundingClientRect();
-                                rectLeft += frameRect.left;
-                                rectTop += frameRect.top;
-                            }
-                        }
+                        const rangeDoc = range?.startContainer?.ownerDocument;
+                        const frameElement = rangeDoc?.defaultView?.frameElement;
+                        const frameRect = frameElement && typeof frameElement.getBoundingClientRect === 'function'
+                            ? frameElement.getBoundingClientRect()
+                            : null;
+                        const visualRect = rect
+                            ? baseRectToVisualRect(
+                                {
+                                    left: rect.left,
+                                    top: rect.top,
+                                    width: rect.width,
+                                    height: rect.height,
+                                },
+                                { left: frameRect?.left ?? 0, top: frameRect?.top ?? 0 },
+                                this.getViewScale(),
+                            )
+                            : null;
                         const syntheticEvent = new MouseEvent('click', {
-                            clientX: rect ? rectLeft + rect.width / 2 : window.innerWidth / 2,
-                            clientY: rect ? rectTop : window.innerHeight / 2,
+                            clientX: visualRect
+                                ? visualRect.left + visualRect.width / 2
+                                : window.innerWidth / 2,
+                            clientY: visualRect ? visualRect.top : window.innerHeight / 2,
                             bubbles: true
                         });
                         this.options.onTextSelected(annotation.location, annotation.selectedText || '', syntheticEvent);
@@ -1875,7 +1886,11 @@ export class FoliateEngine {
             const overlayOrigin = (): ComicPoint => {
                 if (managed) return { x: 0, y: 0 };
                 try {
-                    const offset = computeInkOverlayOffset(inkOverlayContextFor(doc, overlayer));
+                    const offset = computeInkOverlayOffset(inkOverlayContextFor(
+                        doc,
+                        overlayer,
+                        this.getViewScale(),
+                    ));
                     return { x: -offset.dx, y: -offset.dy };
                 } catch {
                     return { x: 0, y: 0 };

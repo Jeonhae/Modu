@@ -31,6 +31,7 @@ export interface FoliateInkRenderHost {
     getView(): any;
     getBook(): any;
     getRenderScale(): number;
+    getViewScale?(): number;
     /** Whether the active format is a CBZ/CBR comic with page ink surfaces. */
     isComic?(): boolean;
     /** Currently mounted comic page surfaces (paged fixed layout + scroll strip). */
@@ -560,7 +561,11 @@ export class FoliateInkRenderer {
                 const rect = getImageRect();
                 if (!rect) return null;
                 const point = pagePointToComic(normalized, rect);
-                const offset = computeInkOverlayOffset(inkOverlayContextFor(doc, overlayer));
+                const offset = computeInkOverlayOffset(inkOverlayContextFor(
+                    doc,
+                    overlayer,
+                    this.host.getViewScale?.() ?? 1,
+                ));
                 return { x: point.x + offset.dx, y: point.y + offset.dy };
             },
             normalizedToDisplay: (normalized: ComicPoint) => {
@@ -636,7 +641,11 @@ export class FoliateInkRenderer {
         }
 
         const offset = includeReflow
-            ? computeInkOverlayOffset(inkOverlayContextFor(doc, overlayer))
+            ? computeInkOverlayOffset(inkOverlayContextFor(
+                doc,
+                overlayer,
+                this.host.getViewScale?.() ?? 1,
+            ))
             : { dx: 0, dy: 0 };
         const keys = new Set<string>();
         const signatures = new Map<string, string>();

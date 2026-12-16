@@ -614,6 +614,11 @@ export class View extends HTMLElement {
                                     if (text) {
                                         const rect = a.getBoundingClientRect()
                                         const frameRect = doc.defaultView?.frameElement?.getBoundingClientRect()
+                                        const rawScale = this.renderer?.viewScale
+                                            ?? parseFloat(this.renderer?.getAttribute?.('view-scale'))
+                                        const scale = Number.isFinite(rawScale) && rawScale > 0 ? rawScale : 1
+                                        const offsetLeft = frameRect?.left || 0
+                                        const offsetTop = frameRect?.top || 0
                                         window.parent?.postMessage({
                                             type: 'foliate-footnote',
                                             text,
@@ -621,12 +626,12 @@ export class View extends HTMLElement {
                                             href,
                                             title: a.getAttribute('title') || a.textContent?.trim() || 'Theorem Lens',
                                             rect: {
-                                                top: (frameRect?.top || 0) + rect.top,
-                                                left: (frameRect?.left || 0) + rect.left,
-                                                bottom: (frameRect?.top || 0) + rect.bottom,
-                                                right: (frameRect?.left || 0) + rect.right,
-                                                width: rect.width,
-                                                height: rect.height,
+                                                top: offsetTop + rect.top * scale,
+                                                left: offsetLeft + rect.left * scale,
+                                                bottom: offsetTop + rect.bottom * scale,
+                                                right: offsetLeft + rect.right * scale,
+                                                width: rect.width * scale,
+                                                height: rect.height * scale,
                                             }
                                         }, '*')
                                         return

@@ -55,6 +55,7 @@ export interface ReaderViewportHandle {
     getNextPageTextForTts: () => { text: string; startWordId: string } | null;
     getMediaOverlay: () => MediaOverlayPlayer | null;
     startMediaOverlay: () => Promise<void>;
+    getViewScale: () => number;
 }
 
 interface ReaderViewportProps {
@@ -227,6 +228,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         getSectionFractions: () => getEngine()?.getSectionFractions() ?? [],
         getMediaOverlay: () => getEngine()?.getMediaOverlay() ?? null,
         startMediaOverlay: async () => { await getEngine()?.startMediaOverlay(); },
+        getViewScale: () => getEngine()?.getViewScale?.() ?? 1,
     }), [next, prev, goToFraction, goTo, goToAnnotation, goToInkAnnotation, goBack, goForward, canGoBack, canGoForward, search, clearSearch, addHighlight, addAnnotation, removeHighlight, addInkAnnotation, removeInkAnnotation, updateInkAnnotation, loadAnnotations, clearSelection, getVisibleTextForTts, getAllSectionsForAudio, getNextPageTextForTts, getEngine]);
 
     const onHistoryChangeRef = useRef(onHistoryChange);

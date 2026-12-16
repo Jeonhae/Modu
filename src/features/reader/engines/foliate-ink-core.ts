@@ -31,6 +31,7 @@ import { clampComicPagePoint, type Point, type Rect } from "../lib/comic-ink-coo
 import { isValidReflowV2Anchor, quantizeReflowV2Anchor } from "../lib/reflow-ink-v2";
 import { quantize, strokeWidthForLevel } from "../lib/ink-stroke";
 import { DEFAULT_READER_FONT_SIZE, resolveInkBaseScale } from "../lib/reader-typography";
+import { normalizeViewScale } from "../lib/reader-view-scale";
 
 /**
  * App-owned pure helpers for reflowable ink on the Foliate engine.
@@ -502,6 +503,7 @@ export interface InkOverlayContext {
     overlayElement?: Element | null;
     frameRect?: Pick<Box, "left" | "top"> | null;
     overlayRect?: Pick<Box, "left" | "top"> | null;
+    viewScale?: number;
 }
 
 export interface InkOverlayOffset {
@@ -530,14 +532,11 @@ function measureElementOrigin(element: Element | null | undefined): { left: numb
 /** Translation from section-local client coordinates into overlay-local coordinates. */
 export function computeInkOverlayOffset(context: InkOverlayContext | null | undefined): InkOverlayOffset {
     if (!context || typeof context !== "object") return { dx: 0, dy: 0 };
+    const scale = normalizeViewScale(context.viewScale);
     const frame = readOrigin(context.frameRect) ?? measureElementOrigin(context.frameElement);
     const overlay = readOrigin(context.overlayRect) ?? measureElementOrigin(context.overlayElement);
-    const frameLeft = frame ? frame.left : 0;
-    const frameTop = frame ? frame.top : 0;
-    const overlayLeft = overlay ? overlay.left : 0;
-    const overlayTop = overlay ? overlay.top : 0;
-    const dx = frameLeft - overlayLeft;
-    const dy = frameTop - overlayTop;
+    const dx = ((frame ? frame.left : 0) - (overlay ? overlay.left : 0)) / scale;
+    const dy = ((frame ? frame.top : 0) - (overlay ? overlay.top : 0)) / scale;
     return {
         dx: Number.isFinite(dx) ? dx : 0,
         dy: Number.isFinite(dy) ? dy : 0,
@@ -587,6 +586,7 @@ export function convertInkPointsToOverlay(
 export function inkOverlayContextFor(
     doc: Document | null | undefined,
     overlayer: { element?: Element | null } | null | undefined,
+    viewScale: number | null | undefined = 1,
 ): InkOverlayContext {
     let frameElement: Element | null = null;
     try {
@@ -600,7 +600,7 @@ export function inkOverlayContextFor(
     } catch {
         overlayElement = null;
     }
-    return { frameElement, overlayElement };
+    return { frameElement, overlayElement, viewScale: normalizeViewScale(viewScale) };
 }
 
 export interface BuildReflowInkPayloadInput {

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useState, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
 import { toast } from "sonner";
 import { vocabularyTermFromLookup, type DictionaryLookupResult } from "../../../core/services/DictionaryService";
 import type { Annotation, DocLocation, HighlightColor, VocabularyTerm } from "../../../core/types";
@@ -6,6 +6,7 @@ import { isTextAnnotation } from "../../../core/lib/ink-annotation";
 import type { ReaderViewportHandle } from "../components/ReaderViewport";
 import { findAnnotationForSelection, findMergeTargets, pickVisibleAnchorRect, unionCfis } from "../foliate/selection-anchor";
 import { resolveEditableTextAnnotation } from "../lib/annotation-index";
+import { baseRectToVisualRect } from "../lib/reader-view-geometry";
 import { usePdfTextSelection } from "./index";
 import { extractSectionIndex } from "../lib/reader-page-helpers";
 
@@ -77,6 +78,26 @@ export function useReaderAnnotationsAndDictionary({
     const [dictionaryLookupLoading, setDictionaryLookupLoading] = useState(false);
     const [dictionaryLookupSaved, setDictionaryLookupSaved] = useState(false);
 
+    useEffect(() => {
+        if (typeof window === "undefined") return;
+        const closeTransient = () => {
+            setShowColorPicker(false);
+            setColorPickerMode("actions");
+            setShowNoteEditor(false);
+            setEditingHighlightId(null);
+            setActiveAnnotation(null);
+            setPendingHighlightColor(null);
+            setEditingNote("");
+            setDictionaryLookupTerm("");
+            setDictionaryLookupResult(null);
+            setDictionaryLookupError(null);
+            setDictionaryLookupLoading(false);
+            setDictionaryLookupSaved(false);
+        };
+        window.addEventListener("theorem-reader-stage-transform", closeTransient);
+        return () => window.removeEventListener("theorem-reader-stage-transform", closeTransient);
+    }, []);
+
     const handleTextSelected = useCallback((cfi: string, text: string, rangeOrEvent?: Range | MouseEvent) => {
         debug("[Reader] Text selected:", { cfi: cfi.substring(0, 50), text: text.substring(0, 50) });
 
@@ -95,31 +116,26 @@ export function useReaderAnnotationsAndDictionary({
         }
 
         const resolvePickerPosition = (anchor?: Range | MouseEvent) => {
+            const viewScale = readerRef.current?.getViewScale?.() ?? 1;
             if (anchor && "getBoundingClientRect" in anchor) {
                 const rangeDocument = anchor.startContainer?.ownerDocument;
                 const frameElement = rangeDocument?.defaultView?.frameElement;
-                const frameRect = frameElement instanceof HTMLElement
+                const frameRect = frameElement && typeof frameElement.getBoundingClientRect === "function"
                     ? frameElement.getBoundingClientRect()
                     : null;
-                const offsetX = frameRect?.left ?? 0;
-                const offsetY = frameRect?.top ?? 0;
+                const origin = { left: frameRect?.left ?? 0, top: frameRect?.top ?? 0 };
 
                 // Rects of a selection that runs onto the next page lie outside the
                 // viewport; anchor to one the reader can see.
-                const rects = Array.from(anchor.getClientRects()).map((r) => ({
-                    left: r.left + offsetX,
-                    top: r.top + offsetY,
-                    width: r.width,
-                    height: r.height,
-                }));
-                const fallback = anchor.getBoundingClientRect();
+                const rects = Array.from(anchor.getClientRects()).map((r) =>
+                    baseRectToVisualRect(r, origin, viewScale));
+                const fallback = baseRectToVisualRect(
+                    anchor.getBoundingClientRect(),
+                    origin,
+                    viewScale,
+                );
                 const targetRect = pickVisibleAnchorRect(
-                    rects.length > 0 ? rects : [{
-                        left: fallback.left + offsetX,
-                        top: fallback.top + offsetY,
-                        width: fallback.width,
-                        height: fallback.height,
-                    }],
+                    rects.length > 0 ? rects : [fallback],
                     { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight },
                 );
                 if (targetRect) {

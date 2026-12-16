@@ -1260,7 +1260,9 @@ describe("Foliate paginator geometric view scale", () => {
                 value: () => [new DOMRect(1200, 0, 10, 10)],
             });
             await paginator.scrollToAnchor(anchor);
-            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+            // The target page is centered/clamped into view instead of
+            // keeping the stale pan from the previous page.
+            expect(paginator.getStagePan()).toEqual({ x: 200, y: 0 });
             expect(paginator.page).toBe(3);
 
             paginator.setStagePan(40, 50);
@@ -1268,6 +1270,104 @@ describe("Foliate paginator geometric view scale", () => {
             expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
         } finally {
             destroyPaginator(paginator);
+        }
+    });
+
+    it("brings rect navigation targets into view with clamped page pan at non-1 scale", async () => {
+        const paginator = createOpenPaginator([
+            { load: async () => "about:blank" },
+        ]);
+        try {
+            const { frame, doc } = await loadSection(paginator, 0);
+            const { viewElement, container } = stageElements(frame);
+            mockContainerGeometry(container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+            });
+            mockViewGeometry(viewElement, 3000, 900);
+            paginator.setAttribute("view-scale", "1.5");
+            paginator.setStagePan(20, 30);
+
+            const ltrAnchor = doc.createElement("span");
+            ltrAnchor.textContent = "target";
+            doc.body.appendChild(ltrAnchor);
+            Object.defineProperty(ltrAnchor, "getClientRects", {
+                configurable: true,
+                value: () => [new DOMRect(700, 500, 20, 20)],
+            });
+            await paginator.scrollToAnchor(ltrAnchor);
+            // Page 2 starts at 400; x offset 300*1.5 - 200 = 250 clamps
+            // to maxPanX 200, y offset 500*1.5 - 300 = 450 clamps to 300.
+            expect(paginator.page).toBe(2);
+            expect(paginator.getStagePan()).toEqual({ x: 200, y: 300 });
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("maps RTL and vertical rect navigation targets onto the correct pan axes", async () => {
+        const rtl = createOpenPaginator([
+            { load: async () => "about:blank" },
+        ]);
+        const vertical = createOpenPaginator([
+            { load: async () => "about:blank" },
+        ]);
+        try {
+            const rtlLoaded = await loadSection(rtl, 0, {
+                beforeLoad: (doc) => {
+                    doc.body.dir = "rtl";
+                },
+            });
+            const rtlRefs = stageElements(rtlLoaded.frame);
+            mockContainerGeometry(rtlRefs.container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+            });
+            mockViewGeometry(rtlRefs.viewElement, 3000, 900);
+            rtl.setAttribute("view-scale", "1.5");
+            const rtlAnchor = rtlLoaded.doc.createElement("span");
+            rtlAnchor.textContent = "rtl target";
+            rtlLoaded.doc.body.appendChild(rtlAnchor);
+            Object.defineProperty(rtlAnchor, "getClientRects", {
+                configurable: true,
+                // mapped.left = pxSize - right = 2000 - 700 = 1300
+                value: () => [new DOMRect(680, 500, 20, 20)],
+            });
+            await rtl.scrollToAnchor(rtlAnchor);
+            expect(rtl.page).toBe(2);
+            expect(rtl.getStagePan()).toEqual({ x: 200, y: 300 });
+
+            const verticalLoaded = await loadSection(vertical, 0, {
+                beforeLoad: (doc) => {
+                    doc.body.style.writingMode = "vertical-rl";
+                },
+            });
+            const verticalRefs = stageElements(verticalLoaded.frame);
+            mockContainerGeometry(verticalRefs.container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+            });
+            mockViewGeometry(verticalRefs.viewElement, 1200, 4500);
+            vertical.setAttribute("view-scale", "1.5");
+            const verticalAnchor = verticalLoaded.doc.createElement("span");
+            verticalAnchor.textContent = "vertical target";
+            verticalLoaded.doc.body.appendChild(verticalAnchor);
+            Object.defineProperty(verticalAnchor, "getClientRects", {
+                configurable: true,
+                value: () => [new DOMRect(100, 900, 20, 20)],
+            });
+            await vertical.scrollToAnchor(verticalAnchor);
+            expect(vertical.page).toBe(2);
+            expect(vertical.getStagePan()).toEqual({ x: 0, y: 150 });
+        } finally {
+            destroyPaginator(rtl);
+            destroyPaginator(vertical);
         }
     });
 
