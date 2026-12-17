@@ -89,8 +89,13 @@ The paginator's static layers are `#container > #scale-stage > #pan-stage > view
 and every section replacement remove/append the view element inside `#pan-stage`; a loaded iframe
 is never reparented, and a new chapter or section mounts inside the active stage from its first
 frame (no 100% flash or offset jump). Scrolled flow keeps real `#container` scrolling with
-`scrollbar-gutter: stable`; logical viewport dimensions subtract per-axis scrollbar gutters, and
-the scrolled visible `size` is the raw container side divided by `viewScale`. Paged
+`scrollbar-gutter: stable` and its 5px scrollbar with a transparent track; the surrounding
+`ReaderViewport` shell is a non-scrolling frame with `overflow: hidden` and no scrollbar
+utility or gutter. Removing that outer gutter widens scrolled content by about 8px relative to
+older builds; logical viewport dimensions subtract the content scroller's per-axis scrollbar
+gutters, and the scrolled visible `size` is the raw container side divided by `viewScale`. Comic
+Scroll mode keeps `ComicStrip`'s `.strip` scroller unchanged while the outer reader shell remains
+non-scrolling. Paged
 `#container` remains `overflow: clip`, with explicit pan scrollbars shown only when `scale > 1`
 and overflow exists. Logical `size`, `viewSize` (`getBoundingClientRect().size / viewScale`),
 `start`/`end`, page count, `atStart`/`atEnd`, scroll next/prev steps, visible ranges, progress
