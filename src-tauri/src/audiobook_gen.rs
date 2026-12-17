@@ -29,7 +29,7 @@ pub mod engine {
     const CHUNK_GAP_SRC_SAMPLES: usize = (0.3 * 44_100.0) as usize;
     /// A page is closed after ~1s of audio (48 packets of 20ms).
     const MAX_PACKETS_PER_PAGE: u32 = 48;
-    const OPUS_VENDOR: &str = "Theorem";
+    const OPUS_VENDOR: &str = "Modu";
     const PROGRESS_EVENT: &str = "audiobook-gen-progress";
     const DONE_EVENT: &str = "audiobook-gen-done";
 
@@ -426,7 +426,7 @@ pub mod engine {
         Ok(())
     }
 
-    /// Where generated audiobooks live; the only place Theorem deletes from.
+    /// Where generated audiobooks live; the only place Modu deletes from.
     fn audiobooks_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
         Ok(app
             .path()

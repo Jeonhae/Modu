@@ -547,7 +547,7 @@ fn feeds_export(output: &Output, ctx: &Ctx, out: Option<PathBuf>) -> i32 {
         Err(e) => return output.error(&e),
     };
 
-    let mut xml = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<opml version=\"2.0\">\n  <head>\n    <title>Theorem Feeds</title>\n  </head>\n  <body>\n");
+    let mut xml = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<opml version=\"2.0\">\n  <head>\n    <title>Modu Feeds</title>\n  </head>\n  <body>\n");
     for f in &feeds {
         let title_esc = xml_escape(&f.title);
         let url_esc = xml_escape(&f.url);

@@ -502,11 +502,11 @@ fn rejects_files_that_are_not_backups() {
     let staging = tmp.path().join("staging");
     let junk = tmp.path().join("junk.theorem-backup");
     fs::write(&junk, b"definitely not a zip").unwrap();
-    assert_rejected(&junk, &staging, "not a theorem backup");
+    assert_rejected(&junk, &staging, "not a modu backup");
 
     let empty = tmp.path().join("empty.theorem-backup");
     fs::write(&empty, b"").unwrap();
-    assert_rejected(&empty, &staging, "not a theorem backup");
+    assert_rejected(&empty, &staging, "not a modu backup");
 
     let no_manifest = tmp.path().join("nomanifest.theorem-backup");
     let mut writer = zip::ZipWriter::new(File::create(&no_manifest).unwrap());
@@ -542,7 +542,7 @@ fn rejects_corrupt_or_foreign_manifests() {
                 m["format"] = "something-else".into();
                 serde_json::to_vec(&m).unwrap()
             }),
-            "not a theorem backup",
+            "not a modu backup",
         ),
         (
             "format-version",
@@ -566,7 +566,7 @@ fn rejects_corrupt_or_foreign_manifests() {
                 m["appVersion"] = "1.7.0".into();
                 serde_json::to_vec(&m).unwrap()
             }),
-            "update theorem",
+            "update modu",
         ),
         (
             "missing-field",
@@ -673,7 +673,7 @@ fn rejects_a_damaged_database_inside_the_backup() {
             Some((name.to_string(), data))
         }
     });
-    assert_rejected(&foreign_db, &staging, "not a theorem library");
+    assert_rejected(&foreign_db, &staging, "not a modu library");
 }
 
 #[test]

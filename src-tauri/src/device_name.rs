@@ -1,11 +1,11 @@
 //! The name this device shows to the devices it pairs with: the one the user
 //! chose, or else the system's (the computer name, or the phone's maker and
-//! model), so two paired devices are never both "Theorem Device".
+//! model), so two paired devices are never both "Modu Device".
 
 use theorem_sync_core::sync_protocol::clean_device_name;
 
 /// Used only when the system gives no name at all.
-pub const FALLBACK_NAME: &str = "Theorem Device";
+pub const FALLBACK_NAME: &str = "Modu Device";
 
 /// The system's name for this device.
 pub fn system_device_name() -> String {

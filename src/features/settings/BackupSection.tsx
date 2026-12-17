@@ -142,7 +142,7 @@ export function BackupSection() {
     const confirmMessage = pending
         ? pending.kind === "file"
             ? `${describeManifest(pending.manifest)} Restoring replaces the books, highlights, notes, vocabulary, feeds and settings on this device. This device stays paired and signed in to its catalogs. Your current library is kept as theorem.db.pre-restore until the next restore.`
-            : `Put back the copy of your library from ${formatSnapshotDate(pending.snapshot)} (Theorem ${pending.snapshot.appVersion}). Changes made since then are replaced. Your current library is kept as theorem.db.pre-restore.`
+            : `Put back the copy of your library from ${formatSnapshotDate(pending.snapshot)} (Modu ${pending.snapshot.appVersion}). Changes made since then are replaced. Your current library is kept as theorem.db.pre-restore.`
         : "";
 
     return (
@@ -258,7 +258,7 @@ export function BackupSection() {
                                 <span className="font-sans text-[12px] text-[color:var(--color-text-primary)]">
                                     {formatSnapshotDate(snapshot)}
                                     <span className="ml-2 text-[11px] text-[color:var(--color-text-muted)]">
-                                        Theorem {snapshot.appVersion} · {formatFileSize(snapshot.size)}
+                                        Modu {snapshot.appVersion} · {formatFileSize(snapshot.size)}
                                     </span>
                                 </span>
                                 <div className="ml-auto flex shrink-0 items-center gap-2">
@@ -291,7 +291,7 @@ export function BackupSection() {
             <ConfirmDialog
                 isOpen={pendingDelete !== null}
                 title="Delete Automatic Copy"
-                message={pendingDelete ? `Delete the automatic copy from ${formatSnapshotDate(pendingDelete)} (Theorem ${pendingDelete.appVersion}, ${formatFileSize(pendingDelete.size)})? This cannot be undone. Your current library and other backups stay as they are.` : ""}
+                message={pendingDelete ? `Delete the automatic copy from ${formatSnapshotDate(pendingDelete)} (Modu ${pendingDelete.appVersion}, ${formatFileSize(pendingDelete.size)})? This cannot be undone. Your current library and other backups stay as they are.` : ""}
                 confirmLabel="Delete Copy"
                 cancelLabel="Cancel"
                 variant="danger"

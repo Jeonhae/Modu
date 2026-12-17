@@ -722,7 +722,7 @@ fn parse_version(v: &str) -> (u64, u64, u64) {
 fn open_archive(path: &Path) -> Result<zip::ZipArchive<BufReader<File>>, String> {
     let file = File::open(path).map_err(|e| format!("Cannot open backup file: {e}"))?;
     zip::ZipArchive::new(BufReader::new(file))
-        .map_err(|_| "This is not a Theorem backup file (not a valid archive).".to_string())
+        .map_err(|_| "This is not a Modu backup file (not a valid archive).".to_string())
 }
 
 fn read_manifest_from(
@@ -730,7 +730,7 @@ fn read_manifest_from(
 ) -> Result<BackupManifest, String> {
     let entry = archive
         .by_name(MANIFEST_ENTRY)
-        .map_err(|_| "This is not a Theorem backup file (no manifest).".to_string())?;
+        .map_err(|_| "This is not a Modu backup file (no manifest).".to_string())?;
     if entry.size() > MANIFEST_MAX_BYTES {
         return Err("The backup manifest is invalid.".into());
     }
@@ -744,17 +744,17 @@ fn read_manifest_from(
 
 pub fn validate_manifest(manifest: &BackupManifest, current_version: &str) -> Result<(), String> {
     if &*manifest.format != BACKUP_FORMAT {
-        return Err("This is not a Theorem backup file.".into());
+        return Err("This is not a Modu backup file.".into());
     }
     if manifest.format_version == 0 || manifest.format_version > BACKUP_FORMAT_VERSION {
         return Err(format!(
-            "This backup uses a newer format ({}). Update Theorem to restore it.",
+            "This backup uses a newer format ({}). Update Modu to restore it.",
             manifest.format_version
         ));
     }
     if parse_version(&manifest.app_version) > parse_version(current_version) {
         return Err(format!(
-            "This backup was made by Theorem {}. Update Theorem (now {current_version}) to restore it.",
+            "This backup was made by Modu {}. Update Modu (now {current_version}) to restore it.",
             manifest.app_version
         ));
     }
@@ -833,7 +833,7 @@ fn stage_backup_inner(
             table_names(&conn).map_err(|e| format!("The backup's database is damaged: {e}"))?;
         for required in ["book_metadata", "kv_store"] {
             if !tables.iter().any(|t| t == required) {
-                return Err("The backup's database is not a Theorem library.".into());
+                return Err("The backup's database is not a Modu library.".into());
             }
         }
         let counts = database_counts(&conn, &tables);
@@ -1435,7 +1435,7 @@ pub struct RestoreResult {
 }
 
 pub fn default_backup_file_name(now: chrono::DateTime<chrono::Local>) -> String {
-    format!("theorem-{}.{BACKUP_EXTENSION}", now.format("%Y-%m-%d"))
+    format!("modu-{}.{BACKUP_EXTENSION}", now.format("%Y-%m-%d"))
 }
 
 fn create_backup_blocking(

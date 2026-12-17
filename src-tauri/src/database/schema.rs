@@ -459,7 +459,7 @@ pub fn run_v153_database_migrations(connection: &Connection) -> rusqlite::Result
     )?;
 
     tx.commit()?;
-    log::info!("[database] Completed Theorem v1.5.3 relational migrations successfully");
+    log::info!("[database] Completed Modu v1.5.3 relational migrations successfully");
     Ok(())
 }
 
@@ -581,7 +581,7 @@ pub fn run_v154_database_migrations(connection: &Connection) -> rusqlite::Result
     )?;
 
     tx.commit()?;
-    log::info!("[database] Completed Theorem v1.5.4 relational migrations successfully");
+    log::info!("[database] Completed Modu v1.5.4 relational migrations successfully");
     Ok(())
 }
 
@@ -617,7 +617,7 @@ pub fn run_v159_database_migrations(connection: &Connection) -> rusqlite::Result
         [],
     )?;
 
-    log::info!("[database] Completed Theorem v1.5.9 migrations (rss_articles.is_saved)");
+    log::info!("[database] Completed Modu v1.5.9 migrations (rss_articles.is_saved)");
     Ok(())
 }
 

@@ -131,7 +131,7 @@ describe("Settings backup section", () => {
         expect(button("Create Backup File")).toBeTruthy();
         expect(button("Restore from Backup")).toBeTruthy();
         expect(button(/Restore the copy from/)).toBeTruthy();
-        expect(document.body.textContent).toContain("Theorem 1.6.0");
+        expect(document.body.textContent).toContain("Modu 1.6.0");
     });
 
     it("saves a backup where the user chose, with dictionaries only when asked", async () => {
@@ -141,7 +141,7 @@ describe("Settings backup section", () => {
 
         await click(button("Create Backup File"));
         expect(h.save).toHaveBeenCalledTimes(1);
-        expect(h.save.mock.calls[0][0].defaultPath).toMatch(/^theorem-\d{4}-\d{2}-\d{2}\.theorem-backup$/);
+        expect(h.save.mock.calls[0][0].defaultPath).toMatch(/^modu-\d{4}-\d{2}-\d{2}\.theorem-backup$/);
         expect(calls("db_backup_create")).toEqual([
             ["db_backup_create", { outputPath: "/home/me/theorem.theorem-backup", includeDictionaries: false }],
         ]);
@@ -205,7 +205,7 @@ describe("Settings backup section", () => {
         expect(calls("db_backup_restore")).toHaveLength(0);
         const text = document.body.textContent ?? "";
         expect(text).toContain("12 books");
-        expect(text).toContain("Theorem 1.6.0");
+        expect(text).toContain("Modu 1.6.0");
         expect(text).toContain("replaces");
 
         await click(button("Replace Library"));
@@ -230,13 +230,13 @@ describe("Settings backup section", () => {
     it("rejects an invalid file before asking", async () => {
         h.open.mockResolvedValue("/home/me/notes.txt");
         handlers.db_backup_inspect = () => {
-            throw "This is not a Theorem backup file (not a valid archive).";
+            throw "This is not a Modu backup file (not a valid archive).";
         };
         render(<BackupSection />);
         await flush();
         await click(button("Restore from Backup"));
         expect(document.body.textContent).toContain("Cannot Restore This File");
-        expect(document.body.textContent).toContain("not a Theorem backup");
+        expect(document.body.textContent).toContain("not a Modu backup");
         expect(document.body.textContent).not.toContain("Replace Library");
     });
 
@@ -276,7 +276,7 @@ describe("Settings backup section", () => {
         expect(document.body.textContent).toContain("2.0 KB");
         await click(button("Delete Copy"));
         expect(calls("db_delete_snapshot")).toEqual([["db_delete_snapshot", { name: snapshot.name }]]);
-        expect(document.body.textContent).not.toContain("Theorem 1.6.0");
+        expect(document.body.textContent).not.toContain("Modu 1.6.0");
         expect(h.reload).not.toHaveBeenCalled();
         expect(isPersistenceSuspended()).toBe(false);
     });
@@ -395,7 +395,7 @@ describe("startup recovery screen", () => {
 
 describe("helpers", () => {
     it("names backups by local date", () => {
-        expect(defaultBackupFileName(new Date(2026, 0, 5, 23, 30))).toBe("theorem-2026-01-05.theorem-backup");
+        expect(defaultBackupFileName(new Date(2026, 0, 5, 23, 30))).toBe("modu-2026-01-05.theorem-backup");
     });
 
     it("clearUnloadSnapshots removes only unload snapshots", () => {

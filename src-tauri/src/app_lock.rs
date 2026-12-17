@@ -75,7 +75,7 @@ pub fn check_from_cli(app_data_dir: &Path) -> Result<AppState, String> {
     match file.try_lock_shared() {
         Ok(()) => Ok(AppState::NotRunning(file)),
         Err(TryLockError::WouldBlock) => Ok(AppState::Running),
-        Err(TryLockError::Error(e)) => Err(format!("cannot check whether Theorem is running: {e}")),
+        Err(TryLockError::Error(e)) => Err(format!("cannot check whether Modu is running: {e}")),
     }
 }
 

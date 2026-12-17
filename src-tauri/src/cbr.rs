@@ -319,7 +319,7 @@ mod tests {
         let comic_info = r#"<?xml version="1.0"?>
 <ComicInfo>
     <Title>The Antigravity Hero</Title>
-    <Series>Theorem Comics</Series>
+    <Series>Modu Comics</Series>
     <Number>42</Number>
 </ComicInfo>"#;
         builder
@@ -347,7 +347,7 @@ mod tests {
         // Test parse_cbr_native
         let meta = parse_cbr_native(&cbr_path).unwrap();
         assert_eq!(meta.title, "The Antigravity Hero");
-        assert_eq!(meta.series, Some("Theorem Comics".to_string()));
+        assert_eq!(meta.series, Some("Modu Comics".to_string()));
         assert_eq!(meta.series_index, Some(42.0));
         assert!(meta.cover_data_url.is_some());
 

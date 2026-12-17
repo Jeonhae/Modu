@@ -85,7 +85,7 @@ impl std::fmt::Display for OpdsError {
             OpdsError::Http { status } => write!(f, "The catalog answered with HTTP {status}."),
             OpdsError::AuthRequired { .. } => write!(f, "This catalog requires a sign-in."),
             OpdsError::TooLarge { .. } => {
-                write!(f, "The response is larger than Theorem will accept.")
+                write!(f, "The response is larger than Modu will accept.")
             }
         }
     }
@@ -577,7 +577,7 @@ pub async fn download_with_origin(
                     kind
                 };
                 return Err(OpdsError::Unsupported {
-                    message: format!("Theorem cannot open this file type ({kind})."),
+                    message: format!("Modu cannot open this file type ({kind})."),
                 });
             }
         }

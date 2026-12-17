@@ -18,12 +18,12 @@ use unicode_width::UnicodeWidthStr;
 use crate::cli::Ctx;
 
 const LOGO: &[&str] = &[
-    "████████╗██╗  ██╗███████╗ ██████╗ ██████╗ ███████╗███╗   ███╗",
-    "╚══██╔══╝██║  ██║██╔════╝██╔═══██╗██╔══██╗██╔════╝████╗ ████║",
-    "   ██║   ███████║█████╗  ██║   ██║██████╔╝█████╗  ██╔████╔██║",
-    "   ██║   ██╔══██║██╔══╝  ██║   ██║██╔══██╗██╔══╝  ██║╚██╔╝██║",
-    "   ██║   ██║  ██║███████╗╚██████╔╝██║  ██║███████╗██║ ╚═╝ ██║",
-    "   ╚═╝   ╚═╝  ╚═╝╚══════╝ ╚═════╝ ╚═╝  ╚═╝╚══════╝╚═╝     ╚═╝",
+    "███╗   ███╗ ██████╗ ██████╗ ██╗   ██╗",
+    "████╗ ████║██╔═══██╗██╔══██╗██║   ██║",
+    "██╔████╔██║██║   ██║██║  ██║██║   ██║",
+    "██║╚██╔╝██║██║   ██║██║  ██║██║   ██║",
+    "██║ ╚═╝ ██║╚██████╔╝██████╔╝╚██████╔╝",
+    "╚═╝     ╚═╝ ╚═════╝ ╚═════╝  ╚═════╝",
 ];
 
 #[derive(Clone)]
@@ -372,7 +372,7 @@ fn draw(frame: &mut Frame, tui: &mut TuiApp, _app: &Ctx) {
     };
     let status_line = Line::from(vec![
         Span::styled(
-            " Theorem ",
+            " Modu ",
             Style::default()
                 .fg(Color::Black)
                 .bg(Color::Cyan)
@@ -413,7 +413,7 @@ fn draw_header(frame: &mut Frame, area: Rect) {
     } else {
         frame.render_widget(
             Paragraph::new(Line::from(Span::styled(
-                " THEOREM ",
+                " MODU ",
                 Style::default()
                     .fg(Color::Cyan)
                     .add_modifier(Modifier::BOLD),
@@ -521,7 +521,7 @@ fn draw_help(frame: &mut Frame) {
         "Library",
         "  ↑/k ↓/j   move selection",
         "  enter     read the selected book as text",
-        "  o         open the book in the Theorem GUI",
+        "  o         open the book in the Modu GUI",
         "  /         filter by title or author (esc clears)",
         "  q         quit",
         "",
@@ -547,7 +547,7 @@ fn draw_help(frame: &mut Frame) {
     .block(
         Block::default()
             .borders(Borders::ALL)
-            .title(" Theorem TUI — Help (esc to close) "),
+            .title(" Modu TUI — Help (esc to close) "),
     );
     frame.render_widget(list, area);
 }

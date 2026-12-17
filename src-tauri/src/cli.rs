@@ -61,12 +61,13 @@ use sync::*;
 // ── Logo ─────────────────────────────────────────────────────────────────────
 
 const LOGO: &str = r"
-████████╗██╗  ██╗███████╗ ██████╗ ██████╗ ███████╗███╗   ███╗
-╚══██╔══╝██║  ██║██╔════╝██╔═══██╗██╔══██╗██╔════╝████╗ ████║
-   ██║   ███████║█████╗  ██║   ██║██████╔╝█████╗  ██╔████╔██║
-   ██║   ██╔══██║██╔══╝  ██║   ██║██╔══██╗██╔══╝  ██║╚██╔╝██║
-   ██║   ██║  ██║███████╗╚██████╔╝██║  ██║███████╗██║ ╚═╝ ██║
-   ╚═╝   ╚═╝  ╚═╝╚══════╝ ╚═════╝ ╚═╝  ╚═╝╚══════╝╚═╝     ╚═╝";
+███╗   ███╗ ██████╗ ██████╗ ██╗   ██╗
+████╗ ████║██╔═══██╗██╔══██╗██║   ██║
+██╔████╔██║██║   ██║██║  ██║██║   ██║
+██║╚██╔╝██║██║   ██║██║  ██║██║   ██║
+██║ ╚═╝ ██║╚██████╔╝██████╔╝╚██████╔╝
+╚═╝     ╚═╝ ╚═════╝ ╚═════╝  ╚═════╝
+";
 
 // ── Exit codes ───────────────────────────────────────────────────────────────
 
@@ -97,7 +98,7 @@ struct Cli {
     #[arg(long, global = true)]
     no_color: bool,
 
-    /// Change the library even while the Theorem app is running
+    /// Change the library even while the Modu app is running
     #[arg(long, global = true)]
     force: bool,
 
@@ -189,7 +190,7 @@ enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
-    /// Open a book in the Theorem GUI (bridge for rendering/TTS features)
+    /// Open a book in the Modu GUI (bridge for rendering/TTS features)
     Open { book_id: String },
     /// Interactive terminal UI: browse the library and read as text
     Tui,
@@ -321,7 +322,7 @@ fn dispatch(args: &[String]) -> i32 {
             Ok(crate::app_lock::AppState::NotRunning(guard)) => Some(guard),
             Ok(crate::app_lock::AppState::Running) => {
                 output.error(
-                    "Theorem is running. Quit the app (also from the tray) and run the \
+                    "Modu is running. Quit the app (also from the tray) and run the \
                      command again, or add --force to change the library anyway (the app \
                      may overwrite the change).",
                 );
@@ -491,7 +492,7 @@ fn with_sync_app(
 ) -> i32 {
     if !display_available() {
         return output.error(
-            "sync commands run the sync engine inside the Theorem app, which needs a \
+            "sync commands run the sync engine inside the Modu app, which needs a \
              graphical session (no WAYLAND_DISPLAY or DISPLAY is set). Run them from a \
              desktop session, or sync from the app.",
         );

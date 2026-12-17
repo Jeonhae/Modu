@@ -71,7 +71,7 @@ pub(crate) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
         .unwrap_or_else(|_| std::path::PathBuf::from("."));
 
     log::info!(
-        "[startup] Theorem {} on {} {}",
+        "[startup] Modu {} on {} {}",
         app.package_info().version,
         std::env::consts::OS,
         std::env::consts::ARCH
@@ -107,7 +107,7 @@ pub(crate) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
         .find_map(|a| a.strip_prefix("--open-book=").map(str::to_string))
     {
         // CLI bridge: `theorem open <book-id>` re-execs with this marker.
-        let _ = open_reader_window(app.handle(), &book_id, "Theorem Reader");
+        let _ = open_reader_window(app.handle(), &book_id, "Modu Reader");
     } else {
         let open_paths = collect_open_paths(startup_args, None);
         enqueue_open_paths(app.handle(), open_paths, false);
@@ -116,6 +116,6 @@ pub(crate) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
     #[cfg(desktop)]
     tray::build_tray(app);
 
-    log::info!("[startup] Theorem ready.");
+    log::info!("[startup] Modu ready.");
     Ok(())
 }

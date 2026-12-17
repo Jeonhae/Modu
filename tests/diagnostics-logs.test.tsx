@@ -43,8 +43,8 @@ beforeEach(() => {
 
 describe("buildLogExportFilename", () => {
     it("names the bundle by local date and time, zero padded", () => {
-        expect(buildLogExportFilename(new Date(2026, 0, 2, 3, 4))).toBe("theorem-logs-2026-01-02-0304.zip");
-        expect(buildLogExportFilename(new Date(2026, 11, 31, 23, 59))).toBe("theorem-logs-2026-12-31-2359.zip");
+        expect(buildLogExportFilename(new Date(2026, 0, 2, 3, 4))).toBe("modu-logs-2026-01-02-0304.zip");
+        expect(buildLogExportFilename(new Date(2026, 11, 31, 23, 59))).toBe("modu-logs-2026-12-31-2359.zip");
     });
 });
 
@@ -59,7 +59,7 @@ describe("exportLogs", () => {
         expect(result).toEqual({ ok: true, message: "Saved" });
         expect(mocks.invoke).toHaveBeenCalledWith("export_logs_bundle");
         const [filename, blob] = mocks.saveFileAs.mock.calls[0];
-        expect(filename).toBe("theorem-logs-2026-10-22-0905.zip");
+        expect(filename).toBe("modu-logs-2026-10-22-0905.zip");
         expect(blob).toBeInstanceOf(Blob);
         expect((blob as Blob).type).toBe("application/zip");
         expect(new Uint8Array(await (blob as Blob).arrayBuffer())).toEqual(bytes);

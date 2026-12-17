@@ -64,7 +64,7 @@ pub(crate) fn build_tray(app: &mut tauri::App) {
     }
 
     let tray_result: Result<(), Box<dyn std::error::Error>> = (|| {
-        let show = MenuItemBuilder::with_id("show", "Show Theorem").build(app)?;
+        let show = MenuItemBuilder::with_id("show", "Show Modu").build(app)?;
         let sync_now = MenuItemBuilder::with_id("sync_now", "Sync Now").build(app)?;
         let quit = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
 
@@ -77,7 +77,7 @@ pub(crate) fn build_tray(app: &mut tauri::App) {
 
         let mut tray_builder = TrayIconBuilder::new()
             .menu(&menu)
-            .tooltip("Theorem")
+            .tooltip("Modu")
             .on_menu_event(|app, event| match event.id().as_ref() {
                 "show" => {
                     let window = app

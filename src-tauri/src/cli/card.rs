@@ -270,19 +270,13 @@ pub fn render_highlight_card_svg(opts: &CardRenderOptions<'_>) -> String {
         ));
     }
 
-    // Right Watermark: TheoremLogo + "Theorem Reader"
+    // Right Watermark: Modu watermark + "Modu Reader"
     let logo_x = width - padding_x - 220;
     let logo_y = footer_start_y + 36;
     svg.push_str(&format!(
-        r#"<g transform="translate({logo_x}, {logo_y}) scale(1.35)">
-  <path d="M 4 4 H 20 V 8 L 14 8 V 16 H 18 V 20 H 14 L 10 20 V 8 L 4 8 V 4 Z M 10 16 H 14 V 20 H 10 V 16 Z" fill="{accent}" fill-rule="evenodd" />
-</g>
-<text x="{text_x}" y="{text_y}" fill="{fg}" font-family="system-ui, -apple-system, 'Liberation Sans', 'FreeSans', sans-serif" font-size="21" font-weight="700" letter-spacing="-0.01em">Theorem Reader</text>
+        r#"<text x="{text_x}" y="{text_y}" fill="{fg}" font-family="system-ui, -apple-system, 'Liberation Sans', 'FreeSans', sans-serif" font-size="21" font-weight="700" letter-spacing="-0.01em">Modu Reader</text>
 "#,
-        logo_x = logo_x,
-        logo_y = logo_y,
-        accent = colors.accent,
-        text_x = logo_x + 40,
+        text_x = logo_x,
         text_y = logo_y + 24,
         fg = colors.fg
     ));

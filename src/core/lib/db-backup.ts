@@ -69,7 +69,7 @@ export function isBackupSupported(): boolean {
 }
 
 export function defaultBackupFileName(date = new Date()): string {
-    return `theorem-${localDateKey(date)}.${BACKUP_EXTENSION}`;
+    return `modu-${localDateKey(date)}.${BACKUP_EXTENSION}`;
 }
 
 /**
@@ -80,9 +80,9 @@ export async function createBackup(options: { includeDictionaries: boolean }): P
     let outputPath: string | null = null;
     if (!isTauriMobile()) {
         outputPath = await showSaveFileDialog({
-            title: "Save Theorem Backup",
+            title: "Save Modu Backup",
             defaultPath: defaultBackupFileName(),
-            filters: [{ name: "Theorem Backup", extensions: [BACKUP_EXTENSION] }],
+            filters: [{ name: "Modu Backup", extensions: [BACKUP_EXTENSION] }],
         });
         if (!outputPath) return null;
     }
@@ -101,7 +101,7 @@ export async function pickBackupFile(): Promise<string | null> {
         title: "Restore from Backup",
         multiple: false,
         // Android's picker filters by MIME type and knows no .theorem-backup.
-        filters: mobile ? undefined : [{ name: "Theorem Backup", extensions: [BACKUP_EXTENSION] }],
+        filters: mobile ? undefined : [{ name: "Modu Backup", extensions: [BACKUP_EXTENSION] }],
     });
     const path = Array.isArray(picked) ? picked[0] : picked;
     if (!path) return null;
@@ -197,5 +197,5 @@ export function describeManifest(manifest: BackupManifest): string {
     const when = Number.isNaN(created.getTime()) ? "an unknown date" : created.toLocaleString();
     const { books, annotations, vocabulary } = manifest.counts;
     const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-    return `Made ${when} by Theorem ${manifest.appVersion}: ${plural(books, "book", "books")}, ${plural(annotations, "highlight or note", "highlights and notes")}, ${plural(vocabulary, "vocabulary word", "vocabulary words")}.`;
+    return `Made ${when} by Modu ${manifest.appVersion}: ${plural(books, "book", "books")}, ${plural(annotations, "highlight or note", "highlights and notes")}, ${plural(vocabulary, "vocabulary word", "vocabulary words")}.`;
 }

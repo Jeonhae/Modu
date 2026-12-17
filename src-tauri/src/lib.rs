@@ -237,7 +237,7 @@ pub fn run() {
             .iter()
             .find_map(|a| a.strip_prefix("--open-book=").map(str::to_string))
         {
-            let _ = open_reader_window(app, &book_id, "Theorem Reader");
+            let _ = open_reader_window(app, &book_id, "Modu Reader");
             return;
         }
         let paths = collect_open_paths(argv, Some(&cwd));

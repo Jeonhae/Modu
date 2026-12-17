@@ -24,9 +24,9 @@ pub(crate) const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) App
 /// Theorem's own user agent, for services that should know who is asking
 /// (catalogs, feeds, the dictionary API, model downloads).
 pub(crate) const THEOREM_USER_AGENT: &str = concat!(
-    "Theorem/",
+    "Modu/",
     env!("CARGO_PKG_VERSION"),
-    " (+https://theorem.fundaments.work)"
+    " (+https://github.com/Jeonhae/Modu)"
 );
 
 /// Time to establish a connection, for every client.
@@ -381,7 +381,7 @@ mod tests {
 
     #[test]
     fn theorem_user_agent_names_the_running_version() {
-        assert!(THEOREM_USER_AGENT.starts_with(&format!("Theorem/{} ", env!("CARGO_PKG_VERSION"))));
+        assert!(THEOREM_USER_AGENT.starts_with(&format!("Modu/{} ", env!("CARGO_PKG_VERSION"))));
     }
 
     #[tokio::test]

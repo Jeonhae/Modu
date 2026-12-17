@@ -10,10 +10,10 @@ import { saveFileAs, type ExportResult } from "./book-export";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-/** `theorem-logs-YYYY-MM-DD-HHMM.zip`, in local time. */
+/** `modu-logs-YYYY-MM-DD-HHMM.zip`, in local time. */
 export function buildLogExportFilename(now: Date = new Date()): string {
     const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-    return `theorem-logs-${date}-${pad(now.getHours())}${pad(now.getMinutes())}.zip`;
+    return `modu-logs-${date}-${pad(now.getHours())}${pad(now.getMinutes())}.zip`;
 }
 
 export async function exportLogs(now: Date = new Date()): Promise<ExportResult> {

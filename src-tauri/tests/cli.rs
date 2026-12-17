@@ -677,7 +677,7 @@ fn writes_are_refused_while_the_app_runs() {
     assert_no_panic(&refused);
     assert_eq!(refused.status.code(), Some(5));
     assert!(
-        stderr(&refused).contains("Theorem is running"),
+        stderr(&refused).contains("Modu is running"),
         "{}",
         stderr(&refused)
     );
@@ -1383,7 +1383,7 @@ fn highlights_card_exports_png_and_batch_cards() {
     let svg_content = std::fs::read_to_string(&single_svg).unwrap();
     assert!(svg_content.contains("<svg"));
     assert!(svg_content.contains("height=\"1920\""));
-    assert!(svg_content.contains("Theorem Reader"));
+    assert!(svg_content.contains("Modu Reader"));
     assert!(svg_content.contains("Sample Field Guide"));
 
     // 3. Batch export for book with --book and --out-dir

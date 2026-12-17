@@ -76,13 +76,13 @@ pub(super) async fn submit_pairing_code(
 
     if qr_payload.version < PAIRING_VERSION || qr_payload.secret.is_empty() {
         return Err(
-            "This pairing code is from an older version of Theorem. Update Theorem on the other device and show its QR code again."
+            "This pairing code is from an older version of Modu. Update Modu on the other device and show its QR code again."
                 .to_string(),
         );
     }
     if qr_payload.version > PAIRING_VERSION {
         return Err(
-            "This pairing code is from a newer version of Theorem. Update Theorem on this device."
+            "This pairing code is from a newer version of Modu. Update Modu on this device."
                 .to_string(),
         );
     }

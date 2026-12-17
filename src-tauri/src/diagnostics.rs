@@ -13,8 +13,8 @@ use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_log::log::LevelFilter;
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
 
-/// Base name of the log file in the platform log directory (`theorem.log`).
-pub const LOG_FILE_NAME: &str = "theorem";
+/// Base name of the log file in the platform log directory (`modu.log`).
+pub const LOG_FILE_NAME: &str = "modu";
 /// A log file is rotated once it would grow past this size.
 pub const LOG_FILE_MAX_BYTES: u64 = 2 * 1024 * 1024;
 /// Rotated files kept besides the active one (so at most ~10 MB on disk).
@@ -193,7 +193,7 @@ impl DiagnosticsInfo {
 
     fn render(&self) -> String {
         format!(
-            "Theorem diagnostics\n\
+            "Modu diagnostics\n\
              app version: {}\n\
              os: {} ({}), arch: {}\n\
              build: {}\n\
@@ -352,9 +352,9 @@ mod tests {
     #[test]
     fn bundle_has_diagnostics_and_every_log_file() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("theorem.log"), "current line\n").unwrap();
+        std::fs::write(dir.path().join("modu.log"), "current line\n").unwrap();
         std::fs::write(
-            dir.path().join("theorem_2026-01-01_00-00-00.log"),
+            dir.path().join("modu_2026-01-01_00-00-00.log"),
             "older line\n",
         )
         .unwrap();
@@ -369,8 +369,8 @@ mod tests {
             names,
             [
                 "diagnostics.txt",
-                "logs/theorem.log",
-                "logs/theorem_2026-01-01_00-00-00.log"
+                "logs/modu.log",
+                "logs/modu_2026-01-01_00-00-00.log"
             ]
         );
         assert_eq!(files[1].1, "current line\n");
@@ -398,7 +398,7 @@ mod tests {
     fn bundle_replaces_the_home_directory_with_tilde() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
-            dir.path().join("theorem.log"),
+            dir.path().join("modu.log"),
             "opened /home/alice/Books/a.epub\nhome is /home/alice\n",
         )
         .unwrap();
