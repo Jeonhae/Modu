@@ -1,10 +1,34 @@
-import { describe, it, expect } from "vitest";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it, expect, vi } from "vitest";
 import {
     buildVocabularyMarkdown,
     buildBookPageMarkdown,
     buildBookPages,
+    syncVaultMarkdownSnapshot,
 } from "../src/core/lib/vault-sync";
 import type { Annotation, Book, VocabularyTerm } from "../src/core/types";
+
+vi.mock("../src/core/lib/env", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../src/core/lib/env")>()),
+    isTauri: () => true,
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+    invoke: async () => {
+        throw new Error("native export unavailable in test");
+    },
+}));
+
+vi.mock("@tauri-apps/plugin-fs", async () => {
+    const fs = await import("node:fs/promises");
+    return {
+        mkdir: (path: string, options?: { recursive?: boolean }) => fs.mkdir(path, options),
+        writeTextFile: (path: string, content: string) => fs.writeFile(path, content, "utf8"),
+        remove: (path: string) => fs.rm(path, { force: true }),
+    };
+});
 
 describe("Vault Sync — Lemma FSRS Vocabulary Deck", () => {
     const mockTerms: VocabularyTerm[] = [
@@ -51,9 +75,10 @@ describe("Vault Sync — Lemma FSRS Vocabulary Deck", () => {
 
     it("generates frontmatter containing flashcards tag for Lemma auto-discovery", () => {
         const md = buildVocabularyMarkdown(mockTerms, "2026-09-11T12:00:00.000Z");
-        expect(md).toContain("tags:\n  - flashcards\n  - theorem\n  - vocabulary");
-        expect(md).toContain('title: "Theorem Vocabulary"');
-        expect(md).toContain('type: "theorem-vocabulary"');
+        expect(md).toContain("tags:\n  - flashcards\n  - modu\n  - vocabulary");
+        expect(md).toContain('title: "Modu Vocabulary"');
+        expect(md).toContain('type: "modu-vocabulary"');
+        expect(md).toContain("# Modu Vocabulary");
         expect(md).toContain("terms_total: 2");
     });
 
@@ -169,6 +194,8 @@ describe("Vault Sync — Obsidian Book Highlights & Notes", () => {
 
         // Frontmatter
         expect(md).toContain('title: "Dune"');
+        expect(md).toContain('type: "modu-book-highlights"');
+        expect(md).toContain("tags:\n  - modu\n  - highlights");
         expect(md).toContain('author: "Frank Herbert"');
         expect(md).toContain("total_highlights: 3");
         expect(md).not.toContain("annotations_total:");
@@ -221,12 +248,86 @@ describe("Vault Sync — Obsidian Book Highlights & Notes", () => {
             books,
             [],
             mockAnnotations,
-            "/vault/Theorem/Books",
+            "/vault/Modu/Books",
         );
 
         expect(pages.length).toBe(1);
         expect(pages[0].source.title).toBe("Dune");
         expect(pages[0].annotations.length).toBe(3);
-        expect(pages[0].absolutePath).toMatch(/\/vault\/Theorem\/Books\/Dune - Frank Herbert.*\.md/);
+        expect(pages[0].absolutePath).toMatch(/\/vault\/Modu\/Books\/Dune - Frank Herbert.*\.md/);
+    });
+
+    it("syncs exports under Modu and leaves an existing Theorem folder untouched", async () => {
+        const root = mkdtempSync(join(tmpdir(), "modu-vault-test-"));
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        try {
+            const legacyDir = join(root, "Theorem");
+            mkdirSync(legacyDir, { recursive: true });
+            const legacyFile = join(legacyDir, "old.md");
+            writeFileSync(legacyFile, "old theorem note", "utf8");
+
+            const books: Book[] = [
+                {
+                    id: "book-1",
+                    title: "Dune",
+                    author: "Frank Herbert",
+                    format: "epub",
+                    filePath: "/books/dune.epub",
+                    coverPath: "",
+                    addedAt: new Date(),
+                    progress: 0.1,
+                },
+            ];
+            const vocabularyTerms: VocabularyTerm[] = [
+                {
+                    id: "vocab-1",
+                    term: "ephemeral",
+                    normalizedTerm: "ephemeral",
+                    language: "en",
+                    meanings: [],
+                    providerHistory: [],
+                    contexts: [],
+                    createdAt: new Date("2026-09-01T10:00:00Z"),
+                },
+            ];
+
+            const result = await syncVaultMarkdownSnapshot({
+                books,
+                annotations: mockAnnotations,
+                vocabularyTerms,
+                settings: {
+                    enabled: true,
+                    vaultPath: root,
+                    exportPreset: "obsidian",
+                    highlightGrouping: "by_chapter",
+                } as never,
+            });
+
+            expect(result.status).toBe("synced");
+            if (result.status !== "synced") return;
+            expect(result.filePaths.length).toBe(2);
+            for (const filePath of result.filePaths) {
+                expect(filePath.startsWith(join(root, "Modu"))).toBe(true);
+            }
+
+            expect(readFileSync(legacyFile, "utf8")).toBe("old theorem note");
+            expect(readdirSync(legacyDir)).toEqual(["old.md"]);
+            expect(readdirSync(join(root, "Modu", "Books"))).toHaveLength(1);
+
+            const page = readFileSync(
+                result.filePaths.find((p) => p.endsWith(".md") && p.includes("Books"))!,
+                "utf8",
+            );
+            expect(page).toContain('type: "modu-book-highlights"');
+            expect(page).toContain("tags:\n  - modu\n  - highlights");
+
+            const vocab = readFileSync(join(root, "Modu", "Vocabulary.md"), "utf8");
+            expect(vocab).toContain('title: "Modu Vocabulary"');
+            expect(vocab).toContain('type: "modu-vocabulary"');
+            expect(vocab).toContain("tags:\n  - flashcards\n  - modu\n  - vocabulary");
+        } finally {
+            warn.mockRestore();
+            rmSync(root, { recursive: true, force: true });
+        }
     });
 });

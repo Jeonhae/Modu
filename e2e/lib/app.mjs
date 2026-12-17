@@ -13,7 +13,7 @@ import { Session } from "./webdriver.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const REPO = resolve(HERE, "../..");
-export const APP_ID = "work.fundamentals.theorem";
+export const APP_ID = "io.github.jeonhae.modu";
 const A11Y = readFileSync(join(HERE, "a11y-page.js"), "utf8");
 const ARTIFACTS = process.env.THEOREM_E2E_ARTIFACTS || join(REPO, "e2e", ".artifacts");
 

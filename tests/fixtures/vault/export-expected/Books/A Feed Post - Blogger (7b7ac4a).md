@@ -1,10 +1,10 @@
 ---
 title: "A Feed Post"
-type: "theorem-book-highlights"
+type: "modu-book-highlights"
 author: "Blogger"
 total_highlights: 1
 tags:
-  - theorem
+  - modu
   - highlights
 ---
 

@@ -10,7 +10,7 @@ format: {{ format | yaml }}
 total_highlights: {{ highlights | length }}
 tags:
   - reading/highlights
-  - theorem
+  - modu
 ---
 
 # {{ title }}

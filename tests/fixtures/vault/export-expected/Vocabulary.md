@@ -1,6 +1,6 @@
 ---
-title: "Theorem Vocabulary"
-type: "theorem-vocabulary"
+title: "Modu Vocabulary"
+type: "modu-vocabulary"
 terms_total: 4
 languages:
   - "de"
@@ -8,11 +8,11 @@ languages:
   - "fr"
 tags:
   - flashcards
-  - theorem
+  - modu
   - vocabulary
 ---
 
-# Theorem Vocabulary
+# Modu Vocabulary
 
 - Terms: 4
 

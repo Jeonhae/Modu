@@ -1,10 +1,10 @@
 ---
 title: "Untitled Document"
-type: "theorem-book-highlights"
+type: "modu-book-highlights"
 author: "Unknown Author"
 total_highlights: 1
 tags:
-  - theorem
+  - modu
   - highlights
 ---
 

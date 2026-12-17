@@ -112,7 +112,7 @@ describe("ink surface filtering", () => {
             [book],
             [],
             [textHighlight, textNote, inkHighlight, inkNote, legacyDrawing, bookmark, otherBookInk] as never,
-            "/vault/Theorem/Books",
+            "/vault/Modu/Books",
         );
         expect(pages).toHaveLength(1);
         expect(pages[0].annotations.map((a) => a.id)).toEqual(["t1", "t2"]);

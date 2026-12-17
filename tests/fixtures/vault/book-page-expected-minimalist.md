@@ -1,10 +1,10 @@
 ---
 title: "Dune: \"Deluxe\" Edition"
-type: "theorem-book-highlights"
+type: "modu-book-highlights"
 author: "Frank Herbert"
 total_highlights: 5
 tags:
-  - theorem
+  - modu
   - highlights
 ---
 

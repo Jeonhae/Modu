@@ -69,6 +69,7 @@ describe("Knap AST Template Engine", () => {
         expect(res.output).toContain('title: "Frankenstein; or, The Modern Prometheus"');
         expect(res.output).toContain('author: "Mary Wollstonecraft Shelley"');
         expect(res.output).toContain("*By [[Mary Wollstonecraft Shelley]]*");
+        expect(res.output).toContain("tags:\n  - reading/highlights\n  - modu");
         expect(res.output).toContain("> ==Beware; for I am fearless, and therefore powerful.==");
         expect(res.output).toContain("**Note**: Monologue to Victor.");
         expect(res.output).toContain("> ==Nothing is so painful to the human mind as a great and sudden change.==");

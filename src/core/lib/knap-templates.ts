@@ -110,7 +110,7 @@ export async function renderKnapBookPage(
                 highlights: data.highlights || [],
                 totalHighlights: data.totalHighlights ?? (data.highlights?.length ?? 0),
                 syncDate: data.syncDate || new Date().toISOString(),
-                tags: data.tags || ["reading/highlights", "theorem"],
+                tags: data.tags || ["reading/highlights", "modu"],
             },
         });
 

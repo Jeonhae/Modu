@@ -384,11 +384,11 @@ export function buildBookPageMarkdown(
     const lines: string[] = [
         "---",
         `title: ${toYamlString(source.title)}`,
-        `type: ${toYamlString("theorem-book-highlights")}`,
+        `type: ${toYamlString("modu-book-highlights")}`,
         `author: ${toYamlString(source.author)}`,
         `total_highlights: ${sorted.length}`,
         "tags:",
-        "  - theorem",
+        "  - modu",
         "  - highlights",
         "---",
         "",
@@ -508,8 +508,8 @@ export function buildVocabularyMarkdown(terms: VocabularyTerm[], _generatedAt?: 
 
     const lines: string[] = [
         "---",
-        `title: ${toYamlString("Theorem Vocabulary")}`,
-        `type: ${toYamlString("theorem-vocabulary")}`,
+        `title: ${toYamlString("Modu Vocabulary")}`,
+        `type: ${toYamlString("modu-vocabulary")}`,
         `terms_total: ${sortedTerms.length}`,
         "languages:",
         ...(languages.length > 0
@@ -517,11 +517,11 @@ export function buildVocabularyMarkdown(terms: VocabularyTerm[], _generatedAt?: 
             : ["  - \"unknown\""]),
         "tags:",
         "  - flashcards",
-        "  - theorem",
+        "  - modu",
         "  - vocabulary",
         "---",
         "",
-        "# Theorem Vocabulary",
+        "# Modu Vocabulary",
         "",
         `- Terms: ${sortedTerms.length}`,
         "",
@@ -645,9 +645,9 @@ export async function syncVaultMarkdownSnapshot({
         ? normalizeMarkdownFileName(rawVocabFile, DEFAULT_VOCABULARY_FILE_NAME)
         : DEFAULT_VOCABULARY_FILE_NAME;
 
-    const theoremDir = joinPath(vaultPath, "Theorem");
-    const pagesDirectoryPath = joinPath(theoremDir, highlightsFolder);
-    const vocabularyPath = joinPath(theoremDir, vocabularyFileName);
+    const moduDir = joinPath(vaultPath, "Modu");
+    const pagesDirectoryPath = joinPath(moduDir, highlightsFolder);
+    const vocabularyPath = joinPath(moduDir, vocabularyFileName);
     const generatedAt = new Date().toISOString();
 
     const pages = buildBookPages(books, rssArticles, annotations, pagesDirectoryPath);
@@ -675,7 +675,7 @@ export async function syncVaultMarkdownSnapshot({
                 })),
                 totalHighlights: page.annotations.length,
                 syncDate: generatedAt,
-                tags: ["reading/highlights", "theorem"],
+                tags: ["reading/highlights", "modu"],
             };
             const { renderKnapBookPage } = await import("./knap-templates");
             const rendered = await renderKnapBookPage(template, bookData);
@@ -753,7 +753,7 @@ export async function syncVaultMarkdownSnapshot({
 
         const fs = await getTauriFs();
         await fs.mkdir(vaultPath, { recursive: true });
-        await fs.mkdir(theoremDir, { recursive: true });
+        await fs.mkdir(moduDir, { recursive: true });
         await fs.mkdir(pagesDirectoryPath, { recursive: true });
 
         // Clean up legacy flat index if present

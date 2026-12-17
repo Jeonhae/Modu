@@ -187,7 +187,7 @@ describe("Architecture & SQLite window integration", () => {
         });
 
         const md = useLibraryStore.getState().exportAnnotationsToMarkdown("b-md");
-        expect(md).toContain('type: "theorem-book-highlights"');
+        expect(md).toContain('type: "modu-book-highlights"');
         expect(md).toContain("# Dune");
         expect(md).toContain("Fear is the mind-killer.");
     });

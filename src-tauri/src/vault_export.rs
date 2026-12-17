@@ -369,11 +369,11 @@ pub fn build_book_page_markdown(
     let mut lines = Vec::with_capacity(sorted.len() * 4 + 16);
     lines.push("---".to_string());
     lines.push(format!("title: {}", to_yaml_string(&source.title)));
-    lines.push("type: \"theorem-book-highlights\"".to_string());
+    lines.push("type: \"modu-book-highlights\"".to_string());
     lines.push(format!("author: {}", to_yaml_string(&source.author)));
     lines.push(format!("total_highlights: {}", sorted.len()));
     lines.push("tags:".to_string());
-    lines.push("  - theorem".to_string());
+    lines.push("  - modu".to_string());
     lines.push("  - highlights".to_string());
     lines.push("---".to_string());
     lines.push(String::new());
@@ -479,8 +479,8 @@ pub fn build_vocabulary_markdown(terms: &[VaultVocabularyTerm], _generated_at: &
 
     let mut lines = Vec::with_capacity(sorted.len() * 10 + 25);
     lines.push("---".to_string());
-    lines.push("title: \"Theorem Vocabulary\"".to_string());
-    lines.push("type: \"theorem-vocabulary\"".to_string());
+    lines.push("title: \"Modu Vocabulary\"".to_string());
+    lines.push("type: \"modu-vocabulary\"".to_string());
     lines.push(format!("terms_total: {}", sorted.len()));
     lines.push("languages:".to_string());
     if languages.is_empty() {
@@ -492,11 +492,11 @@ pub fn build_vocabulary_markdown(terms: &[VaultVocabularyTerm], _generated_at: &
     }
     lines.push("tags:".to_string());
     lines.push("  - flashcards".to_string());
-    lines.push("  - theorem".to_string());
+    lines.push("  - modu".to_string());
     lines.push("  - vocabulary".to_string());
     lines.push("---".to_string());
     lines.push(String::new());
-    lines.push("# Theorem Vocabulary".to_string());
+    lines.push("# Modu Vocabulary".to_string());
     lines.push(String::new());
     lines.push(format!("- Terms: {}", sorted.len()));
     lines.push(String::new());
@@ -574,17 +574,17 @@ pub fn export_vault_snapshot_impl(
             .map_err(|e| format!("Failed to create vault directory: {e}"))?;
     }
 
-    let theorem_dir = vault_path.join("Theorem");
+    let modu_dir = vault_path.join("Modu");
     let highlights_dir_name = payload
         .highlights_folder
         .as_deref()
         .unwrap_or(DEFAULT_HIGHLIGHTS_FOLDER_NAME);
-    let pages_dir = theorem_dir.join(highlights_dir_name);
+    let pages_dir = modu_dir.join(highlights_dir_name);
     let vocab_file_name = payload
         .vocabulary_file_name
         .as_deref()
         .unwrap_or(DEFAULT_VOCABULARY_FILE_NAME);
-    let vocab_path = theorem_dir.join(vocab_file_name);
+    let vocab_path = modu_dir.join(vocab_file_name);
 
     fs::create_dir_all(&pages_dir).map_err(|e| format!("Failed to create pages directory: {e}"))?;
 
@@ -680,11 +680,11 @@ pub fn export_vault_snapshot_impl(
     // Remove notes Theorem wrote last time that no longer correspond to a
     // source (book renamed, last highlight deleted), but only if they are still
     // byte-identical to what Theorem wrote: a note the user edited is kept.
-    let manifest_path = theorem_dir.join(EXPORT_MANIFEST_FILE_NAME);
+    let manifest_path = modu_dir.join(EXPORT_MANIFEST_FILE_NAME);
     let previous = read_export_manifest(&manifest_path);
     let mut current: BTreeMap<String, String> = BTreeMap::new();
     for (path, content) in &files_to_write {
-        if let Ok(rel) = path.strip_prefix(&theorem_dir) {
+        if let Ok(rel) = path.strip_prefix(&modu_dir) {
             current.insert(
                 rel.to_string_lossy().into_owned(),
                 sha256_hex(content.as_bytes()),
@@ -696,7 +696,7 @@ pub fn export_vault_snapshot_impl(
         if current.contains_key(rel) || !is_safe_relative_path(rel) {
             continue;
         }
-        let stale = theorem_dir.join(rel);
+        let stale = modu_dir.join(rel);
         match fs::read(&stale) {
             Ok(bytes) if sha256_hex(&bytes) == *hash && fs::remove_file(&stale).is_ok() => {
                 files_removed += 1;
@@ -729,7 +729,7 @@ pub fn export_vault_snapshot_impl(
     })
 }
 
-const EXPORT_MANIFEST_FILE_NAME: &str = ".theorem-export-manifest.json";
+const EXPORT_MANIFEST_FILE_NAME: &str = ".modu-export-manifest.json";
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
 struct ExportManifest {
@@ -847,7 +847,7 @@ mod tests {
         }
         fn pages(&self) -> Vec<String> {
             let mut names: Vec<String> =
-                fs::read_dir(self.0.join("Theorem").join(DEFAULT_HIGHLIGHTS_FOLDER_NAME))
+                fs::read_dir(self.0.join("Modu").join(DEFAULT_HIGHLIGHTS_FOLDER_NAME))
                     .unwrap()
                     .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
                     .collect();
@@ -917,13 +917,38 @@ mod tests {
     }
 
     #[test]
+    fn modu_export_leaves_legacy_theorem_folder_untouched() {
+        let vault = TempVault::new("legacy-folder");
+        let legacy_dir = vault.0.join("Theorem");
+        fs::create_dir_all(&legacy_dir).unwrap();
+        let legacy_file = legacy_dir.join("old.md");
+        fs::write(&legacy_file, "old theorem note").unwrap();
+
+        export_vault_snapshot_impl(&vault.payload(vec![("b1", "Dune")], vec![("b1", "x")]))
+            .unwrap();
+
+        assert_eq!(
+            fs::read_to_string(&legacy_file).unwrap(),
+            "old theorem note"
+        );
+        assert!(!vault.0.join("Modu").join("old.md").exists());
+        assert_eq!(vault.pages().len(), 1);
+        assert!(vault
+            .0
+            .join("Modu")
+            .join(EXPORT_MANIFEST_FILE_NAME)
+            .exists());
+        assert!(!legacy_dir.join(EXPORT_MANIFEST_FILE_NAME).exists());
+    }
+
+    #[test]
     fn a_note_the_user_edited_is_never_deleted() {
         let vault = TempVault::new("user-edit");
         export_vault_snapshot_impl(&vault.payload(vec![("b1", "Dune")], vec![("b1", "x")]))
             .unwrap();
         let page = vault
             .0
-            .join("Theorem")
+            .join("Modu")
             .join(DEFAULT_HIGHLIGHTS_FOLDER_NAME)
             .join(&vault.pages()[0]);
         fs::write(&page, "my own notes").unwrap();
@@ -936,13 +961,13 @@ mod tests {
         let vault = TempVault::new("escape");
         let outside = vault.0.join("keep.md");
         fs::write(&outside, "x").unwrap();
-        let theorem = vault.0.join("Theorem");
-        fs::create_dir_all(&theorem).unwrap();
+        let modu = vault.0.join("Modu");
+        fs::create_dir_all(&modu).unwrap();
         let manifest = ExportManifest {
             files: BTreeMap::from([("../keep.md".to_string(), sha256_hex(b"x"))]),
         };
         fs::write(
-            theorem.join(EXPORT_MANIFEST_FILE_NAME),
+            modu.join(EXPORT_MANIFEST_FILE_NAME),
             serde_json::to_vec(&manifest).unwrap(),
         )
         .unwrap();
@@ -998,6 +1023,10 @@ mod tests {
         }];
 
         let md = build_vocabulary_markdown(&terms, "2026-09-13T12:00:00Z");
+        assert!(md.contains("title: \"Modu Vocabulary\""));
+        assert!(md.contains("type: \"modu-vocabulary\""));
+        assert!(md.contains("  - modu\n"));
+        assert!(md.contains("# Modu Vocabulary"));
         assert!(md.contains("### ephemeral"));
         assert!(md.contains("^fsrs-vocab-vocab-1"));
         assert!(md.contains("**adjective**: Lasting for a very short time."));
@@ -1048,6 +1077,8 @@ mod tests {
             VaultHighlightGrouping::ByChapter,
         );
         assert!(md.contains("title: \"Dune\""));
+        assert!(md.contains("type: \"modu-book-highlights\""));
+        assert!(md.contains("  - modu\n"));
         assert!(md.contains("author: \"Frank Herbert\""));
         assert!(md.contains("total_highlights: 2"));
         assert!(!md.contains("annotations_total:"));
@@ -1172,7 +1203,7 @@ mod tests {
             fs::read_to_string(
                 vault
                     .0
-                    .join("Theorem")
+                    .join("Modu")
                     .join(DEFAULT_HIGHLIGHTS_FOLDER_NAME)
                     .join(&pages[0]),
             )
@@ -1208,7 +1239,7 @@ mod tests {
         let payload: VaultExportPayload = serde_json::from_value(value).unwrap();
         export_vault_snapshot_impl(&payload).unwrap();
 
-        let out_root = vault.0.join("Theorem");
+        let out_root = vault.0.join("Modu");
         let mut produced = std::collections::BTreeMap::new();
         let mut stack = vec![out_root.clone()];
         while let Some(dir) = stack.pop() {
@@ -1276,7 +1307,7 @@ mod tests {
         let pages = vault.pages();
         assert_eq!(pages.len(), 1);
         let exported =
-            fs::read_to_string(vault.0.join("Theorem").join("Books").join(&pages[0])).unwrap();
+            fs::read_to_string(vault.0.join("Modu").join("Books").join(&pages[0])).unwrap();
         assert_eq!(exported, "# Custom Note for B1\n\n> Custom content");
     }
 

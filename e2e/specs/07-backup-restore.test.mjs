@@ -36,7 +36,7 @@ test("Create Backup File writes a backup where the user chose", async () => {
     await app.click({ role: "button", name: /^Create Backup File/ });
     await app.waitFor(() => existsSync(backupFile) && statSync(backupFile).size > 0, { timeout: 30000, what: "the backup file" });
     const save = app.dialogCalls().find((c) => c.kind === "save");
-    assert.match(save.args.defaultPath, /^theorem-\d{4}-\d{2}-\d{2}\.theorem-backup$/);
+    assert.match(save.args.defaultPath, /^modu-\d{4}-\d{2}-\d{2}\.theorem-backup$/);
 });
 
 test("after wiping the data the app starts empty", async () => {

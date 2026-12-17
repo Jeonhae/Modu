@@ -66,7 +66,7 @@ describe("vault export parity with the native exporter", () => {
     };
 
     it("writes the same note paths and contents", () => {
-        const pages = buildBookPages(payload.books, payload.rssArticles, payload.annotations, "/vault/Theorem/Books");
+        const pages = buildBookPages(payload.books, payload.rssArticles, payload.annotations, "/vault/Modu/Books");
         const produced = new Map<string, string>();
         for (const page of pages) {
             produced.set(`Books/${page.fileName}`, buildBookPageMarkdown(page.source, page.annotations, undefined, "obsidian"));
