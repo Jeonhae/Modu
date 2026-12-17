@@ -769,10 +769,13 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
 
             <div
                 ref={containerRef}
-                className={cn('absolute inset-0 z-0 isolate reader-viewport', settings.flow === 'scroll' ? 'scrollbar-solid' : 'custom-scrollbar')}
-                style={{ 
+                className={cn(
+                    'absolute inset-0 z-0 isolate reader-viewport',
+                    settings.flow !== 'scroll' && 'custom-scrollbar',
+                )}
+                style={{
                     touchAction: settings.flow === 'scroll' ? 'pan-x pan-y pinch-zoom' : 'none',
-                    overflow: settings.flow === 'scroll' ? 'auto' : 'hidden',
+                    overflow: 'hidden',
                     filter: `brightness(${settings.brightness}%)`,
                 }}
             />

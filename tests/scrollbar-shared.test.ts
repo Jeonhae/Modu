@@ -60,11 +60,11 @@ describe("scrollbar-solid shared by all list scrollers", () => {
         });
     }
 
-    it("foliate viewport uses the shared scrollbar only in scroll flow", () => {
+    it("keeps the outer foliate viewport free of the shared solid scrollbar", () => {
         const src = readFileSync(
             resolve("src/features/reader/components/ReaderViewport.tsx"),
             "utf-8",
         );
-        expect(src).toContain("settings.flow === 'scroll' ? 'scrollbar-solid' : 'custom-scrollbar'");
+        expect(src).not.toContain("scrollbar-solid");
     });
 });
