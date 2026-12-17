@@ -625,9 +625,7 @@ export class FoliateEngine {
                 this.theme = initialSettings.theme;
             }
             this.syncBaseStyleKey();
-            this.applyRendererViewScale();
-
-            this.applySettingsSync();
+            this.applySettingsSync(true);
 
             // Build/apply the reader CSS concurrently with the first navigation;
             // the content container stays hidden until onReady, so any re-layout
@@ -1145,18 +1143,22 @@ export class FoliateEngine {
         return extractTocItems(this.book?.toc);
     }
 
-    private applySettingsSync(): void {
+    private applySettingsSync(layoutFirst = false): void {
         if (!this.view?.renderer || typeof this.view.renderer.setAttribute !== 'function') return;
-        this.applyRendererViewScale();
-        this.applyZoomSync();
-        applyRendererLayoutAttributes({
-            renderer: this.view.renderer,
+        const applyLayout = () => applyRendererLayoutAttributes({
+            renderer: this.view!.renderer,
             flow: this.flow,
             layout: this.layout,
             zoomLevel: this.zoom_level,
             isFixedLayoutFormat: this.isFixedLayoutFormat,
             currentSettings: getCurrentReaderSettings(),
         });
+        // Opening must establish scroll flow before view-scale so the renderer
+        // never center-pans a scrolled chapter as paged.
+        if (layoutFirst) applyLayout();
+        this.applyRendererViewScale();
+        this.applyZoomSync();
+        if (!layoutFirst) applyLayout();
     }
 
     private async applySettingsAsync(): Promise<void> {
@@ -1347,13 +1349,21 @@ export class FoliateEngine {
         this.view?.history?.forward();
     }
 
-    setZoomFocalPoint(focalX: number, focalY: number, targetScale?: number): void {
+    setZoomFocalPoint(
+        focalX: number,
+        focalY: number,
+        targetScale?: number,
+        stageNotified = false,
+    ): void {
         if (this.isFixedLayoutFormat) return;
         if (!Number.isFinite(focalX) || !Number.isFinite(focalY)) return;
         const renderer = this.view?.renderer as any;
         if (renderer && typeof renderer.setZoomFocalPoint === 'function') {
             if (typeof targetScale === 'number' && Number.isFinite(targetScale) && targetScale > 0) {
-                renderer.setZoomFocalPoint(focalX, focalY, targetScale);
+                if (stageNotified) renderer.setZoomFocalPoint(focalX, focalY, targetScale, true);
+                else renderer.setZoomFocalPoint(focalX, focalY, targetScale);
+            } else if (stageNotified) {
+                renderer.setZoomFocalPoint(focalX, focalY, null, true);
             } else {
                 renderer.setZoomFocalPoint(focalX, focalY);
             }

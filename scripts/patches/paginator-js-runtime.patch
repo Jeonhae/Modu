@@ -1,30 +1,54 @@
 --- paginator.js
 +++ paginator.js
-@@ -2,7 +2,7 @@
- 
+@@ -2,16 +2,39 @@
+
  const debounce = (f, wait, immediate) => {
      let timeout
 -    return (...args) => {
+-        const later = () => {
+-            timeout = null
+-            if (!immediate) f(...args)
++    let lastArgs
++    const later = () => {
++        timeout = null
++        if (!immediate) {
++            const args = lastArgs
++            lastArgs = undefined
++            f(...args)
+         }
++    }
 +    const debounced = (...args) => {
-         const later = () => {
-             timeout = null
-             if (!immediate) f(...args)
-@@ -12,6 +12,11 @@
++        lastArgs = args
+         const callNow = immediate && !timeout
+         if (timeout) clearTimeout(timeout)
          timeout = setTimeout(later, wait)
-         if (callNow) f(...args)
-     }
+-        if (callNow) f(...args)
++        if (callNow) {
++            lastArgs = undefined
++            f(...args)
++        }
++    }
 +    debounced.cancel = () => {
 +        if (timeout) clearTimeout(timeout)
 +        timeout = null
++        lastArgs = undefined
 +    }
++    debounced.flush = () => {
++        if (!timeout) return
++        clearTimeout(timeout)
++        timeout = null
++        const args = lastArgs
++        lastArgs = undefined
++        f(...args)
+     }
 +    return debounced
  }
- 
+
  const lerp = (min, max, x) => x * (max - min) + min
-@@ -36,19 +41,31 @@
+@@ -36,19 +59,31 @@
      requestAnimationFrame(step)
  })
- 
+
 -// collapsed range doesn't return client rects sometimes (or always?)
 -// try make get a non-collapsed range or element
  const uncollapse = range => {
@@ -58,19 +82,19 @@
 +    }
      return range
  }
- 
-@@ -59,7 +76,6 @@
+
+@@ -59,7 +94,6 @@
      return range
  }
- 
+
 -// use binary search to find an offset value in a text node
  const bisectNode = (doc, node, cb, start = 0, end = node.nodeValue.length) => {
      if (end - start === 1) {
          const result = cb(makeRange(doc, node, start), makeRange(doc, node, end))
-@@ -76,10 +92,6 @@
- 
+@@ -76,10 +110,6 @@
+
  const filter = SHOW_ELEMENT | SHOW_TEXT | SHOW_CDATA_SECTION
- 
+
 -// needed cause there seems to be a bug in `getBoundingClientRect()` in Firefox
 -// where it fails to include rects that have zero width and non-zero height
 -// (CSSOM spec says "rectangles [...] of which the height or width is not zero")
@@ -78,65 +102,65 @@
  const getBoundingClientRect = target => {
      let top = Infinity, right = -Infinity, left = Infinity, bottom = -Infinity
      for (const rect of target.getClientRects()) {
-@@ -92,29 +104,26 @@
+@@ -92,29 +122,26 @@
  }
- 
+
  const getVisibleRange = (doc, start, end, mapRect) => {
 -    // first get all visible nodes
-+    
++
      const acceptNode = node => {
          const name = node.localName?.toLowerCase()
 -        // ignore all scripts, styles, and their children
-+        
++
          if (name === 'script' || name === 'style') return FILTER_REJECT
          if (node.nodeType === 1) {
              const { left, right } = mapRect(node.getBoundingClientRect())
 -            // no need to check child nodes if it's completely out of view
-+            
++
              if (right < start || left > end) return FILTER_REJECT
 -            // elements must be completely in view to be considered visible
 -            // because you can't specify offsets for elements
-+            
++
              if (left >= start && right <= end) return FILTER_ACCEPT
 -            // TODO: it should probably allow elements that do not contain text
 -            // because they can exceed the whole viewport in both directions
 -            // especially in scrolled mode
-+            
++
          } else {
 -            // ignore empty text nodes
-+            
++
              if (!node.nodeValue?.trim()) return FILTER_SKIP
 -            // create range to get rect
-+            
++
              const range = doc.createRange()
              range.selectNodeContents(node)
              const { left, right } = mapRect(range.getBoundingClientRect())
 -            // it's visible if any part of it is in view
-+            
++
              if (right >= start && left <= end) return FILTER_ACCEPT
          }
          return FILTER_SKIP
-@@ -124,11 +133,9 @@
+@@ -124,11 +151,9 @@
      for (let node = walker.nextNode(); node; node = walker.nextNode())
          nodes.push(node)
- 
+
 -    // we're only interested in the first and last visible nodes
      const from = nodes[0] ?? doc.body
      const to = nodes[nodes.length - 1] ?? from
- 
+
 -    // find the offset at which visibility changes
      const startOffset = from.nodeType === 1 ? 0
          : bisectNode(doc, from, (a, b) => {
              const p = mapRect(getBoundingClientRect(a))
-@@ -158,6 +165,7 @@
+@@ -158,6 +183,7 @@
  }
- 
+
  const setSelectionTo = (target, collapse) => {
 +    if (!target) return
      let range
      if (target.startContainer) range = target.cloneRange()
      else if (target.nodeType) {
-@@ -165,7 +173,7 @@
+@@ -165,7 +191,7 @@
          range.selectNode(target)
      }
      if (range) {
@@ -145,9 +169,9 @@
          if (sel) {
              sel.removeAllRanges()
              if (collapse === -1) range.collapse(true)
-@@ -176,22 +184,26 @@
+@@ -176,22 +202,26 @@
  }
- 
+
  const getDirection = doc => {
 -    const { defaultView } = doc
 -    const { writingMode, direction } = defaultView.getComputedStyle(doc.body)
@@ -164,7 +188,7 @@
 +        || doc.documentElement?.dir === 'rtl'
      return { vertical, rtl }
  }
- 
+
  const getBackground = doc => {
 -    const bodyStyle = doc.defaultView.getComputedStyle(doc.body)
 -    return bodyStyle.backgroundColor === 'rgba(0, 0, 0, 0)'
@@ -179,16 +203,20 @@
 +        ? (doc.documentElement ? doc.defaultView.getComputedStyle(doc.documentElement).background : 'transparent')
 +        : style.background
  }
- 
+
  const makeMarginals = (length, part) => Array.from({ length }, () => {
-@@ -207,6 +219,45 @@
+@@ -207,6 +237,49 @@
      for (const [k, v] of Object.entries(styles)) style.setProperty(k, v, 'important')
  }
- 
+
 +const finitePositive = (value, fallback = 0) =>
 +    typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback
 +const finiteNumber = (value, fallback = 0) =>
 +    typeof value === 'number' && Number.isFinite(value) ? value : fallback
++const finiteScaled = (value, scale) => {
++    const scaled = finiteNumber(value, 0) * scale
++    return Number.isFinite(scaled) ? scaled : Number.MAX_VALUE
++}
 +const clampPan = (value, max) => {
 +    const safeMax = Math.max(0, finiteNumber(max, 0))
 +    return Math.min(safeMax, Math.max(0, finiteNumber(value, 0)))
@@ -227,7 +255,7 @@
  class View {
      #observer = new ResizeObserver(() => this.expand())
      #element = document.createElement('div')
-@@ -218,6 +269,7 @@
+@@ -218,6 +291,7 @@
      #column = true
      #size
      #layout = {}
@@ -235,7 +263,7 @@
      constructor({ container, onExpand }) {
          this.container = container
          this.onExpand = onExpand
-@@ -232,15 +284,20 @@
+@@ -232,15 +306,20 @@
              display: 'flex',
              justifyContent: 'center',
              alignItems: 'center',
@@ -253,12 +281,12 @@
          })
 -        // `allow-scripts` is needed for events because of WebKit bug
 -        // https://bugs.webkit.org/show_bug.cgi?id=218086
-+        
++
 +        this.#iframe.setAttribute('allowtransparency', 'true')
          this.#iframe.setAttribute('sandbox', 'allow-same-origin allow-scripts')
          this.#iframe.setAttribute('scrolling', 'no')
      }
-@@ -250,6 +307,9 @@
+@@ -250,6 +329,9 @@
      get document() {
          return this.#iframe.contentDocument
      }
@@ -268,19 +296,19 @@
      async load(src, afterLoad, beforeRender) {
          if (typeof src !== 'string') throw new Error(`${src} is not string`)
          return new Promise(resolve => {
-@@ -257,26 +317,26 @@
+@@ -257,26 +339,26 @@
                  const doc = this.document
                  afterLoad?.(doc)
- 
+
 -                // it needs to be visible for Firefox to get computed style
 -                this.#iframe.style.display = 'block'
                  const { vertical, rtl } = getDirection(doc)
                  const background = getBackground(doc)
 -                this.#iframe.style.display = 'none'
- 
+
                  this.#vertical = vertical
                  this.#rtl = rtl
- 
+
 -                this.#contentRange.selectNodeContents(doc.body)
 +                const el = doc?.body ?? doc?.documentElement
 +                if (el) {
@@ -306,7 +334,7 @@
                  resolve()
              }, { once: true })
              this.#iframe.src = src
-@@ -292,12 +352,14 @@
+@@ -292,12 +374,14 @@
      scrolled({ gap, columnWidth }) {
          const vertical = this.#vertical
          const doc = this.document
@@ -321,32 +349,32 @@
          })
          setStylesImportant(doc.body, {
              [vertical ? 'max-height' : 'max-width']: `${columnWidth}px`,
-@@ -311,6 +373,7 @@
+@@ -311,6 +395,7 @@
          this.#size = vertical ? height : width
- 
+
          const doc = this.document
 +        if (!doc?.documentElement || !doc?.body) return
          setStylesImportant(doc.documentElement, {
              'box-sizing': 'border-box',
              'column-width': `${Math.trunc(columnWidth)}px`,
-@@ -321,13 +384,13 @@
+@@ -321,13 +406,13 @@
                  : { 'height': `${height}px` }),
              'padding': vertical ? `${gap / 2}px 0` : `0 ${gap / 2}px`,
              'overflow': 'hidden',
 -            // force wrap long words
-+            
++
              'overflow-wrap': 'break-word',
 -            // reset some potentially problematic props
-+            
++
              'position': 'static', 'border': '0', 'margin': '0',
              'max-height': 'none', 'max-width': 'none',
              'min-height': 'none', 'min-width': 'none',
 -            // fix glyph clipping in WebKit
-+            
++
              '-webkit-line-box-contain': 'block glyphs replaced',
          })
          setStylesImportant(doc.body, {
-@@ -339,74 +402,91 @@
+@@ -339,74 +424,91 @@
          this.expand()
      }
      setImageSize() {
@@ -442,7 +470,7 @@
 +                const otherSide = this.#vertical ? 'width' : 'height'
 +                const contentRect = this.#contentRange?.getBoundingClientRect()
 +                const rootRect = documentElement.getBoundingClientRect()
-+                
++
 +                const contentStart = this.#vertical ? 0
 +                    : this.#rtl ? (contentRect ? rootRect.right - contentRect.right : 0) : (contentRect ? contentRect.left - rootRect.left : 0)
 +                const contentSize = contentStart + (contentRect && contentRect[side] > 0 ? contentRect[side] : (rootRect[side] || 1))
@@ -493,7 +521,7 @@
      }
      set overlayer(overlayer) {
          this.#overlayer = overlayer
-@@ -416,14 +496,14 @@
+@@ -416,14 +518,14 @@
          return this.#overlayer
      }
      destroy() {
@@ -502,7 +530,7 @@
 +        this.#observer.disconnect()
      }
  }
- 
+
 -// NOTE: everything here assumes the so-called "negative scroll type" for RTL
  export class Paginator extends HTMLElement {
      static observedAttributes = [
@@ -511,7 +539,7 @@
          'max-inline-size', 'max-block-size', 'max-column-count',
      ]
      #root = this.attachShadow({ mode: 'closed' })
-@@ -431,6 +511,10 @@
+@@ -431,6 +533,10 @@
      #top
      #background
      #container
@@ -522,15 +550,15 @@
      #header
      #footer
      #view
-@@ -438,17 +522,124 @@
+@@ -438,17 +544,124 @@
      #rtl = false
      #margin = 0
      #index = -1
 -    #anchor = 0 // anchor view to a fraction (0-1), Range, or Element
 -    #justAnchored = false
 -    #locked = false // while true, prevent any further navigation
-+    #anchor = 0 
-+    #locked = false 
++    #anchor = 0
++    #locked = false
      #styles
      #styleMap = new WeakMap()
      #mediaQuery = matchMedia('(prefers-color-scheme: dark)')
@@ -644,14 +672,14 @@
 +    #styleKey = ''
 +    #styleRevision = 0
 +    #rendering = false
-+    
++
 +    #selectionActiveUntil = 0
-+    
++
 +    #pageOffset = 0
      constructor() {
          super()
          this.#root.innerHTML = `<style>
-@@ -499,19 +690,80 @@
+@@ -499,19 +712,80 @@
                  }
              }
          }
@@ -734,7 +762,7 @@
          }
          #header {
              grid-column: 3 / 4;
-@@ -544,7 +796,7 @@
+@@ -544,7 +818,7 @@
          <div id="top">
              <div id="background" part="filter"></div>
              <div id="header"></div>
@@ -743,7 +771,7 @@
              <div id="footer"></div>
          </div>
          `
-@@ -552,72 +804,29 @@
+@@ -552,72 +826,29 @@
          this.#top = this.#root.getElementById('top')
          this.#background = this.#root.getElementById('background')
          this.#container = this.#root.getElementById('container')
@@ -757,7 +785,7 @@
          this.#header = this.#root.getElementById('header')
          this.#footer = this.#root.getElementById('footer')
 +        this.#applyViewScale()
- 
+
          this.#observer.observe(this.#container)
 -        this.#container.addEventListener('scroll', () => this.dispatchEvent(new Event('scroll')))
 -        this.#container.addEventListener('scroll', debounce(() => {
@@ -768,7 +796,7 @@
 -        }, 250))
 +        this.#container.addEventListener('scroll', this.#scrollBound)
 +        this.#container.addEventListener('scroll', this.#scrollRelocateBound)
- 
+
          const opts = { passive: false }
 -        this.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
 -        this.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)
@@ -830,10 +858,16 @@
 +        this.addEventListener('load', this.#loadAttachBound)
 +        this.addEventListener('relocate', this.#relocateSelectionBound)
 +        this.addEventListener('load', this.#loadSelectionBound)
- 
+
          this.#mediaQueryListener = () => {
              if (!this.#view) return
-@@ -633,46 +842,61 @@
+@@ -628,51 +859,68 @@
+     attributeChangedCallback(name, _, value) {
+         switch (name) {
+             case 'flow':
++                if (value === 'scrolled') this.resetStagePan()
+                 this.render()
+                 break
              case 'gap':
              case 'margin':
              case 'max-block-size':
@@ -845,7 +879,7 @@
                  break
              case 'max-inline-size':
 -                // needs explicit `render()` as it doesn't necessarily resize
-+                
++
                  this.#top.style.setProperty('--_' + name, value)
                  this.render()
                  break
@@ -911,18 +945,19 @@
          })
 -        this.#container.append(this.#view.element)
 +        this.#panStage.append(this.#view.element)
++        if (this.scrolled) this.resetStagePan()
 +        this.#applyViewScale()
          return this.#view
      }
      #beforeRender({ vertical, rtl, background }) {
-@@ -680,42 +904,28 @@
+@@ -680,42 +928,28 @@
          this.#rtl = rtl
          this.#top.classList.toggle('vertical', vertical)
- 
+
 -        // set background to `doc` background
 -        // this is needed because the iframe does not fill the whole element
          this.#background.style.background = background
- 
+
 -        const { width, height } = this.#container.getBoundingClientRect()
 -        const size = vertical ? height : width
 +        this.#refreshStageBounds()
@@ -930,7 +965,7 @@
 +        const safeWidth = finitePositive(width, 1)
 +        const safeHeight = finitePositive(height, 1)
 +        const size = vertical ? safeHeight : safeWidth
- 
+
          const style = getComputedStyle(this.#top)
 -        const maxInlineSize = parseFloat(style.getPropertyValue('--_max-inline-size'))
 -        const maxColumnCount = parseInt(style.getPropertyValue('--_max-column-count-spread'))
@@ -939,7 +974,7 @@
 +        const maxColumnCount = Math.max(1, parseInt(style.getPropertyValue('--_max-column-count-spread')) || 2)
 +        const margin = finiteNumber(parseFloat(style.getPropertyValue('--_margin')), 48)
          this.#margin = margin
- 
+
 -        const g = parseFloat(style.getPropertyValue('--_gap')) / 100
 -        // The gap will be a percentage of the #container, not the whole view.
 -        // This means the outer padding will be bigger than the column gap. Let
@@ -961,46 +996,59 @@
 -        const gap = -g / (g - 1) * size
 +        const rawGap = parseFloat(style.getPropertyValue('--_gap')) / 100
 +        const g = Number.isFinite(rawGap) && rawGap >= 0 && rawGap < 1 ? rawGap : 0.07
-+        
++
 +        const gap = finiteNumber(-g / (g - 1) * size, 0)
- 
+
          const flow = this.getAttribute('flow')
          if (flow === 'scrolled') {
 -            // FIXME: vertical-rl only, not -lr
-+            
++
              this.setAttribute('dir', vertical ? 'rtl' : 'ltr')
              this.#top.style.padding = '0'
              const columnWidth = maxInlineSize
-@@ -725,15 +935,15 @@
+@@ -725,15 +959,15 @@
              this.#header.replaceChildren()
              this.#footer.replaceChildren()
- 
+
 -            return { flow, margin, gap, columnWidth }
 +            return { flow, width: safeWidth, height: safeHeight, margin, gap, columnWidth }
          }
- 
+
 -        const divisor = Math.min(maxColumnCount, Math.ceil(size / maxInlineSize))
 -        const columnWidth = (size / divisor) - gap
 +        const divisor = Math.min(maxColumnCount, Math.max(1, Math.ceil(size / maxInlineSize)))
 +        const columnWidth = finiteNumber((size / divisor) - gap, size)
          this.setAttribute('dir', rtl ? 'rtl' : 'ltr')
- 
+
          const marginalDivisor = vertical
 -            ? Math.min(2, Math.ceil(width / maxInlineSize))
 +            ? Math.min(2, Math.max(1, Math.ceil(safeWidth / maxInlineSize)))
              : divisor
          const marginalStyle = {
              gridTemplateColumns: `repeat(${marginalDivisor}, 1fr)`,
-@@ -749,15 +959,43 @@
+@@ -749,15 +983,46 @@
          this.#header.replaceChildren(...heads)
          this.#footer.replaceChildren(...feet)
- 
+
 -        return { height, width, margin, gap, columnWidth }
 +        return { height: safeHeight, width: safeWidth, margin, gap, columnWidth }
      }
      render() {
 +        void this.offsetWidth
 +        this.#refreshStageBounds()
++        if (this.getAttribute('flow') === 'scrolled') {
++            this.#pageOffset = 0
++            // Scrolled flow never uses paged stage pan; reset it even before
++            // the first view exists so an earlier view-scale cannot leave the
++            // scroll content permanently shifted.
++            this.resetStagePan()
++            this.#lastReadingScroll = finiteNumber(this.#container?.[this.scrollProp], 0)
++            const el = this.#view?.element
++            if (el) {
++                el.style.transform = ''
++                el.style.transition = ''
++            }
++        }
          if (!this.#view) return
 -        this.#view.render(this.#beforeRender({
 +        const { width, height } = this.#readLogicalViewport()
@@ -1008,19 +1056,9 @@
 +        const measuredHeight = finitePositive(height, 0)
 +        const measuredSize = this.#vertical ? measuredHeight : measuredWidth
 +        if (this.getAttribute('flow') !== 'scrolled' && measuredSize === 0) {
-+            
++
 +            requestAnimationFrame(() => this.render())
 +            return
-+        }
-+        if (this.getAttribute('flow') === 'scrolled') {
-+            this.#pageOffset = 0
-+            this.resetStagePan()
-+            this.#lastReadingScroll = finiteNumber(this.#container?.[this.scrollProp], 0)
-+            const el = this.#view.element
-+            if (el) {
-+                el.style.transform = ''
-+                el.style.transition = ''
-+            }
 +        }
 +        this.#refreshStageBounds()
 +        const layout = this.#beforeRender({
@@ -1039,7 +1077,7 @@
      }
      get scrolled() {
          return this.getAttribute('flow') === 'scrolled'
-@@ -773,33 +1011,741 @@
+@@ -773,33 +1038,763 @@
              : scrolled ? 'height' : 'width'
      }
      get size() {
@@ -1057,7 +1095,7 @@
      }
      get start() {
 -        return Math.abs(this.#container[this.scrollProp])
-+        
++
 +        return this.scrolled
 +            ? Math.abs(finiteNumber(this.#container[this.scrollProp], 0)) / finitePositive(this.#viewScale, 1)
 +            : Math.abs(finiteNumber(this.#pageOffset, 0))
@@ -1084,8 +1122,10 @@
 +        const safeWidth = Math.max(0, finiteNumber(width, 0))
 +        const safeHeight = Math.max(0, finiteNumber(height, 0))
 +        const scale = this.#viewScale
-+        const maxPanX = Math.max(0, safeWidth * scale - safeWidth)
-+        const maxPanY = Math.max(0, safeHeight * scale - safeHeight)
++        const scaledWidth = safeWidth > 0 ? finiteScaled(safeWidth, scale) : 0
++        const scaledHeight = safeHeight > 0 ? finiteScaled(safeHeight, scale) : 0
++        const maxPanX = Math.max(0, finiteNumber(scaledWidth - safeWidth, Number.MAX_VALUE))
++        const maxPanY = Math.max(0, finiteNumber(scaledHeight - safeHeight, Number.MAX_VALUE))
 +        return {
 +            width: safeWidth, height: safeHeight, scale,
 +            maxPanX, maxPanY,
@@ -1201,17 +1241,25 @@
 +        this.#scaleStage.style.willChange = 'transform'
 +    }
 +    #applyViewScale() {
++        // Flush a pending user reading-axis scroll relocation before a zoom
++        // focal correction updates #lastReadingScroll for the same offset.
 +        const scale = finitePositive(parseFloat(this.getAttribute('view-scale')), 1)
 +        const previousScale = finitePositive(this.#viewScale, 1)
 +        const scaleChanged = scale !== previousScale
++        if (this.scrolled && scaleChanged) this.#scrollRelocateBound.flush?.()
 +        // Gesture zoom requests already announce their transform start (pinch
 +        // on first move, double-tap before requesting the zoom change). A
-+        // pending focal only counts as a gesture when it is fresh and targets
-+        // this scale; stale/clamped focal must not suppress center anchoring
-+        // or the next settings-scale transform signal.
++        // pending focal only counts as a gesture when it is fresh and either
++        // targets this scale or was armed by an outer gesture that already
++        // emitted its signal (even if the app clamped the requested scale).
++        // Stale/unnotified focal must not suppress center anchoring or the
++        // next settings-scale transform signal.
 +        const pending = this.#pendingFocal
++        const pinchActive = this.#gesture?.kind === 'pinch'
 +        const pendingUsable = this.#pendingFocalMatchesScale(pending, scale)
-+        const gestureZoom = pendingUsable || this.#gesture?.kind === 'pinch'
++        const pendingNotifiedGesture = Boolean(!pinchActive && pending?.stageNotified
++            && this.#pendingFocalFresh(pending))
++        const gestureZoom = pendingUsable || pendingNotifiedGesture || pinchActive
 +        const oldOffsetX = this.#scaleOffsetX
 +        const oldOffsetY = this.#scaleOffsetY
 +        const oldPanX = finiteNumber(this.#panX, 0)
@@ -1220,14 +1268,18 @@
 +        const oldScrollTop = finiteNumber(this.#container?.scrollTop, 0)
 +        this.#viewScale = scale
 +        if (!this.#scaleStage) return
++        if (this.scrolled) this.resetStagePan()
 +        // Refresh the raw scale first so the view rect measured for logical
 +        // footprint/centering reflects the new scale once.
 +        this.#setRawScaleTransform(scale)
 +        this.#refreshStageBounds()
 +        if (scaleChanged && !gestureZoom) this.#notifyStageTransformStart()
 +        this.#pendingFocal = null
-+        if (pending && pendingUsable && scaleChanged) {
-+            this.#applyPendingFocal(pending, scale, oldOffsetX, oldOffsetY)
++        if (pending && (pendingUsable || pendingNotifiedGesture) && scaleChanged) {
++            this.#applyPendingFocal(
++                pending, scale, oldOffsetX, oldOffsetY,
++                pendingNotifiedGesture && !pendingUsable,
++            )
 +        } else if (scaleChanged && !gestureZoom) {
 +            this.#applyCenterFocal(
 +                previousScale, oldPanX, oldPanY, oldScrollLeft, oldScrollTop,
@@ -1236,9 +1288,12 @@
 +        }
 +        if (this.scrolled && scaleChanged) this.#syncReadingScroll()
 +    }
-+    #pendingFocalMatchesScale(pending, scale) {
++    #pendingFocalFresh(pending) {
 +        if (!pending || !Number.isFinite(pending.x) || !Number.isFinite(pending.y)) return false
-+        if (gestureNow() - finiteNumber(pending.time, 0) > PINCH_ZOOM_MAX_AGE_MS) return false
++        return gestureNow() - finiteNumber(pending.time, 0) <= PINCH_ZOOM_MAX_AGE_MS
++    }
++    #pendingFocalMatchesScale(pending, scale) {
++        if (!this.#pendingFocalFresh(pending)) return false
 +        const targetScale = finitePositive(pending.targetScale, 0)
 +        if (targetScale > 0 && Math.abs(scale - targetScale) > 1e-3) return false
 +        return true
@@ -1293,11 +1348,13 @@
 +            oldOffsetX, oldOffsetY, scale,
 +        )
 +    }
-+    #applyPendingFocal(pending, scale, fallbackOldOffsetX = 0, fallbackOldOffsetY = 0) {
++    #applyPendingFocal(pending, scale, fallbackOldOffsetX = 0, fallbackOldOffsetY = 0,
++        allowTargetMismatch = false) {
 +        if (!pending || !Number.isFinite(pending.x) || !Number.isFinite(pending.y)) return
 +        if (gestureNow() - finiteNumber(pending.time, 0) > PINCH_ZOOM_MAX_AGE_MS) return
 +        const targetScale = finitePositive(pending.targetScale, 0)
-+        if (targetScale > 0 && Math.abs(scale - targetScale) > 1e-3) return
++        if (!allowTargetMismatch && targetScale > 0
++            && Math.abs(scale - targetScale) > 1e-3) return
 +        const oldScale = finitePositive(pending.oldScale, 1)
 +        const oldPanX = finiteNumber(pending.oldPanX, 0)
 +        const oldPanY = finiteNumber(pending.oldPanY, 0)
@@ -1317,22 +1374,25 @@
 +        if (!this.scrolled || !this.#container) return
 +        this.#lastReadingScroll = finiteNumber(this.#container[this.scrollProp], 0)
 +    }
-+    setZoomFocalPoint(focalX, focalY, targetScale = null) {
++    setZoomFocalPoint(focalX, focalY, targetScale = null, stageNotified = false) {
 +        if (typeof focalX !== 'number' || !Number.isFinite(focalX)) return
 +        if (typeof focalY !== 'number' || !Number.isFinite(focalY)) return
 +        const nextTargetScale = typeof targetScale === 'number' && Number.isFinite(targetScale) && targetScale > 0
 +            ? targetScale
 +            : null
++        const notified = Boolean(stageNotified)
 +        if (this.#pendingFocal) {
 +            this.#pendingFocal.x = focalX
 +            this.#pendingFocal.y = focalY
 +            if (nextTargetScale !== null) this.#pendingFocal.targetScale = nextTargetScale
++            if (notified) this.#pendingFocal.stageNotified = true
 +            return
 +        }
 +        this.#pendingFocal = {
 +            x: focalX,
 +            y: focalY,
 +            targetScale: nextTargetScale,
++            stageNotified: notified,
 +            oldScale: finitePositive(this.#viewScale, 1),
 +            oldPanX: this.#panX,
 +            oldPanY: this.#panY,
@@ -1744,7 +1804,7 @@
 +        container.scrollTop = beforeTop + deltaY
 +    }
 +    getStagePan() { return { x: this.#panX, y: this.#panY } }
-+    
++
 +    #setViewPosition(offset, animate = true) {
 +        const safeOffset = finiteNumber(offset, 0)
 +        const prev = this.#pageOffset
@@ -1785,15 +1845,15 @@
 +            const next = Math.max(min, Math.min(max, current + delta))
 +            element[scrollProp] = next * scale
 +        } else {
-+            
++
 +            const next = Math.max(min, Math.min(max, finiteNumber(this.#pageOffset, 0) + delta))
 +            this.#setViewPosition(next, false)
 +        }
      }
      snap(vx, vy) {
          const velocity = this.#vertical ? vy : vx
-@@ -814,55 +1760,631 @@
- 
+@@ -814,55 +1809,632 @@
+
          this.#scrollToPage(page, 'snap').then(() => {
              const dir = page <= 0 ? -1 : page >= pages - 1 ? 1 : null
 -            if (dir) return this.#goTo({
@@ -1811,8 +1871,8 @@
 +            }
 +        }).catch(err => {
 +            console.warn('[foliate paginator] snap error', err)
-+        })
-+    }
+         })
+     }
 +    #notifyStageTransformStart() {
 +        this.dispatchEvent(new CustomEvent('stage-transform-start', {
 +            bubbles: true,
@@ -1837,6 +1897,7 @@
 +                x: focal.x,
 +                y: focal.y,
 +                targetScale: finitePositive(zoomPercent / 100, 0),
++                stageNotified: true,
 +                oldScale: finitePositive(this.#viewScale, 1),
 +                oldPanX: this.#panX,
 +                oldPanY: this.#panY,
@@ -2030,8 +2091,8 @@
 +            gesture.pendingZoom = null
 +            if (!pending) return
 +            this.#emitZoomRequest(pending.zoomPercent, pending.focal)
-         })
-     }
++        })
++    }
 +    #cancelPinchZoom(gesture) {
 +        this.#clearPinchZoom(gesture)
 +    }
@@ -2392,7 +2453,7 @@
 +        }
 +
          if (this.scrolled) return
- 
+
 -        // XXX: Firefox seems to report scale as 1... sometimes...?
 -        // at this point I'm basically throwing `requestAnimationFrame` at
 -        // anything that doesn't work
@@ -2450,11 +2511,11 @@
 +        this.#cancelActiveGesture()
 +        this.#lastTap = null
 +    }
-+    
++
      #getRectMapper() {
          if (this.scrolled) {
              const size = this.viewSize
-@@ -880,96 +2402,195 @@
+@@ -880,97 +2452,197 @@
                  ? ({ top, bottom }) => ({ left: top, right: bottom })
                  : f => f
      }
@@ -2519,7 +2580,7 @@
 +        const logicalTarget = finiteNumber(offset, 0)
 +        const signedTarget = scrolled && this.#vertical ? -logicalTarget : logicalTarget
 +        const target = scrolled ? signedTarget * scale : signedTarget
-+        
++
 +        const cur = () => scrolled
 +            ? finiteNumber(this.#container[this.scrollProp], 0)
 +            : finiteNumber(this.#pageOffset, 0)
@@ -2534,13 +2595,13 @@
 +            this.#scrollBounds = [signedTarget, this.atStart ? 0 : size, this.atEnd ? 0 : size]
 +            if (scrolled) this.#syncReadingScroll()
              this.#afterScroll(reason)
-+            
++
 +            if (!scrolled) apply(target, false)
              return
          }
 -        // FIXME: vertical-rl only, not -lr
 -        if (this.scrolled && this.#vertical) offset = -offset
-+        
++
          if ((reason === 'snap' || smooth) && this.hasAttribute('animated')) return animate(
 -            element[scrollProp], offset, 300, easeOutQuad,
 -            x => element[scrollProp] = x,
@@ -2663,12 +2724,12 @@
 +        }
          this.#lastVisibleRange = range
 -        // don't set new anchor if relocation was to scroll to anchor
-+        
++
          if (reason !== 'selection' && reason !== 'navigation' && reason !== 'anchor')
              this.#anchor = range
 -        else this.#justAnchored = true
 +        if (this.scrolled) this.#syncReadingScroll()
- 
+
          const index = this.#index
 -        const detail = { reason, range, index }
 -        if (this.scrolled) detail.fraction = this.start / this.viewSize
@@ -2694,9 +2755,11 @@
 +        if (!res || res.index == null) return
 +        const { index, src, anchor, onLoad, select, preservePan = false } = res
          this.#index = index
++        if (this.scrolled) this.resetStagePan()
          const hasFocus = this.#view?.document?.hasFocus()
          if (src) {
-@@ -979,6 +2600,18 @@
+             const view = this.#createView()
+@@ -979,6 +2651,18 @@
                      const $styleBefore = doc.createElement('style')
                      doc.head.prepend($styleBefore)
                      const $style = doc.createElement('style')
@@ -2715,7 +2778,7 @@
                      doc.head.append($style)
                      this.#styleMap.set(doc, [$styleBefore, $style])
                  }
-@@ -994,15 +2627,35 @@
+@@ -994,15 +2678,35 @@
              }))
              this.#view = view
          }
@@ -2723,7 +2786,7 @@
 -            ? anchor(this.#view.document) : anchor) ?? 0, select)
 +        // Resolve the anchor defensively: a stale/unresolvable CFI (e.g. from
 +        // annotations created before the TTS word-wrapping was removed) must
-+        // not throw 鈥?fall back to the start of the section instead of leaving
++        // not throw — fall back to the start of the section instead of leaving
 +        // the view unpositioned (blank) and rejecting goTo.
 +        let resolvedAnchor = 0
 +        try {
@@ -2755,7 +2818,7 @@
          else {
              const oldIndex = this.#index
              const onLoad = detail => {
-@@ -1011,18 +2664,26 @@
+@@ -1011,18 +2715,26 @@
                  this.dispatchEvent(new CustomEvent('load', { detail }))
              }
              await this.#display(Promise.resolve(this.sections[index].load())
@@ -2785,7 +2848,7 @@
      }
      #scrollPrev(distance) {
          if (!this.#view) return true
-@@ -1038,8 +2699,9 @@
+@@ -1038,8 +2750,9 @@
      #scrollNext(distance) {
          if (!this.#view) return true
          if (this.scrolled) {
@@ -2797,7 +2860,7 @@
              return true
          }
          if (this.atEnd) return
-@@ -1048,9 +2710,17 @@
+@@ -1048,9 +2761,17 @@
          return this.#scrollToPage(page, 'page', true).then(() => page >= pages - 1)
      }
      get atStart() {
@@ -2815,7 +2878,7 @@
          return this.#adjacentIndex(1) == null && this.page >= this.pages - 2
      }
      #adjacentIndex(dir) {
-@@ -1060,14 +2730,24 @@
+@@ -1060,14 +2781,24 @@
      async #turnPage(dir, distance) {
          if (this.#locked) return
          this.#locked = true
@@ -2848,7 +2911,7 @@
      }
      prev(distance) {
          return this.#turnPage(-1, distance)
-@@ -1097,8 +2777,52 @@
+@@ -1097,8 +2828,52 @@
          }]
          return []
      }
@@ -2901,10 +2964,10 @@
          const $$styles = this.#styleMap.get(this.#view?.document)
          if (!$$styles) return
          const [$beforeStyle, $style] = $$styles
-@@ -1108,21 +2832,44 @@
+@@ -1108,21 +2883,44 @@
              $style.textContent = style
          } else $style.textContent = styles
- 
+
 -        // NOTE: needs `requestAnimationFrame` in Chromium
 -        requestAnimationFrame(() =>
 -            this.#background.style.background = getBackground(this.#view.document))
@@ -2913,7 +2976,7 @@
 +                this.#background.style.background = getBackground(this.#view.document)
 +            }
 +        })
- 
+
 -        // needed because the resize observer doesn't work in Firefox
 -        this.#view?.document?.fonts?.ready?.then(() => this.#view.expand())
 +        this.#view?.document?.fonts?.ready?.then(() => this.#view?.expand?.())

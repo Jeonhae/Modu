@@ -2,19 +2,37 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 const debounce = (f, wait, immediate) => {
     let timeout
-    const debounced = (...args) => {
-        const later = () => {
-            timeout = null
-            if (!immediate) f(...args)
+    let lastArgs
+    const later = () => {
+        timeout = null
+        if (!immediate) {
+            const args = lastArgs
+            lastArgs = undefined
+            f(...args)
         }
+    }
+    const debounced = (...args) => {
+        lastArgs = args
         const callNow = immediate && !timeout
         if (timeout) clearTimeout(timeout)
         timeout = setTimeout(later, wait)
-        if (callNow) f(...args)
+        if (callNow) {
+            lastArgs = undefined
+            f(...args)
+        }
     }
     debounced.cancel = () => {
         if (timeout) clearTimeout(timeout)
         timeout = null
+        lastArgs = undefined
+    }
+    debounced.flush = () => {
+        if (!timeout) return
+        clearTimeout(timeout)
+        timeout = null
+        const args = lastArgs
+        lastArgs = undefined
+        f(...args)
     }
     return debounced
 }
@@ -104,26 +122,26 @@ const getBoundingClientRect = target => {
 }
 
 const getVisibleRange = (doc, start, end, mapRect) => {
-    
+
     const acceptNode = node => {
         const name = node.localName?.toLowerCase()
-        
+
         if (name === 'script' || name === 'style') return FILTER_REJECT
         if (node.nodeType === 1) {
             const { left, right } = mapRect(node.getBoundingClientRect())
-            
+
             if (right < start || left > end) return FILTER_REJECT
-            
+
             if (left >= start && right <= end) return FILTER_ACCEPT
-            
+
         } else {
-            
+
             if (!node.nodeValue?.trim()) return FILTER_SKIP
-            
+
             const range = doc.createRange()
             range.selectNodeContents(node)
             const { left, right } = mapRect(range.getBoundingClientRect())
-            
+
             if (right >= start && left <= end) return FILTER_ACCEPT
         }
         return FILTER_SKIP
@@ -223,6 +241,10 @@ const finitePositive = (value, fallback = 0) =>
     typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback
 const finiteNumber = (value, fallback = 0) =>
     typeof value === 'number' && Number.isFinite(value) ? value : fallback
+const finiteScaled = (value, scale) => {
+    const scaled = finiteNumber(value, 0) * scale
+    return Number.isFinite(scaled) ? scaled : Number.MAX_VALUE
+}
 const clampPan = (value, max) => {
     const safeMax = Math.max(0, finiteNumber(max, 0))
     return Math.min(safeMax, Math.max(0, finiteNumber(value, 0)))
@@ -296,7 +318,7 @@ class View {
             backgroundColor: 'transparent',
             colorScheme: 'inherit',
         })
-        
+
         this.#iframe.setAttribute('allowtransparency', 'true')
         this.#iframe.setAttribute('sandbox', 'allow-same-origin allow-scripts')
         this.#iframe.setAttribute('scrolling', 'no')
@@ -384,13 +406,13 @@ class View {
                 : { 'height': `${height}px` }),
             'padding': vertical ? `${gap / 2}px 0` : `0 ${gap / 2}px`,
             'overflow': 'hidden',
-            
+
             'overflow-wrap': 'break-word',
-            
+
             'position': 'static', 'border': '0', 'margin': '0',
             'max-height': 'none', 'max-width': 'none',
             'min-height': 'none', 'min-width': 'none',
-            
+
             '-webkit-line-box-contain': 'block glyphs replaced',
         })
         setStylesImportant(doc.body, {
@@ -440,7 +462,7 @@ class View {
                 const otherSide = this.#vertical ? 'width' : 'height'
                 const contentRect = this.#contentRange?.getBoundingClientRect()
                 const rootRect = documentElement.getBoundingClientRect()
-                
+
                 const contentStart = this.#vertical ? 0
                     : this.#rtl ? (contentRect ? rootRect.right - contentRect.right : 0) : (contentRect ? contentRect.left - rootRect.left : 0)
                 const contentSize = contentStart + (contentRect && contentRect[side] > 0 ? contentRect[side] : (rootRect[side] || 1))
@@ -522,8 +544,8 @@ export class Paginator extends HTMLElement {
     #rtl = false
     #margin = 0
     #index = -1
-    #anchor = 0 
-    #locked = false 
+    #anchor = 0
+    #locked = false
     #styles
     #styleMap = new WeakMap()
     #mediaQuery = matchMedia('(prefers-color-scheme: dark)')
@@ -636,9 +658,9 @@ export class Paginator extends HTMLElement {
     #styleKey = ''
     #styleRevision = 0
     #rendering = false
-    
+
     #selectionActiveUntil = 0
-    
+
     #pageOffset = 0
     constructor() {
         super()
@@ -837,6 +859,7 @@ export class Paginator extends HTMLElement {
     attributeChangedCallback(name, _, value) {
         switch (name) {
             case 'flow':
+                if (value === 'scrolled') this.resetStagePan()
                 this.render()
                 break
             case 'gap':
@@ -849,7 +872,7 @@ export class Paginator extends HTMLElement {
                 this.render()
                 break
             case 'max-inline-size':
-                
+
                 this.#top.style.setProperty('--_' + name, value)
                 this.render()
                 break
@@ -896,6 +919,7 @@ export class Paginator extends HTMLElement {
             },
         })
         this.#panStage.append(this.#view.element)
+        if (this.scrolled) this.resetStagePan()
         this.#applyViewScale()
         return this.#view
     }
@@ -920,12 +944,12 @@ export class Paginator extends HTMLElement {
 
         const rawGap = parseFloat(style.getPropertyValue('--_gap')) / 100
         const g = Number.isFinite(rawGap) && rawGap >= 0 && rawGap < 1 ? rawGap : 0.07
-        
+
         const gap = finiteNumber(-g / (g - 1) * size, 0)
 
         const flow = this.getAttribute('flow')
         if (flow === 'scrolled') {
-            
+
             this.setAttribute('dir', vertical ? 'rtl' : 'ltr')
             this.#top.style.padding = '0'
             const columnWidth = maxInlineSize
@@ -964,25 +988,28 @@ export class Paginator extends HTMLElement {
     render() {
         void this.offsetWidth
         this.#refreshStageBounds()
+        if (this.getAttribute('flow') === 'scrolled') {
+            this.#pageOffset = 0
+            // Scrolled flow never uses paged stage pan; reset it even before
+            // the first view exists so an earlier view-scale cannot leave the
+            // scroll content permanently shifted.
+            this.resetStagePan()
+            this.#lastReadingScroll = finiteNumber(this.#container?.[this.scrollProp], 0)
+            const el = this.#view?.element
+            if (el) {
+                el.style.transform = ''
+                el.style.transition = ''
+            }
+        }
         if (!this.#view) return
         const { width, height } = this.#readLogicalViewport()
         const measuredWidth = finitePositive(width, 0)
         const measuredHeight = finitePositive(height, 0)
         const measuredSize = this.#vertical ? measuredHeight : measuredWidth
         if (this.getAttribute('flow') !== 'scrolled' && measuredSize === 0) {
-            
+
             requestAnimationFrame(() => this.render())
             return
-        }
-        if (this.getAttribute('flow') === 'scrolled') {
-            this.#pageOffset = 0
-            this.resetStagePan()
-            this.#lastReadingScroll = finiteNumber(this.#container?.[this.scrollProp], 0)
-            const el = this.#view.element
-            if (el) {
-                el.style.transform = ''
-                el.style.transition = ''
-            }
         }
         this.#refreshStageBounds()
         const layout = this.#beforeRender({
@@ -1022,7 +1049,7 @@ export class Paginator extends HTMLElement {
         return Math.max(0, finiteNumber(raw, 0) / finitePositive(this.#viewScale, 1))
     }
     get start() {
-        
+
         return this.scrolled
             ? Math.abs(finiteNumber(this.#container[this.scrollProp], 0)) / finitePositive(this.#viewScale, 1)
             : Math.abs(finiteNumber(this.#pageOffset, 0))
@@ -1047,8 +1074,10 @@ export class Paginator extends HTMLElement {
         const safeWidth = Math.max(0, finiteNumber(width, 0))
         const safeHeight = Math.max(0, finiteNumber(height, 0))
         const scale = this.#viewScale
-        const maxPanX = Math.max(0, safeWidth * scale - safeWidth)
-        const maxPanY = Math.max(0, safeHeight * scale - safeHeight)
+        const scaledWidth = safeWidth > 0 ? finiteScaled(safeWidth, scale) : 0
+        const scaledHeight = safeHeight > 0 ? finiteScaled(safeHeight, scale) : 0
+        const maxPanX = Math.max(0, finiteNumber(scaledWidth - safeWidth, Number.MAX_VALUE))
+        const maxPanY = Math.max(0, finiteNumber(scaledHeight - safeHeight, Number.MAX_VALUE))
         return {
             width: safeWidth, height: safeHeight, scale,
             maxPanX, maxPanY,
@@ -1164,17 +1193,25 @@ export class Paginator extends HTMLElement {
         this.#scaleStage.style.willChange = 'transform'
     }
     #applyViewScale() {
+        // Flush a pending user reading-axis scroll relocation before a zoom
+        // focal correction updates #lastReadingScroll for the same offset.
         const scale = finitePositive(parseFloat(this.getAttribute('view-scale')), 1)
         const previousScale = finitePositive(this.#viewScale, 1)
         const scaleChanged = scale !== previousScale
+        if (this.scrolled && scaleChanged) this.#scrollRelocateBound.flush?.()
         // Gesture zoom requests already announce their transform start (pinch
         // on first move, double-tap before requesting the zoom change). A
-        // pending focal only counts as a gesture when it is fresh and targets
-        // this scale; stale/clamped focal must not suppress center anchoring
-        // or the next settings-scale transform signal.
+        // pending focal only counts as a gesture when it is fresh and either
+        // targets this scale or was armed by an outer gesture that already
+        // emitted its signal (even if the app clamped the requested scale).
+        // Stale/unnotified focal must not suppress center anchoring or the
+        // next settings-scale transform signal.
         const pending = this.#pendingFocal
+        const pinchActive = this.#gesture?.kind === 'pinch'
         const pendingUsable = this.#pendingFocalMatchesScale(pending, scale)
-        const gestureZoom = pendingUsable || this.#gesture?.kind === 'pinch'
+        const pendingNotifiedGesture = Boolean(!pinchActive && pending?.stageNotified
+            && this.#pendingFocalFresh(pending))
+        const gestureZoom = pendingUsable || pendingNotifiedGesture || pinchActive
         const oldOffsetX = this.#scaleOffsetX
         const oldOffsetY = this.#scaleOffsetY
         const oldPanX = finiteNumber(this.#panX, 0)
@@ -1183,14 +1220,18 @@ export class Paginator extends HTMLElement {
         const oldScrollTop = finiteNumber(this.#container?.scrollTop, 0)
         this.#viewScale = scale
         if (!this.#scaleStage) return
+        if (this.scrolled) this.resetStagePan()
         // Refresh the raw scale first so the view rect measured for logical
         // footprint/centering reflects the new scale once.
         this.#setRawScaleTransform(scale)
         this.#refreshStageBounds()
         if (scaleChanged && !gestureZoom) this.#notifyStageTransformStart()
         this.#pendingFocal = null
-        if (pending && pendingUsable && scaleChanged) {
-            this.#applyPendingFocal(pending, scale, oldOffsetX, oldOffsetY)
+        if (pending && (pendingUsable || pendingNotifiedGesture) && scaleChanged) {
+            this.#applyPendingFocal(
+                pending, scale, oldOffsetX, oldOffsetY,
+                pendingNotifiedGesture && !pendingUsable,
+            )
         } else if (scaleChanged && !gestureZoom) {
             this.#applyCenterFocal(
                 previousScale, oldPanX, oldPanY, oldScrollLeft, oldScrollTop,
@@ -1199,9 +1240,12 @@ export class Paginator extends HTMLElement {
         }
         if (this.scrolled && scaleChanged) this.#syncReadingScroll()
     }
-    #pendingFocalMatchesScale(pending, scale) {
+    #pendingFocalFresh(pending) {
         if (!pending || !Number.isFinite(pending.x) || !Number.isFinite(pending.y)) return false
-        if (gestureNow() - finiteNumber(pending.time, 0) > PINCH_ZOOM_MAX_AGE_MS) return false
+        return gestureNow() - finiteNumber(pending.time, 0) <= PINCH_ZOOM_MAX_AGE_MS
+    }
+    #pendingFocalMatchesScale(pending, scale) {
+        if (!this.#pendingFocalFresh(pending)) return false
         const targetScale = finitePositive(pending.targetScale, 0)
         if (targetScale > 0 && Math.abs(scale - targetScale) > 1e-3) return false
         return true
@@ -1256,11 +1300,13 @@ export class Paginator extends HTMLElement {
             oldOffsetX, oldOffsetY, scale,
         )
     }
-    #applyPendingFocal(pending, scale, fallbackOldOffsetX = 0, fallbackOldOffsetY = 0) {
+    #applyPendingFocal(pending, scale, fallbackOldOffsetX = 0, fallbackOldOffsetY = 0,
+        allowTargetMismatch = false) {
         if (!pending || !Number.isFinite(pending.x) || !Number.isFinite(pending.y)) return
         if (gestureNow() - finiteNumber(pending.time, 0) > PINCH_ZOOM_MAX_AGE_MS) return
         const targetScale = finitePositive(pending.targetScale, 0)
-        if (targetScale > 0 && Math.abs(scale - targetScale) > 1e-3) return
+        if (!allowTargetMismatch && targetScale > 0
+            && Math.abs(scale - targetScale) > 1e-3) return
         const oldScale = finitePositive(pending.oldScale, 1)
         const oldPanX = finiteNumber(pending.oldPanX, 0)
         const oldPanY = finiteNumber(pending.oldPanY, 0)
@@ -1280,22 +1326,25 @@ export class Paginator extends HTMLElement {
         if (!this.scrolled || !this.#container) return
         this.#lastReadingScroll = finiteNumber(this.#container[this.scrollProp], 0)
     }
-    setZoomFocalPoint(focalX, focalY, targetScale = null) {
+    setZoomFocalPoint(focalX, focalY, targetScale = null, stageNotified = false) {
         if (typeof focalX !== 'number' || !Number.isFinite(focalX)) return
         if (typeof focalY !== 'number' || !Number.isFinite(focalY)) return
         const nextTargetScale = typeof targetScale === 'number' && Number.isFinite(targetScale) && targetScale > 0
             ? targetScale
             : null
+        const notified = Boolean(stageNotified)
         if (this.#pendingFocal) {
             this.#pendingFocal.x = focalX
             this.#pendingFocal.y = focalY
             if (nextTargetScale !== null) this.#pendingFocal.targetScale = nextTargetScale
+            if (notified) this.#pendingFocal.stageNotified = true
             return
         }
         this.#pendingFocal = {
             x: focalX,
             y: focalY,
             targetScale: nextTargetScale,
+            stageNotified: notified,
             oldScale: finitePositive(this.#viewScale, 1),
             oldPanX: this.#panX,
             oldPanY: this.#panY,
@@ -1707,7 +1756,7 @@ export class Paginator extends HTMLElement {
         container.scrollTop = beforeTop + deltaY
     }
     getStagePan() { return { x: this.#panX, y: this.#panY } }
-    
+
     #setViewPosition(offset, animate = true) {
         const safeOffset = finiteNumber(offset, 0)
         const prev = this.#pageOffset
@@ -1742,7 +1791,7 @@ export class Paginator extends HTMLElement {
             const next = Math.max(min, Math.min(max, current + delta))
             element[scrollProp] = next * scale
         } else {
-            
+
             const next = Math.max(min, Math.min(max, finiteNumber(this.#pageOffset, 0) + delta))
             this.#setViewPosition(next, false)
         }
@@ -1797,6 +1846,7 @@ export class Paginator extends HTMLElement {
                 x: focal.x,
                 y: focal.y,
                 targetScale: finitePositive(zoomPercent / 100, 0),
+                stageNotified: true,
                 oldScale: finitePositive(this.#viewScale, 1),
                 oldPanX: this.#panX,
                 oldPanY: this.#panY,
@@ -2384,7 +2434,7 @@ export class Paginator extends HTMLElement {
         this.#cancelActiveGesture()
         this.#lastTap = null
     }
-    
+
     #getRectMapper() {
         if (this.scrolled) {
             const size = this.viewSize
@@ -2455,7 +2505,7 @@ export class Paginator extends HTMLElement {
         const logicalTarget = finiteNumber(offset, 0)
         const signedTarget = scrolled && this.#vertical ? -logicalTarget : logicalTarget
         const target = scrolled ? signedTarget * scale : signedTarget
-        
+
         const cur = () => scrolled
             ? finiteNumber(this.#container[this.scrollProp], 0)
             : finiteNumber(this.#pageOffset, 0)
@@ -2470,11 +2520,11 @@ export class Paginator extends HTMLElement {
             this.#scrollBounds = [signedTarget, this.atStart ? 0 : size, this.atEnd ? 0 : size]
             if (scrolled) this.#syncReadingScroll()
             this.#afterScroll(reason)
-            
+
             if (!scrolled) apply(target, false)
             return
         }
-        
+
         if ((reason === 'snap' || smooth) && this.hasAttribute('animated')) return animate(
             cur(), target, 300, easeOutQuad,
             x => apply(x, false),
@@ -2568,7 +2618,7 @@ export class Paginator extends HTMLElement {
             range = null
         }
         this.#lastVisibleRange = range
-        
+
         if (reason !== 'selection' && reason !== 'navigation' && reason !== 'anchor')
             this.#anchor = range
         if (this.scrolled) this.#syncReadingScroll()
@@ -2592,6 +2642,7 @@ export class Paginator extends HTMLElement {
         if (!res || res.index == null) return
         const { index, src, anchor, onLoad, select, preservePan = false } = res
         this.#index = index
+        if (this.scrolled) this.resetStagePan()
         const hasFocus = this.#view?.document?.hasFocus()
         if (src) {
             const view = this.#createView()
@@ -2629,7 +2680,7 @@ export class Paginator extends HTMLElement {
         }
         // Resolve the anchor defensively: a stale/unresolvable CFI (e.g. from
         // annotations created before the TTS word-wrapping was removed) must
-        // not throw 鈥?fall back to the start of the section instead of leaving
+        // not throw — fall back to the start of the section instead of leaving
         // the view unpositioned (blank) and rejecting goTo.
         let resolvedAnchor = 0
         try {

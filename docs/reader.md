@@ -98,7 +98,11 @@ fractions and navigation anchors use base geometry; `relocate` fractions and scr
 base-calculated. Settings/preset `view-scale` changes preserve the content point at the visual
 viewport center (paged pan or scrolled scroll offsets, clamped) unless a gesture focal point is
 pending; scrolled cross-axis scroll and zoom-focal scroll corrections do not emit `relocate` or
-change progress. A base-layout signature (viewport size, flow/layout attributes, generated styles,
+change progress, while a pending reading-axis scroll relocation flushes before the zoom focal
+correction so the user's scroll is not lost. Initial open establishes Scroll flow before
+`view-scale`, and scrolled flow resets paged stage pan even before the first view exists (and on
+view creation, render, `view-scale`, and section display), so a saved non-100% Scroll open starts
+unshifted. A base-layout signature (viewport size, flow/layout attributes, generated styles,
 root/body font size, view content extent) resets paged pan to the anchored page origin and clamps
 on reflow, while pure same-layout internal re-anchors keep the live pan; focus/selection/navigation
 targets still recenter visibly.
@@ -118,7 +122,8 @@ the shortcut is listed in the in-app help registry as display-only because the d
 paths own it). Settings-driven zoom-only updates cancel an active Pen/Eraser gesture without
 invalidating ink layout, while fixed-layout zoom keeps its CSS/reflow invalidation. Gesture focal
 points are target-scale-aware and rejected/clamped requests are cleared so they cannot leak into
-a later settings zoom. Pen/Eraser (`foliate-ink-interaction.ts`) uses base
+a later settings zoom; a clamped request from a gesture that already signaled still suppresses a
+second `stage-transform-start` for that gesture. Pen/Eraser (`foliate-ink-interaction.ts`) uses base
 iframe-local pointer coordinates and cancels an unfinished stroke/preview without committing when
 a second pointer or touch arrives so the shared pan/pinch gesture can proceed. Starting any zoom
 or pan (including outer pinch/double-tap) emits `stage-transform-start` once per gesture;

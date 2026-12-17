@@ -569,6 +569,139 @@ describe("Foliate paginator geometric view scale", () => {
         }
     });
 
+    it("resets paged pan for initial scrolled open when view-scale precedes flow before section load", async () => {
+        const originalAttachShadow = Element.prototype.attachShadow;
+        for (const [value, scale, expectedStage] of [
+            ["0.5", 0.5, "translate(100px, 0px) scale(0.5)"],
+            ["1.5", 1.5, "scale(1.5)"],
+            ["2", 2, "scale(2)"],
+        ] as const) {
+            let root: ShadowRoot | undefined;
+            const shadowSpy = vi.spyOn(Element.prototype, "attachShadow").mockImplementation(function (
+                this: Element,
+                init: ShadowRootInit,
+            ) {
+                const created = originalAttachShadow.call(this, init);
+                root = created;
+                return created;
+            });
+            let paginator: any;
+            try {
+                paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+            } finally {
+                shadowSpy.mockRestore();
+            }
+            try {
+                const container = root!.getElementById("container") as HTMLElement;
+                const panStage = root!.getElementById("pan-stage") as HTMLElement;
+                mockContainerGeometry(container, {
+                    width: 400,
+                    height: 600,
+                    clientWidth: 400,
+                    clientHeight: 600,
+                    offsetWidth: 400,
+                    offsetHeight: 600,
+                });
+                // Engine open ordering risk: view-scale is applied while the
+                // paginator is still paged, creating a center pan.
+                paginator.setAttribute("view-scale", value);
+                if (scale > 1) {
+                    expect(paginator.getStagePan()).not.toEqual({ x: 0, y: 0 });
+                }
+                paginator.setAttribute("flow", "scrolled");
+                // Flow switch resets paged pan even before any view exists.
+                expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+                expect(panStage.style.transform).toBe("");
+
+                const { frame } = await loadSection(paginator, 0, {
+                    beforeLoad: (_doc, loadedFrame) => {
+                        mockScaledViewGeometry(
+                            paginator,
+                            loadedFrame.parentElement as HTMLElement,
+                            400,
+                            2400,
+                        );
+                    },
+                });
+                const refs = stageElements(frame);
+                mockScaledScrollExtents(container, paginator, 400, 2400);
+                expect(paginator.viewScale).toBe(scale);
+                expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+                expect(refs.panStage.style.transform).toBe("");
+                expect(refs.viewElement.style.transform).toBe("");
+                expect(refs.scaleStage.style.transform).toBe(expectedStage);
+                expect(container.scrollTop).toBe(0);
+            } finally {
+                destroyPaginator(paginator!);
+            }
+        }
+    });
+
+    it("applies flow before view-scale in engine sync settings", () => {
+        const engine = new FoliateEngine({});
+        try {
+            const calls: Array<[string, string]> = [];
+            const renderer = {
+                setAttribute: vi.fn((name: string, value: string) => {
+                    calls.push([name, value]);
+                }),
+                removeAttribute: vi.fn(),
+                getContents: () => [],
+                render: vi.fn(),
+                size: 1,
+            };
+            const view = Object.assign(new EventTarget(), { renderer }) as any;
+            Object.assign(engine as any, {
+                view,
+                flow: "scroll",
+                layout: "auto",
+                zoom_level: 1.5,
+                format: "epub",
+                isFixedLayoutFormat: false,
+            });
+            (engine as any).applySettingsSync(true);
+            const flowIndex = calls.findIndex(([name, value]) =>
+                name === "flow" && value === "scrolled");
+            const scaleIndex = calls.findIndex(([name, value]) =>
+                name === "view-scale" && value === "1.5");
+            expect(flowIndex).toBeGreaterThanOrEqual(0);
+            expect(scaleIndex).toBeGreaterThan(flowIndex);
+        } finally {
+            engine.destroy();
+        }
+    });
+
+    it("keeps stage metrics finite for huge finite view scales", async () => {
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame } = await loadSection(paginator, 0);
+            const { viewElement, container } = stageElements(frame);
+            mockContainerGeometry(container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+                offsetWidth: 400,
+                offsetHeight: 600,
+            });
+            mockViewGeometry(viewElement, 3000, 900);
+            paginator.setAttribute("view-scale", "1e308");
+            expect(paginator.viewScale).toBe(1e308);
+            expectFiniteMetrics(paginator);
+            expect(paginator.stageMetrics.maxPanX).toBeGreaterThan(0);
+            expect(paginator.stageMetrics.maxPanX).toBeLessThanOrEqual(Number.MAX_VALUE);
+            expect(paginator.stageMetrics.maxPanY).toBeLessThanOrEqual(Number.MAX_VALUE);
+            expect(Number.isFinite(paginator.panScrollbarState.overflowX)).toBe(true);
+            expect(Number.isFinite(paginator.panScrollbarState.overflowY)).toBe(true);
+
+            paginator.setAttribute("flow", "scrolled");
+            expectFiniteMetrics(paginator);
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
     it("converts scrolled logical offsets to scaled visual scroll positions", async () => {
         const paginator = createOpenPaginator([
             { load: async () => "about:blank" },
@@ -2405,6 +2538,49 @@ describe("Foliate paginator geometric view scale", () => {
         } finally {
             destroyPaginator(horizontal);
             destroyPaginator(vertical);
+        }
+    });
+
+    it("flushes pending reading-axis scroll relocation before zoom focal scroll correction", async () => {
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame } = await loadSection(paginator, 0);
+            const { viewElement, container } = stageElements(frame);
+            mockContainerGeometry(container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+            });
+            mockScaledViewGeometry(paginator, viewElement, 400, 2400);
+            mockScaledScrollExtents(container, paginator, 400, 2400);
+            paginator.setAttribute("flow", "scrolled");
+            await paginator.scrollToAnchor(0);
+            const events: any[] = [];
+            paginator.addEventListener("relocate", (e: CustomEvent) => events.push(e.detail));
+
+            vi.useFakeTimers();
+            try {
+                container.scrollTop = 300;
+                container.dispatchEvent(new Event("scroll"));
+                expect(events).toEqual([]);
+
+                // Zoom focal correction arrives inside the 250ms debounce.
+                paginator.setZoomFocalPoint(150, 100);
+                paginator.setAttribute("view-scale", "1.5");
+
+                expect(container.scrollTop).toBeCloseTo(500, 5);
+                expect(events).toHaveLength(1);
+                expect(events[0].reason).toBe("scroll");
+                expect(events[0].fraction).toBeCloseTo(300 / 2400, 5);
+
+                vi.advanceTimersByTime(300);
+                expect(events).toHaveLength(1);
+            } finally {
+                vi.useRealTimers();
+            }
+        } finally {
+            destroyPaginator(paginator);
         }
     });
 

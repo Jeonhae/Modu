@@ -996,6 +996,36 @@ describe("reflow paginator gesture runtime", () => {
         }
     });
 
+    it("suppresses a second stage-transform-start for a notified gesture whose scale was clamped", async () => {
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame } = await loadSection(paginator, 0);
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 3000, 900);
+            paginator.setAttribute("view-scale", "1.5");
+            paginator.resetStagePan();
+            const starts: Event[] = [];
+            paginator.addEventListener("stage-transform-start", (e: Event) => starts.push(e));
+
+            // The outer pinch already emitted its signal. It requested 200%
+            // but the app clamped the actual scale to 100%; no second signal.
+            paginator.setZoomFocalPoint(150, 100, 2, true);
+            paginator.setAttribute("view-scale", "1");
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+            expect(starts).toHaveLength(0);
+
+            // Once the pending focal is cleared, a later settings zoom is a
+            // fresh non-gesture transform and announces itself once.
+            paginator.clearZoomFocalPoint();
+            paginator.setAttribute("view-scale", "1.5");
+            expect(paginator.getStagePan()).toEqual({ x: 100, y: 150 });
+            expect(starts).toHaveLength(1);
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
     it("clears stale clamped focal on the next non-gesture settings scale and centers instead", async () => {
         const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
         try {
@@ -1792,7 +1822,7 @@ describe("foliate engine and viewport gesture integration", () => {
                 expect(frames.pending()).toBe(1);
                 act(() => { frames.step(); });
                 expect(onZoomGestureChange).toHaveBeenCalledWith(200, { x: 150, y: 100 });
-                expect(engine.setZoomFocalPoint).toHaveBeenCalledWith(150, 100, 2);
+                expect(engine.setZoomFocalPoint).toHaveBeenCalledWith(150, 100, 2, true);
                 expect(engine.clearZoomFocalPoint).not.toHaveBeenCalled();
                 act(() => { dispatchTouch(container, "touchcancel", [], []); });
 
@@ -1819,7 +1849,7 @@ describe("foliate engine and viewport gesture integration", () => {
                 expect(host!.textContent).not.toContain("Footnote body");
                 act(() => { frames.step(); });
                 expect(onZoomGestureChange).toHaveBeenCalledWith(200, { x: 120, y: 100 });
-                expect(engine.setZoomFocalPoint).toHaveBeenCalledWith(120, 100, 2);
+                expect(engine.setZoomFocalPoint).toHaveBeenCalledWith(120, 100, 2, true);
                 act(() => { dispatchTouch(container, "touchcancel", [], []); });
 
                 // A pinch clamped back to the current zoom clears focal instead
@@ -1841,6 +1871,155 @@ describe("foliate engine and viewport gesture integration", () => {
         } finally {
             if (root) act(() => root?.unmount());
             host?.remove();
+        }
+    });
+
+    it("emits one outer stage-transform start when a clamped outer pinch changes to a different scale", async () => {
+        let root: Root | null = null;
+        let host: HTMLDivElement | null = null;
+        let paginator: any = null;
+        try {
+            (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+            host = document.createElement("div");
+            document.body.append(host);
+            root = createRoot(host);
+
+            paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+            const loaded = await loadSection(paginator, 0);
+            const refs = stageElements(loaded.frame);
+            mockContainerGeometry(refs.container, 400, 600);
+            mockViewGeometry(refs.viewElement, 3000, 900);
+            paginator.setAttribute("view-scale", "1.5");
+            paginator.resetStagePan();
+            const paginatorStarts: Event[] = [];
+            paginator.addEventListener("stage-transform-start", (e: Event) => paginatorStarts.push(e));
+
+            const engine = {
+                setZoomFocalPoint: vi.fn((
+                    focalX: number,
+                    focalY: number,
+                    targetScale?: number,
+                    stageNotified = false,
+                ) => {
+                    if (typeof targetScale === "number") {
+                        paginator.setZoomFocalPoint(focalX, focalY, targetScale, stageNotified);
+                    } else {
+                        paginator.setZoomFocalPoint(focalX, focalY);
+                    }
+                }),
+                clearZoomFocalPoint: vi.fn(() => paginator.clearZoomFocalPoint()),
+                getViewScale: vi.fn(() => paginator.viewScale),
+                setInkDrawing: vi.fn(),
+                getSectionFractions: vi.fn(() => []),
+                getMediaOverlay: vi.fn(() => null),
+                startMediaOverlay: vi.fn(async () => undefined),
+            };
+            const hookResult = {
+                containerRef: { current: null },
+                isLoading: false,
+                isInitialized: false,
+                error: null,
+                open: vi.fn(async () => undefined),
+                close: vi.fn(),
+                next: vi.fn(async () => undefined),
+                prev: vi.fn(async () => undefined),
+                goTo: vi.fn(async () => undefined),
+                goToAnnotation: vi.fn(async () => undefined),
+                goToInkAnnotation: vi.fn(async () => undefined),
+                goToFraction: vi.fn(),
+                goBack: vi.fn(),
+                goForward: vi.fn(),
+                panBy: vi.fn(),
+                canGoBack: false,
+                canGoForward: false,
+                search: vi.fn(),
+                clearSearch: vi.fn(),
+                getEngine: () => engine,
+                setLayout: vi.fn(),
+                setFlow: vi.fn(),
+                setZoom: vi.fn(),
+                setMargins: vi.fn(),
+                applyTheme: vi.fn(),
+                addHighlight: vi.fn(),
+                addAnnotation: vi.fn(),
+                removeHighlight: vi.fn(),
+                addInkAnnotation: vi.fn(async () => undefined),
+                removeInkAnnotation: vi.fn(async () => undefined),
+                updateInkAnnotation: vi.fn(async () => undefined),
+                loadAnnotations: vi.fn(async () => undefined),
+                clearSelection: vi.fn(),
+                getSelection: vi.fn(() => null),
+                getVisibleTextForTts: vi.fn(() => null),
+                getAllSectionsForAudio: vi.fn(async () => []),
+                getNextPageTextForTts: vi.fn(() => null),
+            };
+            hookMocks.useDocumentReader.mockReset();
+            hookMocks.useDocumentReader.mockImplementation(() => hookResult);
+            let clampMode: "clamp" | "reject" = "clamp";
+            const onZoomGestureChange = vi.fn((zoom: number) => {
+                if (clampMode === "clamp") {
+                    const clamped = Math.max(100, Math.min(200, Math.round(zoom)));
+                    paginator.setAttribute("view-scale", String(clamped / 100));
+                }
+            });
+            const settings = {
+                ...useSettingsStore.getState().settings.readerSettings,
+                flow: "scroll" as const,
+                zoom: 150,
+            };
+            act(() => {
+                root?.render(
+                    <ReaderViewport
+                        file={null}
+                        settings={settings}
+                        onZoomGestureChange={onZoomGestureChange}
+                    />,
+                );
+            });
+            const container = host!.querySelector(".reader-viewport") as HTMLElement;
+            const frames = installFrameQueue();
+            const stageSignal = vi.fn();
+            window.addEventListener("theorem-reader-stage-transform", stageSignal);
+            try {
+                act(() => {
+                    dispatchTouch(container, "touchstart", [touch(100, 100), touch(200, 100)]);
+                    dispatchTouch(container, "touchmove", [touch(130, 100), touch(170, 100)]);
+                });
+                expect(stageSignal).toHaveBeenCalledTimes(1);
+                expect(paginatorStarts).toHaveLength(0);
+                act(() => { frames.step(); });
+                expect(engine.setZoomFocalPoint).toHaveBeenCalledWith(150, 100, 0.6, true);
+                expect(onZoomGestureChange).toHaveBeenCalledWith(60, { x: 150, y: 100 });
+                // Outer gesture already signaled; the clamped result (100%)
+                // differs from the requested 60% and must not signal again.
+                expect(paginator.viewScale).toBe(1);
+                expect(paginatorStarts).toHaveLength(0);
+                expect(stageSignal).toHaveBeenCalledTimes(1);
+                act(() => { dispatchTouch(container, "touchend", [], []); });
+
+                // A fully rejected zoom must clear the armed focal so a later
+                // settings zoom still announces its own transform start.
+                clampMode = "reject";
+                engine.setZoomFocalPoint.mockClear();
+                engine.clearZoomFocalPoint.mockClear();
+                stageSignal.mockClear();
+                act(() => {
+                    dispatchTouch(container, "touchstart", [touch(100, 100), touch(200, 100)]);
+                    dispatchTouch(container, "touchmove", [touch(130, 100), touch(170, 100)]);
+                });
+                act(() => { frames.step(); });
+                expect(engine.setZoomFocalPoint).toHaveBeenCalledWith(150, 100, 0.6, true);
+                expect(engine.clearZoomFocalPoint).toHaveBeenCalled();
+                act(() => { dispatchTouch(container, "touchend", [], []); });
+                paginator.setAttribute("view-scale", "1.5");
+                expect(paginatorStarts).toHaveLength(1);
+            } finally {
+                window.removeEventListener("theorem-reader-stage-transform", stageSignal);
+            }
+        } finally {
+            if (root) act(() => root?.unmount());
+            host?.remove();
+            if (paginator) destroyPaginator(paginator);
         }
     });
 

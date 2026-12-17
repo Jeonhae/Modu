@@ -518,14 +518,31 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
                 if (pendingZoom !== 100) {
                     previousNonDefaultZoomRef.current = pendingZoom;
                 }
+                const engine = getEngine();
+                const scaleBefore = typeof engine?.getViewScale === "function"
+                    ? engine.getViewScale()
+                    : null;
                 if (focalPoint) {
                     if (Math.round(currentZoomRef.current) === pendingZoom) {
-                        getEngine()?.clearZoomFocalPoint?.();
+                        engine?.clearZoomFocalPoint?.();
                     } else {
-                        getEngine()?.setZoomFocalPoint?.(focalPoint.x, focalPoint.y, pendingZoom / 100);
+                        engine?.setZoomFocalPoint?.(
+                            focalPoint.x,
+                            focalPoint.y,
+                            pendingZoom / 100,
+                            true,
+                        );
                     }
                 }
                 onZoomGestureChange?.(pendingZoom, focalPoint ?? undefined);
+                if (focalPoint && scaleBefore !== null) {
+                    const scaleAfter = typeof engine?.getViewScale === "function"
+                        ? engine.getViewScale()
+                        : scaleBefore;
+                    // A rejected/clamped-to-current zoom leaves the armed focal
+                    // stale; clear it so a later settings zoom still signals.
+                    if (scaleAfter === scaleBefore) engine?.clearZoomFocalPoint?.();
+                }
             });
             pinchAnimationFrameRef.current = frameId;
         };
