@@ -639,3 +639,35 @@ Android. Also still unverified: the post-patch Windows Tauri WebView2 and Linux 
 performance baselines; only the Windows Edge 138 browser-mode pre-patch baseline exists
 above. Release must not proceed until Linux E2E and Android verification are completed
 on the final release commit.
+
+### Re-review fix verification — 2026-12-17 (Windows host)
+
+Fix commit `fb8f62279c6e69368d6820d54d9ccc1e341a3c2c` (parent
+`d9b9e25ca948e34f4955a1215bfcdf491d077712`) addresses the final re-review findings:
+initial non-100% Scroll open resets paged stage pan even when `view-scale` arrives before
+`flow` (and engine open applies flow before view-scale), pending reading-axis scroll
+relocation flushes before zoom focal correction, clamped outer pinch results keep one
+`stage-transform-start` per gesture, `stageMetrics` stays finite for huge finite scales,
+and the paginator em-dash comment/patch is restored as clean UTF-8.
+
+Verified on this Windows host. The full Vitest run executed on the same behavioral code
+before the final comment-only paginator comment edit and patch refresh; the targeted
+104-test run executed after that edit and passed.
+
+| Gate | Command | Result |
+|---|---|---|
+| Targeted Vitest | `pnpm test tests/foliate-paginator-view-scale.test.ts tests/reflow-gesture-runtime.test.tsx tests/reader-effective-typography.test.ts` | 3 files, 104 tests passed |
+| Typecheck | `pnpm typecheck` | passed |
+| Design rules | `pnpm check:design` | `[check-design] ok` |
+| Vitest | `pnpm test` | 267 test files passed, **2600 tests passed** (120.72 s; expected jsdom `HTMLCanvasElement.getContext()` notices only; `tests/library-virtualization.test.ts` timing rerun alone passed 37/37) |
+| Build | `pnpm build` | passed typecheck, Vite build, pdf.js asset check (10 assets) and startup budget: **654 kB startup JS (budget 700 kB)**; `reader` chunk 407.24 kB (109.29 kB gzip) |
+| Foliate runtime | `D:\Program Files\Git\bin\bash.exe scripts/sync-foliate-js.sh --check` | `foliate-js runtime matches submodule + patches` |
+| Whitespace | `git diff --check` / `git show --check` | clean; patch has no trailing whitespace |
+
+Rust gates (`cargo fmt --check`, clippy, workspace tests) were not rerun for this
+re-review because no Rust files changed; their last recorded results remain the earlier
+650b2ab8 verification above. Linux WebKitGTK E2E (including
+`e2e/specs/reflow-ink-scaling.test.mjs`) and Android device/emulator verification remain
+**NOT EXECUTED / NOT VERIFIED release blockers**; Windows Tauri WebView2/Linux WebKitGTK
+performance baselines also remain unestablished. Release stays blocked until those run
+on the final release commit.
