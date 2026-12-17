@@ -281,7 +281,7 @@ function AndroidEnginePicker() {
     return (
         <Section
             title="Text-to-Speech Engine"
-            description="Neural voice on Android comes from a companion TTS engine app you install once — Theorem then reads through it."
+            description="Neural voice on Android comes from a companion TTS engine app you install once — Modu then reads through it."
         >
             <SettingRow
                 label="Voice engine"

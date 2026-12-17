@@ -624,7 +624,7 @@ export class View extends HTMLElement {
                                             text,
                                             html,
                                             href,
-                                            title: a.getAttribute('title') || a.textContent?.trim() || 'Theorem Lens',
+                                            title: a.getAttribute('title') || a.textContent?.trim() || 'Modu Lens',
                                             rect: {
                                                 top: offsetTop + rect.top * scale,
                                                 left: offsetLeft + rect.left * scale,

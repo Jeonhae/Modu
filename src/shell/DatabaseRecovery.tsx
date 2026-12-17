@@ -40,7 +40,7 @@ export default function DatabaseRecovery({ health }: { health: DbHealth }) {
         setStatus(label);
         try {
             await task();
-            setStatus("Restored. Starting Theorem");
+            setStatus("Restored. Starting Modu");
             reloadApp();
         } catch (e) {
             setBusy(false);
@@ -78,11 +78,11 @@ export default function DatabaseRecovery({ health }: { health: DbHealth }) {
             <div className="w-full max-w-[32rem] space-y-6 border border-[var(--color-border)] bg-[var(--color-surface)] p-6">
                 <div className="space-y-2">
                     <h1 className="font-sans text-[16px] text-[color:var(--color-text-primary)]">
-                        {corrupt ? "Your library database is damaged" : "Theorem could not update your library"}
+                        {corrupt ? "Your library database is damaged" : "Modu could not update your library"}
                     </h1>
                     <p className="font-sans text-[12px] text-[color:var(--color-text-secondary)]">
                         {corrupt
-                            ? "Theorem stopped before changing anything. Put back a recent copy, or restore a backup file."
+                            ? "Modu stopped before changing anything. Put back a recent copy, or restore a backup file."
                             : "Updating the library database to this version failed. Your data was not deleted. Put back the copy made before the update, restore a backup file, or continue."}
                     </p>
                     {health.message && (
@@ -105,7 +105,7 @@ export default function DatabaseRecovery({ health }: { health: DbHealth }) {
                             >
                                 Restore the copy from {formatSnapshotDate(snapshot)}
                                 <span className="block text-[11px] text-[color:var(--color-text-muted)]">
-                                    Theorem {snapshot.appVersion} · {formatFileSize(snapshot.size)}
+                                    Modu {snapshot.appVersion} · {formatFileSize(snapshot.size)}
                                 </span>
                             </button>
                         ))}

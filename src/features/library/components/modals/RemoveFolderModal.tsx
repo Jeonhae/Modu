@@ -49,7 +49,7 @@ export function RemoveFolderModal({
                             onChange={(e) => setDeleteBooks(e.target.checked)}
                             className="border-[var(--color-border)] text-[color:var(--color-accent)]"
                         />
-                        <span>Also remove {folderToRemove.count} {folderToRemove.count === 1 ? "book" : "books"} from Theorem library</span>
+                        <span>Also remove {folderToRemove.count} {folderToRemove.count === 1 ? "book" : "books"} from Modu library</span>
                     </label>
                 )}
             </ModalBody>
