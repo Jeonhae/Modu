@@ -15,7 +15,7 @@ import { isMobile, isTauri } from "../core/lib/env";
 import { useUIStore } from "../core/store";
 import { getPairedDevices } from "../core/lib/device-sync";
 import { getSearchPlaceholder, hasSearchDomain, resolveSearchDomain } from "../core/lib/search/domain";
-import { TheoremLogo } from "./TheoremLogo";
+import { ModuLogo } from "./ModuLogo";
 import { MomoIcon } from "../ui/MomoIcon";
 import { useSupportPrompt } from "../core/lib/support-prompt";
 import { openDeviceSyncSettings } from "../core/lib/settings-navigation";
@@ -264,7 +264,7 @@ export const AppTitlebar = memo(function AppTitlebar({
                         aria-label="Go to Library"
                     >
                         <div>
-                            <TheoremLogo size={24} />
+                            <ModuLogo size={24} />
                         </div>
                     </button>
 

@@ -2,7 +2,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { Button } from "../../ui/Button";
 import { IconButton } from "../../ui/IconButton";
 import { cn } from "../../core/lib/utils";
-import { TheoremLogo } from "../../shell/TheoremLogo";
+import { ModuLogo } from "../../shell/ModuLogo";
 
 interface OnboardingFrameProps {
     label: string;
@@ -26,7 +26,7 @@ export function OnboardingFrame({ label, title, step, total, visual, children, a
     return <div className="fixed inset-0 z-[var(--z-modal)] flex flex-col bg-[var(--color-background)] px-5 pt-[calc(var(--safe-area-top)+1rem)] pb-[calc(var(--safe-area-bottom)+1.25rem)] sm:px-10">
         <header className="mx-auto w-full max-w-[var(--container-width-lg)] shrink-0">
             <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-3 text-lg text-[color:var(--color-text-primary)]"><TheoremLogo size={28} /><span>Theorem</span></div>
+                <div className="flex items-center gap-3 text-lg text-[color:var(--color-text-primary)]"><ModuLogo size={28} /><span>Modu · 墨读</span></div>
                 <Button variant="ghost" className={cn("h-11",skipHidden && "invisible")} onClick={onSkip} disabled={busy} tabIndex={skipHidden ? -1 : undefined} aria-hidden={skipHidden || undefined}>{skipLabel}</Button>
             </div>
             <div aria-label={`${label} progress`} className="mt-5 flex items-center gap-2">

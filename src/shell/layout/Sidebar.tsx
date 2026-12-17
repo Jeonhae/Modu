@@ -5,7 +5,7 @@ import { cn } from "../../core/lib/utils";
 import { useUIStore } from "../../core/store";
 import { useSettingsStore } from "../../core/store";
 import type { AppRoute } from "../../core/types";
-import { TheoremLogo } from "../TheoremLogo";
+import { ModuLogo } from "../ModuLogo";
 import { MomoIcon } from "../../ui/MomoIcon";
 import { useSupportPrompt } from "../../core/lib/support-prompt";
 import { isNavItemActive } from "./nav-items";
@@ -63,7 +63,7 @@ export const Sidebar = memo(function Sidebar() {
             className="relative z-30 flex h-full w-[var(--layout-sidebar-width)] shrink-0 flex-col border-r border-[var(--color-border)] bg-[var(--color-background)]"
         >
             <div className="flex h-[var(--layout-sidebar-header-height)] items-center justify-center border-b border-[var(--color-border)]">
-                <TheoremLogo size={24} className="shrink-0" />
+                <ModuLogo size={24} className="shrink-0" />
             </div>
             <nav aria-label="Main navigation" className="flex flex-1 flex-col min-h-0">
                 {destinations.map((item) =>

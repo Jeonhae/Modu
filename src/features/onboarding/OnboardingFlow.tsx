@@ -11,7 +11,7 @@ import { Button } from "../../ui/Button";
 import { IconButton } from "../../ui/IconButton";
 import { OnboardingFrame } from "./OnboardingFrame";
 import { isTauriDesktop } from "../../core/lib/env";
-import { TheoremLogo } from "../../shell/TheoremLogo";
+import { ModuLogo } from "../../shell/ModuLogo";
 
 interface OnboardingFlowProps {
     onComplete: () => void;
@@ -240,7 +240,7 @@ function VaultIllustration() {
 function WelcomeIllustration() {
     return (
         <div className="flex items-center justify-center">
-            <TheoremLogo size={96} />
+            <ModuLogo size={96} />
         </div>
     );
 }
@@ -260,8 +260,8 @@ const canExportMarkdown = isTauriDesktop();
 const steps: OnboardingStep[] = [
     {
         id: "welcome",
-        icon: <TheoremLogo size={20} />,
-        title: "Welcome to Theorem",
+        icon: <ModuLogo size={20} />,
+        title: "Welcome to Modu",
         subtitle: "Own your reading data. Forever.",
         description:
             "A free, local-first reading app. No cloud account. No subscription. Your books, highlights, and notes stay on your device.",

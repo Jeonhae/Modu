@@ -15,7 +15,7 @@ runs:
     - shell: bash
       run: pnpm build
     - shell: bash
-      run: pnpm tauri icon public/favicon.svg
+      run: pnpm tauri icon src-tauri/app-icon.png
     - uses: actions/upload-artifact@v7
       with:
         name: release-frontend

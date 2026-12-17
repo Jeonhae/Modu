@@ -93,12 +93,12 @@ describe("ShareCard Component", () => {
         expect(host?.textContent).not.toContain("CURRENT");
 
         // Footer
-        expect(host?.textContent).toContain("Theorem");
-        expect(host?.textContent).not.toContain("Theorem Reader");
-        expect(host?.textContent).toContain("theorem.fundaments.work");
+        expect(host?.textContent).toContain("Modu");
+        expect(host?.textContent).not.toContain("Modu Reader");
+        expect(host?.textContent).toContain("github.com/Jeonhae/Modu");
     });
 
-    it("renders accurately in Square format with high-contrast Sepia theme and TheoremLogo", async () => {
+    it("renders accurately in Square format with high-contrast Sepia theme and ModuLogo", async () => {
         await act(async () => {
             root!.render(
                 <ShareCard
@@ -119,14 +119,13 @@ describe("ShareCard Component", () => {
         expect(host?.textContent).not.toContain("Reading Report");
         expect(host?.textContent).toContain("60h 53m");
         expect(host?.textContent).toContain("A Mind at Play");
-        expect(host?.textContent).toContain("Theorem");
-        expect(host?.textContent).not.toContain("Theorem Reader");
+        expect(host?.textContent).toContain("Modu");
+        expect(host?.textContent).not.toContain("Modu Reader");
 
-        // Asserts TheoremLogo SVG is rendered in footer
-        const svgs = host?.querySelectorAll("svg");
-        expect(svgs?.length).toBeGreaterThanOrEqual(1);
-        const logoSvg = Array.from(svgs || []).find((s) => s.getAttribute("viewBox") === "0 0 24 24");
-        expect(logoSvg).toBeDefined();
+        // Asserts ModuLogo image is rendered in footer
+        const logo = host?.querySelector('img[alt="Modu"]');
+        expect(logo).not.toBeNull();
+        expect(logo?.getAttribute("src")).toBeTruthy();
     });
 
     it("uses dark obsidian background for tinted theme to ensure high contrast", async () => {
@@ -149,7 +148,7 @@ describe("ShareCard Component", () => {
         expect(card.style.background).toBe("rgb(13, 20, 14)"); // #0d140e in rgb
     });
 
-    it("renders TheoremLogo and Theorem Reader in annotation card footer", async () => {
+    it("renders ModuLogo and Modu Reader in annotation card footer", async () => {
         await act(async () => {
             root!.render(
                 <ShareCard
@@ -177,11 +176,11 @@ describe("ShareCard Component", () => {
         expect(host?.textContent).toContain("The essence of information is surprise.");
         expect(host?.textContent).toContain("The Information");
         expect(host?.textContent).toContain("James Gleick");
-        expect(host?.textContent).toContain("Theorem Reader");
+        expect(host?.textContent).toContain("Modu Reader");
 
-        const svgs = host?.querySelectorAll("svg");
-        const logoSvg = Array.from(svgs || []).find((s) => s.getAttribute("viewBox") === "0 0 24 24");
-        expect(logoSvg).toBeDefined();
+        const logo = host?.querySelector('img[alt="Modu"]');
+        expect(logo).not.toBeNull();
+        expect(logo?.getAttribute("src")).toBeTruthy();
     });
 
     it("renders top 3 recently read books with sharp geometric styling", async () => {

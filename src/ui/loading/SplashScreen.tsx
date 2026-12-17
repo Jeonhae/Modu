@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { cn } from "../../core/lib/utils";
+import moduIcon from "../../../src-tauri/app-icon.png";
 
 export interface SplashScreenProps {
     isReady?: boolean;
@@ -7,7 +8,7 @@ export interface SplashScreenProps {
     message?: string;
 }
 
-export function SplashScreen({ isReady = false, onFinish, message = "Loading Theorem…" }: SplashScreenProps) {
+export function SplashScreen({ isReady = false, onFinish, message = "Loading Modu…" }: SplashScreenProps) {
     const [visible, setVisible] = useState(true);
     const [fadeOut, setFadeOut] = useState(false);
 
@@ -31,24 +32,17 @@ export function SplashScreen({ isReady = false, onFinish, message = "Loading The
                 "transition-opacity duration-300 ease-out",
                 fadeOut ? "opacity-0 pointer-events-none" : "opacity-100"
             )}
-            aria-label="Theorem Splash Screen"
+            aria-label="Modu Splash Screen"
         >
             <div className="flex flex-col items-center gap-6 px-6 text-center animate-fade-in">
-                {/* Theorem Q.E.D. Emblem */}
                 <div className="relative flex h-20 w-20 items-center justify-center bg-[var(--color-surface)] border border-[var(--color-border)]">
-                    <svg viewBox="0 0 512 512" className="h-11 w-11 text-[color:var(--color-text-primary)]" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
-                        <path
-                            transform="translate(128, 128) scale(10.666)"
-                            d="M 4 4 H 20 V 8 L 14 8 V 16 H 18 V 20 H 14 L 10 20 V 8 L 4 8 V 4 Z M 10 16 H 14 V 20 H 10 V 16 Z"
-                            fillRule="evenodd"
-                        />
-                    </svg>
+                    <img src={moduIcon} alt="Modu" className="h-14 w-14" draggable={false} />
                 </div>
 
                 {/* Typography */}
                 <div className="flex flex-col items-center gap-1.5">
                     <h1 className="font-sans text-xl font-light text-[color:var(--color-text-primary)]">
-                        Theorem
+                        Modu · 墨读
                     </h1>
                     <p className="text-[11px] text-[color:var(--color-text-secondary)]">
                         Local-First Knowledge & Reader

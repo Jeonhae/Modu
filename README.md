@@ -1,6 +1,6 @@
 
 <p align="center">
-  <img src="./theorem.svg" alt="Theorem logo" width="96">
+  <img src="./src-tauri/icons/128x128.png" alt="Modu logo" width="96">
 </p>
 
 <h1 align="center">Theorem</h1>

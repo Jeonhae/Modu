@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import type { Annotation } from "../../core/types";
 import { getShareCardThemePalette } from "../../core/lib/design-tokens";
 import { useSettingsStore } from "../../core/store";
-import { TheoremLogo } from "../../shell/TheoremLogo";
+import { ModuLogo } from "../../shell/ModuLogo";
 import { TheoremBookCover } from "../../ui/TheoremBookCover";
 
 export interface BookInfo {
@@ -184,10 +184,10 @@ export function ShareCard({ kind, annotation, book, statsData, format, theme, sh
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                     <div style={{ color: colors.accent, display: "flex", alignItems: "center" }}>
-                        <TheoremLogo size={isStory ? 36 : 30} />
+                        <ModuLogo size={isStory ? 36 : 30} />
                     </div>
                     <span style={{ fontSize: isStory ? 24 : 20, fontWeight: 700, color: colors.fg, letterSpacing: "-0.01em" }}>
-                        Theorem Reader
+                        Modu Reader
                     </span>
                 </div>
             </div>
@@ -498,7 +498,7 @@ export function ShareCard({ kind, annotation, book, statsData, format, theme, sh
             }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
                     <div style={{ color: colors.accent, display: "flex", alignItems: "center" }}>
-                        <TheoremLogo size={isStory ? 40 : 30} />
+                        <ModuLogo size={isStory ? 40 : 30} />
                     </div>
                     <span style={{
                         fontSize: isStory ? 24 : 19,
@@ -506,11 +506,11 @@ export function ShareCard({ kind, annotation, book, statsData, format, theme, sh
                         color: colors.fg,
                         letterSpacing: "-0.01em",
                     }}>
-                        Theorem
+                        Modu
                     </span>
                 </div>
                 <span style={{ fontSize: isStory ? 18 : 14, color: colors.subtext, fontWeight: 500 }}>
-                    theorem.fundaments.work
+                    github.com/Jeonhae/Modu
                 </span>
             </div>
         </div>
