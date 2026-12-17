@@ -129,6 +129,7 @@ The standard every change is held to, whether a person or an agent writes it.
 
 **Parallel and agent work**
 - One git worktree per agent or task, each with its own `CARGO_TARGET_DIR`. A shared target dir has linked stale crates into another checkout's build.
+- Native harness worktrees (for example OpenCode's worktree tool) are host-owned: after a maintainer-approved local merge, remove the harness worktree with its native removal tool (force only after confirming it has no uncommitted source changes) and delete the merged local branch with `git branch -d <branch>`. Do not leave merged task branches for the user to clean up; preserve the worktree and branch for PR/keep-as-is choices, and require typed discard confirmation before deleting unmerged work.
 - Cap heavy builds and tests so several can run at once without exhausting memory.
 - Never `pkill -f` by pattern: stop only the PIDs you started.
 - Never overlap gate scripts in one worktree. A normal Cargo build/test can replace
