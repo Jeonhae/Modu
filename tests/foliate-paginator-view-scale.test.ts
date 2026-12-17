@@ -2585,6 +2585,18 @@ describe("Foliate paginator geometric view scale", () => {
             container.scrollTop = 300;
             container.dispatchEvent(new Event("scroll"));
             await waitDebounce();
+            // Let the engine's coalesced post-relocate settings frames finish
+            // before capturing the settled location baseline.
+            const waitFrames = (count: number) => new Promise<void>((resolve) => {
+                let remaining = count;
+                const step = () => requestAnimationFrame(() => {
+                    remaining -= 1;
+                    if (remaining <= 0) resolve();
+                    else step();
+                });
+                step();
+            });
+            await waitFrames(3);
             const settledCount = onLocationChange.mock.calls.length;
             const settledLocation = (engine as any).currentLocation;
             expect(settledCount).toBeGreaterThan(0);

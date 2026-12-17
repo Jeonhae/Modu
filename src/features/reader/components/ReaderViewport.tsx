@@ -475,6 +475,18 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         };
         let pendingPinchFocal: { x: number; y: number } | null = null;
         let pinchGeneration = 0;
+        let pinchStageNotified = false;
+        const notifyStageTransformStart = () => {
+            container.dispatchEvent(new CustomEvent("stage-transform-start", {
+                bubbles: true,
+                composed: true,
+            }));
+        };
+        const notifyPinchStageStart = () => {
+            if (pinchStageNotified) return;
+            pinchStageNotified = true;
+            notifyStageTransformStart();
+        };
         const cancelPendingPinchZoom = () => {
             pinchGeneration += 1;
             if (pinchAnimationFrameRef.current !== null) {
@@ -507,7 +519,11 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
                     previousNonDefaultZoomRef.current = pendingZoom;
                 }
                 if (focalPoint) {
-                    getEngine()?.setZoomFocalPoint?.(focalPoint.x, focalPoint.y);
+                    if (Math.round(currentZoomRef.current) === pendingZoom) {
+                        getEngine()?.clearZoomFocalPoint?.();
+                    } else {
+                        getEngine()?.setZoomFocalPoint?.(focalPoint.x, focalPoint.y, pendingZoom / 100);
+                    }
                 }
                 onZoomGestureChange?.(pendingZoom, focalPoint ?? undefined);
             });
@@ -521,6 +537,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
                 suppressSwipeRef.current = true;
                 pinchStartDistanceRef.current = getTouchDistance(e.touches[0], e.touches[1]);
                 pinchStartZoomRef.current = currentZoomRef.current;
+                notifyPinchStageStart();
                 return;
             }
 
@@ -543,6 +560,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
                 pinchActiveRef.current = true;
                 pinchStartDistanceRef.current = getTouchDistance(e.touches[0], e.touches[1]);
                 pinchStartZoomRef.current = currentZoomRef.current;
+                notifyPinchStageStart();
             }
 
             const currentDistance = getTouchDistance(e.touches[0], e.touches[1]);
@@ -567,6 +585,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
             if (pinchActiveRef.current) {
                 if (e.touches.length < 2) {
                     pinchActiveRef.current = false;
+                    pinchStageNotified = false;
                     pinchStartDistanceRef.current = 0;
                     pinchStartZoomRef.current = currentZoomRef.current;
                     if (e.touches.length === 0) {
@@ -606,6 +625,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
                         const targetZoom = currentZoomRef.current === 100
                             ? previousNonDefaultZoomRef.current || 130
                             : 100;
+                        notifyStageTransformStart();
                         emitZoom(targetZoom, toFocalPoint(touchEndX, touchEndY));
                         suppressSwipeRef.current = true;
                         lastTapRef.current = null;
@@ -650,6 +670,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         const handleTouchCancel = (e: TouchEvent) => {
             if (isReaderHostTarget(e.target)) return;
             pinchActiveRef.current = false;
+            pinchStageNotified = false;
             pinchStartDistanceRef.current = 0;
             suppressSwipeRef.current = false;
             lastTapRef.current = null;
@@ -681,6 +702,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         return () => {
             cancelPendingPinchZoom();
             pinchActiveRef.current = false;
+            pinchStageNotified = false;
             pinchStartDistanceRef.current = 0;
             suppressSwipeRef.current = false;
             for (const target of listenerTargets) {

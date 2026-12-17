@@ -2,7 +2,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 const debounce = (f, wait, immediate) => {
     let timeout
-    return (...args) => {
+    const debounced = (...args) => {
         const later = () => {
             timeout = null
             if (!immediate) f(...args)
@@ -12,6 +12,11 @@ const debounce = (f, wait, immediate) => {
         timeout = setTimeout(later, wait)
         if (callNow) f(...args)
     }
+    debounced.cancel = () => {
+        if (timeout) clearTimeout(timeout)
+        timeout = null
+    }
+    return debounced
 }
 
 const lerp = (min, max, x) => x * (max - min) + min
@@ -531,6 +536,88 @@ export class Paginator extends HTMLElement {
     #panY = 0
     #wheelDoc = null
     #wheelBound = e => this.#onWheel(e)
+    #scrollBound = () => this.dispatchEvent(new Event('scroll'))
+    #scrollRelocateBound = debounce(() => {
+        if (!this.scrolled) return
+        const container = this.#container
+        if (!container) return
+        const readingOffset = finiteNumber(container[this.scrollProp], 0)
+        const last = this.#lastReadingScroll
+        // Cross-axis pan and zoom focal scroll corrections never change the
+        // reading-axis offset; only reading-axis movement may relocate.
+        if (last !== null && Math.abs(readingOffset - last) <= 0.5) return
+        this.#lastReadingScroll = readingOffset
+        this.#afterScroll('scroll')
+    }, 250)
+    #loadAttachBound = ({ detail }) => {
+        const doc = detail?.doc
+        if (!doc) return
+        this.#attachGestureDoc(doc)
+        this.#attachWheelDoc(doc)
+    }
+    #relocateSelectionBound = ({ detail }) => {
+        if (detail.reason === 'selection') setSelectionTo(this.#anchor, 0)
+        else if (detail.reason === 'navigation') {
+            if (this.#anchor === 1) setSelectionTo(detail.range, 1)
+            else if (typeof this.#anchor === 'number')
+                setSelectionTo(detail.range, -1)
+            else setSelectionTo(this.#anchor, -1)
+        }
+    }
+    #loadSelectionBound = ({ detail }) => {
+        const doc = detail?.doc
+        if (!doc) return
+        this.#attachSelectionDoc(doc)
+    }
+    #bookTransformTarget = null
+    #bookTransformBound = ({ detail }) => {
+        if (detail.type !== 'text/css') return
+        const w = innerWidth
+        const h = innerHeight
+        detail.data = Promise.resolve(detail.data).then(async data => {
+            if (data == null) return data
+            let str = data
+            if (typeof str !== 'string') {
+                if (typeof str?.text === 'function') {
+                    try {
+                        str = await str.text()
+                    } catch {
+                        return data
+                    }
+                } else if (ArrayBuffer.isView(str)) {
+                    try {
+                        str = new TextDecoder().decode(str)
+                    } catch {
+                        return data
+                    }
+                } else if (str instanceof ArrayBuffer || Object.prototype.toString.call(str) === '[object ArrayBuffer]') {
+                    try {
+                        str = new TextDecoder().decode(new Uint8Array(str))
+                    } catch {
+                        return data
+                    }
+                } else {
+                    return data
+                }
+            }
+            if (typeof str !== 'string') return data
+            return str
+                // some books use the -epub- prefix for writing-mode
+                .replace(/(?<=[{\s;])-epub-/gi, '')
+                // replace vw/vh with px
+                .replace(/(\d*\.?\d+)vw/gi, (_, d) => parseFloat(d) * w / 100 + 'px')
+                .replace(/(\d*\.?\d+)vh/gi, (_, d) => parseFloat(d) * h / 100 + 'px')
+                // WebKit column break compatibility
+                .replace(/page-break-(after|before|inside)\s*:/gi, (_, x) =>
+                    `-webkit-column-break-${x}:`)
+                .replace(/break-(after|before|inside)\s*:\s*(avoid-)?page/gi, (_, x, y) =>
+                    `break-${x}: ${y ?? ''}column`)
+        }).catch(e => {
+            console.warn(new Error(`Failed to transform CSS for ${detail.name}`, { cause: e }))
+            return ''
+        })
+    }
+    #panScrollbarCleanups = []
     #gestureDoc = null
     #selectionDoc = null
     #selectionCleanup = null
@@ -729,46 +816,17 @@ export class Paginator extends HTMLElement {
         this.#applyViewScale()
 
         this.#observer.observe(this.#container)
-        this.#container.addEventListener('scroll', () => this.dispatchEvent(new Event('scroll')))
-        this.#container.addEventListener('scroll', debounce(() => {
-            if (!this.scrolled) return
-            const container = this.#container
-            if (!container) return
-            const readingOffset = finiteNumber(container[this.scrollProp], 0)
-            const last = this.#lastReadingScroll
-            // Cross-axis pan and zoom focal scroll corrections never change the
-            // reading-axis offset; only reading-axis movement may relocate.
-            if (last !== null && Math.abs(readingOffset - last) <= 0.5) return
-            this.#lastReadingScroll = readingOffset
-            this.#afterScroll('scroll')
-        }, 250))
+        this.#container.addEventListener('scroll', this.#scrollBound)
+        this.#container.addEventListener('scroll', this.#scrollRelocateBound)
 
         const opts = { passive: false }
         this.addEventListener('touchstart', this.#touchStartBound, opts)
         this.addEventListener('touchmove', this.#touchMoveBound, opts)
         this.addEventListener('touchend', this.#touchEndBound)
         this.addEventListener('touchcancel', this.#touchCancelBound)
-        this.addEventListener('load', ({ detail }) => {
-            const doc = detail?.doc
-            if (!doc) return
-            this.#attachGestureDoc(doc)
-            this.#attachWheelDoc(doc)
-        })
-
-        this.addEventListener('relocate', ({ detail }) => {
-            if (detail.reason === 'selection') setSelectionTo(this.#anchor, 0)
-            else if (detail.reason === 'navigation') {
-                if (this.#anchor === 1) setSelectionTo(detail.range, 1)
-                else if (typeof this.#anchor === 'number')
-                    setSelectionTo(detail.range, -1)
-                else setSelectionTo(this.#anchor, -1)
-            }
-        })
-        this.addEventListener('load', ({ detail }) => {
-            const doc = detail?.doc
-            if (!doc) return
-            this.#attachSelectionDoc(doc)
-        })
+        this.addEventListener('load', this.#loadAttachBound)
+        this.addEventListener('relocate', this.#relocateSelectionBound)
+        this.addEventListener('load', this.#loadSelectionBound)
 
         this.#mediaQueryListener = () => {
             if (!this.#view) return
@@ -807,55 +865,18 @@ export class Paginator extends HTMLElement {
         }
     }
     open(book) {
+        this.#detachBookTransformTarget()
         this.bookDir = book.dir
         this.sections = book.sections
-        book.transformTarget?.addEventListener('data', ({ detail }) => {
-            if (detail.type !== 'text/css') return
-            const w = innerWidth
-            const h = innerHeight
-            detail.data = Promise.resolve(detail.data).then(async data => {
-                if (data == null) return data
-                let str = data
-                if (typeof str !== 'string') {
-                    if (typeof str?.text === 'function') {
-                        try {
-                            str = await str.text()
-                        } catch {
-                            return data
-                        }
-                    } else if (ArrayBuffer.isView(str)) {
-                        try {
-                            str = new TextDecoder().decode(str)
-                        } catch {
-                            return data
-                        }
-                    } else if (str instanceof ArrayBuffer || Object.prototype.toString.call(str) === '[object ArrayBuffer]') {
-                        try {
-                            str = new TextDecoder().decode(new Uint8Array(str))
-                        } catch {
-                            return data
-                        }
-                    } else {
-                        return data
-                    }
-                }
-                if (typeof str !== 'string') return data
-                return str
-                    // some books use the -epub- prefix for writing-mode
-                    .replace(/(?<=[{\s;])-epub-/gi, '')
-                    // replace vw/vh with px
-                    .replace(/(\d*\.?\d+)vw/gi, (_, d) => parseFloat(d) * w / 100 + 'px')
-                    .replace(/(\d*\.?\d+)vh/gi, (_, d) => parseFloat(d) * h / 100 + 'px')
-                    // WebKit column break compatibility
-                    .replace(/page-break-(after|before|inside)\s*:/gi, (_, x) =>
-                        `-webkit-column-break-${x}:`)
-                    .replace(/break-(after|before|inside)\s*:\s*(avoid-)?page/gi, (_, x, y) =>
-                        `break-${x}: ${y ?? ''}column`)
-            }).catch(e => {
-                console.warn(new Error(`Failed to transform CSS for ${detail.name}`, { cause: e }))
-                return ''
-            })
-        })
+        this.#bookTransformTarget = book.transformTarget ?? null
+        this.#bookTransformTarget?.addEventListener('data', this.#bookTransformBound)
+    }
+    #detachBookTransformTarget() {
+        if (!this.#bookTransformTarget) return
+        try {
+            this.#bookTransformTarget.removeEventListener('data', this.#bookTransformBound)
+        } catch { /* ignore detached transform targets */ }
+        this.#bookTransformTarget = null
     }
     #createView() {
         if (this.#view) {
@@ -1147,8 +1168,13 @@ export class Paginator extends HTMLElement {
         const previousScale = finitePositive(this.#viewScale, 1)
         const scaleChanged = scale !== previousScale
         // Gesture zoom requests already announce their transform start (pinch
-        // on first move, double-tap before requesting the zoom change).
-        const gestureZoom = Boolean(this.#pendingFocal) || this.#gesture?.kind === 'pinch'
+        // on first move, double-tap before requesting the zoom change). A
+        // pending focal only counts as a gesture when it is fresh and targets
+        // this scale; stale/clamped focal must not suppress center anchoring
+        // or the next settings-scale transform signal.
+        const pending = this.#pendingFocal
+        const pendingUsable = this.#pendingFocalMatchesScale(pending, scale)
+        const gestureZoom = pendingUsable || this.#gesture?.kind === 'pinch'
         const oldOffsetX = this.#scaleOffsetX
         const oldOffsetY = this.#scaleOffsetY
         const oldPanX = finiteNumber(this.#panX, 0)
@@ -1162,9 +1188,8 @@ export class Paginator extends HTMLElement {
         this.#setRawScaleTransform(scale)
         this.#refreshStageBounds()
         if (scaleChanged && !gestureZoom) this.#notifyStageTransformStart()
-        const pending = this.#pendingFocal
         this.#pendingFocal = null
-        if (pending && scaleChanged) {
+        if (pending && pendingUsable && scaleChanged) {
             this.#applyPendingFocal(pending, scale, oldOffsetX, oldOffsetY)
         } else if (scaleChanged && !gestureZoom) {
             this.#applyCenterFocal(
@@ -1173,6 +1198,13 @@ export class Paginator extends HTMLElement {
             )
         }
         if (this.scrolled && scaleChanged) this.#syncReadingScroll()
+    }
+    #pendingFocalMatchesScale(pending, scale) {
+        if (!pending || !Number.isFinite(pending.x) || !Number.isFinite(pending.y)) return false
+        if (gestureNow() - finiteNumber(pending.time, 0) > PINCH_ZOOM_MAX_AGE_MS) return false
+        const targetScale = finitePositive(pending.targetScale, 0)
+        if (targetScale > 0 && Math.abs(scale - targetScale) > 1e-3) return false
+        return true
     }
     #applyZoomFocalAt(focalX, focalY, oldScale, oldPanX, oldPanY, oldScrollLeft, oldScrollTop,
         oldOffsetX, oldOffsetY, scale) {
@@ -1248,18 +1280,22 @@ export class Paginator extends HTMLElement {
         if (!this.scrolled || !this.#container) return
         this.#lastReadingScroll = finiteNumber(this.#container[this.scrollProp], 0)
     }
-    setZoomFocalPoint(focalX, focalY) {
+    setZoomFocalPoint(focalX, focalY, targetScale = null) {
         if (typeof focalX !== 'number' || !Number.isFinite(focalX)) return
         if (typeof focalY !== 'number' || !Number.isFinite(focalY)) return
+        const nextTargetScale = typeof targetScale === 'number' && Number.isFinite(targetScale) && targetScale > 0
+            ? targetScale
+            : null
         if (this.#pendingFocal) {
             this.#pendingFocal.x = focalX
             this.#pendingFocal.y = focalY
+            if (nextTargetScale !== null) this.#pendingFocal.targetScale = nextTargetScale
             return
         }
         this.#pendingFocal = {
             x: focalX,
             y: focalY,
-            targetScale: null,
+            targetScale: nextTargetScale,
             oldScale: finitePositive(this.#viewScale, 1),
             oldPanX: this.#panX,
             oldPanY: this.#panY,
@@ -1269,6 +1305,9 @@ export class Paginator extends HTMLElement {
             oldOffsetY: this.#scaleOffsetY,
             time: gestureNow(),
         }
+    }
+    clearZoomFocalPoint() {
+        this.#pendingFocal = null
     }
     #clampStagePan() {
         const { maxPanX, maxPanY } = this.stageMetrics
@@ -1562,7 +1601,7 @@ export class Paginator extends HTMLElement {
     #bindPanScrollbar(bar, axis) {
         if (!bar) return
         let drag = null
-        bar.addEventListener('pointerdown', e => {
+        const onPointerDown = e => {
             if (bar.hidden) return
             const metrics = this.stageMetrics
             const geometry = this.#panScrollbarGeometry(axis, metrics)
@@ -1580,8 +1619,8 @@ export class Paginator extends HTMLElement {
             try { bar.setPointerCapture?.(e.pointerId) } catch { /* pointer may be inactive */ }
             e.preventDefault()
             e.stopPropagation()
-        })
-        bar.addEventListener('pointermove', e => {
+        }
+        const onPointerMove = e => {
             if (!drag || e.pointerId !== drag.pointerId || drag.max <= 0) return
             if (bar.hidden) {
                 drag = null
@@ -1594,7 +1633,7 @@ export class Paginator extends HTMLElement {
             const next = drag.start + (delta / drag.track) * drag.max
             if (axis === 'x') this.setStagePan(next, this.#panY)
             else this.setStagePan(this.#panX, next)
-        })
+        }
         const end = e => {
             if (!drag) return
             if (e?.pointerId != null && e.pointerId !== drag.pointerId) return
@@ -1602,9 +1641,19 @@ export class Paginator extends HTMLElement {
             drag = null
             try { bar.releasePointerCapture?.(pointerId) } catch { /* capture may already be lost */ }
         }
+        bar.addEventListener('pointerdown', onPointerDown)
+        bar.addEventListener('pointermove', onPointerMove)
         bar.addEventListener('pointerup', end)
         bar.addEventListener('pointercancel', end)
         bar.addEventListener('lostpointercapture', end)
+        this.#panScrollbarCleanups.push(() => {
+            end()
+            bar.removeEventListener('pointerdown', onPointerDown)
+            bar.removeEventListener('pointermove', onPointerMove)
+            bar.removeEventListener('pointerup', end)
+            bar.removeEventListener('pointercancel', end)
+            bar.removeEventListener('lostpointercapture', end)
+        })
     }
     #onWheel(e) {
         if (this.scrolled || this.#viewScale <= 1 || e.ctrlKey || e.metaKey) return
@@ -2580,7 +2629,7 @@ export class Paginator extends HTMLElement {
         }
         // Resolve the anchor defensively: a stale/unresolvable CFI (e.g. from
         // annotations created before the TTS word-wrapping was removed) must
-        // not throw — fall back to the start of the section instead of leaving
+        // not throw 鈥?fall back to the start of the section instead of leaving
         // the view unpositioned (blank) and rejecting goTo.
         let resolvedAnchor = 0
         try {
@@ -2795,17 +2844,29 @@ export class Paginator extends HTMLElement {
         this.#view?.document?.defaultView?.focus?.()
     }
     destroy() {
-        this.#observer.unobserve(this)
+        this.#observer.disconnect()
         this.#detachGestureDoc()
         this.#detachSelectionDoc()
         this.#detachWheelDoc()
+        this.#detachBookTransformTarget()
         this.#cancelActiveGesture()
         this.#pendingFocal = null
+        this.#scrollRelocateBound.cancel?.()
         this.removeEventListener('touchstart', this.#touchStartBound)
         this.removeEventListener('touchmove', this.#touchMoveBound)
         this.removeEventListener('touchend', this.#touchEndBound)
         this.removeEventListener('touchcancel', this.#touchCancelBound)
+        this.removeEventListener('load', this.#loadAttachBound)
+        this.removeEventListener('relocate', this.#relocateSelectionBound)
+        this.removeEventListener('load', this.#loadSelectionBound)
         this.#container?.removeEventListener('wheel', this.#wheelBound)
+        this.#container?.removeEventListener('scroll', this.#scrollBound)
+        this.#container?.removeEventListener('scroll', this.#scrollRelocateBound)
+        for (const cleanup of this.#panScrollbarCleanups.splice(0)) {
+            try {
+                cleanup()
+            } catch { /* ignore detached scrollbar cleanup */ }
+        }
         this.#view?.destroy?.()
         this.#view = null
         this.sections?.[this.#index]?.unload?.()

@@ -51,6 +51,28 @@ describe("reader view scale", () => {
         expect(computePanBounds(100, 100, Number.NaN, Number.NaN, 1)).toEqual({ maxX: 100, maxY: 100 });
     });
 
+    it("guards scaled footprints and pan bounds against finite multiplication overflow", () => {
+        expect(resolveScaledFootprint(Number.MAX_VALUE, Number.MAX_VALUE, 1.5)).toEqual({
+            width: Number.MAX_VALUE,
+            height: Number.MAX_VALUE,
+        });
+        expect(resolveScaledFootprint(Number.MAX_VALUE, 10, 1)).toEqual({
+            width: Number.MAX_VALUE,
+            height: 10,
+        });
+        const bounds = computePanBounds(
+            Number.MAX_VALUE,
+            Number.MAX_VALUE,
+            500,
+            400,
+            1.5,
+        );
+        expect(bounds.maxX).toBe(Number.MAX_VALUE);
+        expect(bounds.maxY).toBe(Number.MAX_VALUE);
+        expect(Number.isFinite(bounds.maxX)).toBe(true);
+        expect(Number.isFinite(bounds.maxY)).toBe(true);
+    });
+
     it("clamps pan offsets to valid finite bounds", () => {
         expect(clampPanOffset(-10, 100)).toBe(0);
         expect(clampPanOffset(50, 100)).toBe(50);

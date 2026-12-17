@@ -52,6 +52,11 @@ export interface ScaledFootprint {
     height: number;
 }
 
+function scaledFiniteNonNegative(base: number, scale: number): number {
+    const scaled = base * scale;
+    return Number.isFinite(scaled) ? scaled : Number.MAX_VALUE;
+}
+
 export function resolveScaledFootprint(
     baseWidth: number | null | undefined,
     baseHeight: number | null | undefined,
@@ -59,8 +64,8 @@ export function resolveScaledFootprint(
 ): ScaledFootprint {
     const normalized = normalizeViewScale(scale);
     return {
-        width: finiteNonNegative(baseWidth, 0) * normalized,
-        height: finiteNonNegative(baseHeight, 0) * normalized,
+        width: scaledFiniteNonNegative(finiteNonNegative(baseWidth, 0), normalized),
+        height: scaledFiniteNonNegative(finiteNonNegative(baseHeight, 0), normalized),
     };
 }
 
@@ -72,9 +77,11 @@ export function computePanBounds(
     scale: number | null | undefined,
 ): { maxX: number; maxY: number } {
     const footprint = resolveScaledFootprint(baseWidth, baseHeight, scale);
+    const maxX = footprint.width - finiteNonNegative(viewportWidth, 0);
+    const maxY = footprint.height - finiteNonNegative(viewportHeight, 0);
     return {
-        maxX: Math.max(0, footprint.width - finiteNonNegative(viewportWidth, 0)),
-        maxY: Math.max(0, footprint.height - finiteNonNegative(viewportHeight, 0)),
+        maxX: Number.isFinite(maxX) ? Math.max(0, maxX) : Number.MAX_VALUE,
+        maxY: Number.isFinite(maxY) ? Math.max(0, maxY) : Number.MAX_VALUE,
     };
 }
 

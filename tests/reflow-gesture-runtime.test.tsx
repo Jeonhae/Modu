@@ -996,6 +996,138 @@ describe("reflow paginator gesture runtime", () => {
         }
     });
 
+    it("clears stale clamped focal on the next non-gesture settings scale and centers instead", async () => {
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame } = await loadSection(paginator, 0);
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 3000, 900);
+            paginator.resetStagePan();
+            const starts: Event[] = [];
+            paginator.addEventListener("stage-transform-start", (e: Event) => starts.push(e));
+
+            // A target-aware focal applies when the requested scale arrives; a
+            // later engine forward without a target keeps the armed target.
+            paginator.setZoomFocalPoint(150, 100, 1.5);
+            paginator.setZoomFocalPoint(120, 80);
+            paginator.setAttribute("view-scale", "1.5");
+            expect(paginator.getStagePan()).toEqual({ x: 60, y: 40 });
+            expect(starts).toHaveLength(0);
+
+            paginator.setAttribute("view-scale", "1");
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+            starts.length = 0;
+
+            // Outer pinch clamped to the current 100% target leaves a stale
+            // focal; the next settings zoom must discard it, center-anchor and
+            // announce its own transform start.
+            paginator.setZoomFocalPoint(150, 100, 1);
+            paginator.setAttribute("view-scale", "1.5");
+            expect(paginator.getStagePan()).toEqual({ x: 100, y: 150 });
+            expect(starts).toHaveLength(1);
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("cleans up observer, scroll/load listeners, and pan scrollbar drag handlers on destroy", async () => {
+        const originalResizeObserver = globalThis.ResizeObserver;
+        const instances: Array<{ observed: Element[]; disconnected: boolean }> = [];
+        class RecordingResizeObserver {
+            observed: Element[] = [];
+            disconnected = false;
+            constructor() { instances.push(this); }
+            observe(element: Element) { this.observed.push(element); }
+            unobserve() {}
+            disconnect() { this.disconnected = true; }
+        }
+        vi.stubGlobal("ResizeObserver", RecordingResizeObserver);
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame } = await loadSection(paginator, 0);
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 3000, 900);
+            const barX = container.querySelector("#pan-scrollbar-x") as HTMLElement;
+            const barY = container.querySelector("#pan-scrollbar-y") as HTMLElement;
+            Object.defineProperty(barX, "clientWidth", { configurable: true, value: 400 });
+            Object.defineProperty(barY, "clientHeight", { configurable: true, value: 600 });
+            const setCapture = vi.fn();
+            const releaseCapture = vi.fn();
+            (barX as any).setPointerCapture = setCapture;
+            (barX as any).releasePointerCapture = releaseCapture;
+            paginator.setAttribute("view-scale", "1.5");
+            paginator.resetStagePan();
+            const paginatorObserver = instances.find((instance) => instance.observed.includes(container));
+            expect(paginatorObserver).toBeDefined();
+            expect(paginatorObserver?.disconnected).toBe(false);
+
+            const scrollEvents = vi.fn();
+            paginator.addEventListener("scroll", scrollEvents);
+            container.dispatchEvent(new Event("scroll"));
+            expect(scrollEvents).toHaveBeenCalledTimes(1);
+
+            dispatchPointer(barX, "pointerdown", { pointerId: 7, clientX: 100, clientY: 10 });
+            expect(setCapture).toHaveBeenCalledWith(7);
+
+            const freshDoc = document.implementation.createHTMLDocument("fresh");
+            const freshAdd = vi.fn();
+            freshDoc.addEventListener = freshAdd as unknown as Document["addEventListener"];
+
+            paginator.destroy();
+            expect(paginatorObserver?.disconnected).toBe(true);
+            expect(releaseCapture).toHaveBeenCalledWith(7);
+
+            container.dispatchEvent(new Event("scroll"));
+            expect(scrollEvents).toHaveBeenCalledTimes(1);
+
+            paginator.dispatchEvent(new CustomEvent("load", { detail: { doc: freshDoc } }));
+            expect(freshAdd).not.toHaveBeenCalled();
+            expect(() => paginator.dispatchEvent(new CustomEvent("relocate", {
+                detail: { reason: "selection", range: null },
+            }))).not.toThrow();
+
+            const afterDestroyDown = dispatchPointer(barX, "pointerdown", {
+                pointerId: 8,
+                clientX: 100,
+                clientY: 10,
+            });
+            expect(afterDestroyDown.defaultPrevented).toBe(false);
+            expect(setCapture).toHaveBeenCalledTimes(1);
+            paginator.setStagePan(0, 0);
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+        } finally {
+            destroyPaginator(paginator);
+            vi.stubGlobal("ResizeObserver", originalResizeObserver);
+        }
+    });
+
+    it("cancels a pending debounced scrolled relocation on destroy", async () => {
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame } = await loadSection(paginator, 0);
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 400, 2400);
+            paginator.setAttribute("flow", "scrolled");
+            const relocates = vi.fn();
+            paginator.addEventListener("relocate", relocates);
+            vi.useFakeTimers();
+            try {
+                container.scrollTop = 300;
+                container.dispatchEvent(new Event("scroll"));
+                paginator.destroy();
+                vi.advanceTimersByTime(300);
+            } finally {
+                vi.useRealTimers();
+            }
+            expect(relocates).not.toHaveBeenCalled();
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
     it("stops selection edge auto-pan on missed release, blur, destroy, and section detach", async () => {
         const frames = installFrameQueue();
         const paginator = createOpenPaginator([
@@ -1552,6 +1684,160 @@ describe("foliate engine and viewport gesture integration", () => {
             });
             expect(engine.setZoomFocalPoint).not.toHaveBeenCalled();
             expect(fixedContainer).toBeTruthy();
+        } finally {
+            if (root) act(() => root?.unmount());
+            host?.remove();
+        }
+    });
+
+    it("dispatches one outer stage-transform start per pinch/double-tap and arms target-aware or rejected focal", () => {
+        let root: Root | null = null;
+        let host: HTMLDivElement | null = null;
+        try {
+            (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+            host = document.createElement("div");
+            document.body.append(host);
+            root = createRoot(host);
+            const engine = {
+                setZoomFocalPoint: vi.fn(),
+                clearZoomFocalPoint: vi.fn(),
+                setInkDrawing: vi.fn(),
+                getSectionFractions: vi.fn(() => []),
+                getMediaOverlay: vi.fn(() => null),
+                startMediaOverlay: vi.fn(async () => undefined),
+            };
+            const hookResult = {
+                containerRef: { current: null },
+                isLoading: false,
+                isInitialized: false,
+                error: null,
+                open: vi.fn(async () => undefined),
+                close: vi.fn(),
+                next: vi.fn(async () => undefined),
+                prev: vi.fn(async () => undefined),
+                goTo: vi.fn(async () => undefined),
+                goToAnnotation: vi.fn(async () => undefined),
+                goToInkAnnotation: vi.fn(async () => undefined),
+                goToFraction: vi.fn(),
+                goBack: vi.fn(),
+                goForward: vi.fn(),
+                panBy: vi.fn(),
+                canGoBack: false,
+                canGoForward: false,
+                search: vi.fn(),
+                clearSearch: vi.fn(),
+                getEngine: () => engine,
+                setLayout: vi.fn(),
+                setFlow: vi.fn(),
+                setZoom: vi.fn(),
+                setMargins: vi.fn(),
+                applyTheme: vi.fn(),
+                addHighlight: vi.fn(),
+                addAnnotation: vi.fn(),
+                removeHighlight: vi.fn(),
+                addInkAnnotation: vi.fn(async () => undefined),
+                removeInkAnnotation: vi.fn(async () => undefined),
+                updateInkAnnotation: vi.fn(async () => undefined),
+                loadAnnotations: vi.fn(async () => undefined),
+                clearSelection: vi.fn(),
+                getSelection: vi.fn(() => null),
+                getVisibleTextForTts: vi.fn(() => null),
+                getAllSectionsForAudio: vi.fn(async () => []),
+                getNextPageTextForTts: vi.fn(() => null),
+            };
+            let readerOptions: { onFootnote?: (data: { text: string; html?: string }) => void } | null = null;
+            hookMocks.useDocumentReader.mockReset();
+            hookMocks.useDocumentReader.mockImplementation((options: typeof readerOptions) => {
+                readerOptions = options;
+                return hookResult;
+            });
+            const onZoomGestureChange = vi.fn();
+            const settings = {
+                ...useSettingsStore.getState().settings.readerSettings,
+                flow: "paged" as const,
+                zoom: 100,
+            };
+            act(() => {
+                root?.render(
+                    <ReaderViewport
+                        file={null}
+                        settings={settings}
+                        onZoomGestureChange={onZoomGestureChange}
+                    />,
+                );
+            });
+            const container = host!.querySelector(".reader-viewport") as HTMLElement;
+            expect(container).not.toBeNull();
+            expect(readerOptions?.onFootnote).toBeTypeOf("function");
+            const frames = installFrameQueue();
+            const stageSignal = vi.fn();
+            window.addEventListener("theorem-reader-stage-transform", stageSignal);
+            try {
+                act(() => readerOptions?.onFootnote?.({
+                    text: "Footnote body",
+                    html: "<p>Footnote body</p>",
+                }));
+                expect(host!.textContent).toContain("Footnote body");
+
+                act(() => {
+                    dispatchTouch(container, "touchstart", [touch(100, 100), touch(200, 100)]);
+                    dispatchTouch(container, "touchmove", [touch(50, 100), touch(250, 100)]);
+                });
+                expect(stageSignal).toHaveBeenCalledTimes(1);
+                expect(host!.textContent).not.toContain("Footnote body");
+                act(() => {
+                    dispatchTouch(container, "touchmove", [touch(25, 100), touch(275, 100)]);
+                });
+                expect(stageSignal).toHaveBeenCalledTimes(1);
+                expect(frames.pending()).toBe(1);
+                act(() => { frames.step(); });
+                expect(onZoomGestureChange).toHaveBeenCalledWith(200, { x: 150, y: 100 });
+                expect(engine.setZoomFocalPoint).toHaveBeenCalledWith(150, 100, 2);
+                expect(engine.clearZoomFocalPoint).not.toHaveBeenCalled();
+                act(() => { dispatchTouch(container, "touchcancel", [], []); });
+
+                // Double-tap is a fresh gesture and emits its own signal once.
+                onZoomGestureChange.mockClear();
+                engine.setZoomFocalPoint.mockClear();
+                stageSignal.mockClear();
+                act(() => readerOptions?.onFootnote?.({
+                    text: "Footnote body",
+                    html: "<p>Footnote body</p>",
+                }));
+                expect(host!.textContent).toContain("Footnote body");
+                const tap = touch(120, 100);
+                act(() => {
+                    dispatchTouch(container, "touchstart", [tap]);
+                    dispatchTouch(container, "touchend", [], [tap]);
+                });
+                expect(stageSignal).not.toHaveBeenCalled();
+                act(() => {
+                    dispatchTouch(container, "touchstart", [tap]);
+                    dispatchTouch(container, "touchend", [], [tap]);
+                });
+                expect(stageSignal).toHaveBeenCalledTimes(1);
+                expect(host!.textContent).not.toContain("Footnote body");
+                act(() => { frames.step(); });
+                expect(onZoomGestureChange).toHaveBeenCalledWith(200, { x: 120, y: 100 });
+                expect(engine.setZoomFocalPoint).toHaveBeenCalledWith(120, 100, 2);
+                act(() => { dispatchTouch(container, "touchcancel", [], []); });
+
+                // A pinch clamped back to the current zoom clears focal instead
+                // of arming a stale pending target.
+                onZoomGestureChange.mockClear();
+                engine.setZoomFocalPoint.mockClear();
+                engine.clearZoomFocalPoint.mockClear();
+                act(() => {
+                    dispatchTouch(container, "touchstart", [touch(100, 100), touch(200, 100)]);
+                    dispatchTouch(container, "touchmove", [touch(125, 100), touch(175, 100)]);
+                });
+                act(() => { frames.step(); });
+                expect(onZoomGestureChange).toHaveBeenCalledWith(100, { x: 150, y: 100 });
+                expect(engine.setZoomFocalPoint).not.toHaveBeenCalled();
+                expect(engine.clearZoomFocalPoint).toHaveBeenCalledTimes(1);
+            } finally {
+                window.removeEventListener("theorem-reader-stage-transform", stageSignal);
+            }
         } finally {
             if (root) act(() => root?.unmount());
             host?.remove();

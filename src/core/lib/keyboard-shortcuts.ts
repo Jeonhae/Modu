@@ -11,6 +11,8 @@ export interface KeyboardShortcut {
     handler: () => void;
     
     preventDefault?: boolean;
+    /** Help/documentation entry owned by a dedicated handler elsewhere. */
+    displayOnly?: boolean;
 }
 
 interface RegisteredShortcut extends KeyboardShortcut {
@@ -117,6 +119,7 @@ export function getAllShortcuts(): KeyboardShortcut[] {
                 category: s.category,
                 handler: s.handler,
                 preventDefault: s.preventDefault,
+                displayOnly: s.displayOnly,
             });
         }
     }
@@ -200,6 +203,7 @@ export function useKeyboardShortcuts(activeRoute?: string, enabled = true): void
                 }
 
                 for (const shortcut of group.shortcuts) {
+                    if (shortcut.displayOnly) continue;
                     const combo = parseCombo(shortcut.keys);
                     if (matchesCombo(event, combo)) {
                         event.preventDefault();

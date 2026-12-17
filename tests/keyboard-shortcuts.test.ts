@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
     formatShortcutKeys,
+    getAllShortcuts,
     isApplePlatform,
     registerShortcuts,
     useKeyboardShortcuts,
@@ -109,6 +110,35 @@ describe("platform-aware keyboard shortcuts", () => {
         expect(handler).toHaveBeenCalledTimes(1);
         input.remove();
         cleanup();
+    });
+
+    it("lists display-only shortcuts in help without handling or preventing their keys", () => {
+        setPlatform("Win32");
+        const handler = vi.fn();
+        const off = registerShortcuts("display-only-test", [
+            {
+                label: "Pan right",
+                keys: "Shift+ArrowRight",
+                category: "Reader",
+                displayOnly: true,
+                handler,
+            },
+        ]);
+        const hook = renderHook(() => useKeyboardShortcuts());
+        try {
+            expect(getAllShortcuts()).toContainEqual(expect.objectContaining({
+                label: "Pan right",
+                keys: "Shift+ArrowRight",
+                category: "Reader",
+                displayOnly: true,
+            }));
+            const event = press({ key: "ArrowRight", code: "ArrowRight", shiftKey: true });
+            expect(event.defaultPrevented).toBe(false);
+            expect(handler).not.toHaveBeenCalled();
+        } finally {
+            hook.unmount();
+            off();
+        }
     });
 
     it("labels follow the platform and no longer shout (the old precedence bug)", () => {

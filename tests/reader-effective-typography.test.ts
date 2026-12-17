@@ -217,7 +217,7 @@ function makeInkFlowHarness(flow: ReaderSettings["flow"]) {
         flow: attributes.get("flow"),
         scrolled: renderer.scrolled,
     });
-    return { engine, doc, strokes, addInk, attributes, renderer, view, resolveNavigation, layoutSnapshot };
+    return { engine, doc, strokes, addInk, overlayer, attributes, renderer, view, resolveNavigation, layoutSnapshot };
 }
 
 const rangeRectDescriptor = Object.getOwnPropertyDescriptor(Range.prototype, "getBoundingClientRect");
@@ -587,6 +587,125 @@ describe("base reader typography engine integration", () => {
                 ([name]) => name === "max-inline-size",
             );
             expect(maxInlineSizeCalls.at(-1)).toEqual(["max-inline-size", "720px"]);
+        } finally {
+            engine.destroy();
+        }
+    });
+
+    it("cancels an active ink gesture on zoom-only settings without invalidating ink layout or redraw", async () => {
+        const { frames } = installInkAnimationFrames();
+        const harness = makeInkFlowHarness("paged");
+        try {
+            await harness.engine.init(document.createElement("div"));
+            applyReaderStyles({ ...baseSettings, fontSize: 18, zoom: 100, flow: "paged" });
+            frames.splice(0).forEach((callback) => callback(0));
+
+            const onAdd = vi.fn();
+            harness.engine.setInkDrawing({
+                tool: "pen",
+                color: "blue",
+                widthLevel: 2,
+                bookId: "book-1",
+                onAdd,
+            });
+            const dispatch = (type: string, x: number, y: number, buttons: number) => {
+                const event = new Event(type, { bubbles: true, cancelable: true });
+                Object.defineProperties(event, {
+                    clientX: { value: x },
+                    clientY: { value: y },
+                    pointerId: { value: 1 },
+                    pointerType: { value: "mouse" },
+                    button: { value: 0 },
+                    buttons: { value: buttons },
+                    isPrimary: { value: true },
+                });
+                harness.doc.dispatchEvent(event);
+            };
+            dispatch("pointerdown", 10, 20, 1);
+            dispatch("pointermove", 30, 20, 1);
+            expect(harness.addInk).toHaveBeenCalledWith(
+                expect.any(String),
+                [{ x: 10, y: 20 }, { x: 30, y: 20 }],
+                expect.any(String),
+                expect.any(Number),
+            );
+
+            const generation = harness.engine.getInkLayoutGeneration();
+            harness.addInk.mockClear();
+            harness.overlayer.removeInk.mockClear();
+            harness.overlayer.redraw.mockClear();
+            frames.length = 0;
+
+            applyReaderStyles({ ...baseSettings, fontSize: 18, zoom: 150, flow: "paged" });
+
+            expect(harness.attributes.get("view-scale")).toBe("1.5");
+            expect(harness.engine.getInkLayoutGeneration()).toBe(generation);
+            expect(frames).toHaveLength(0);
+            expect(harness.addInk).not.toHaveBeenCalled();
+            expect(harness.overlayer.redraw).not.toHaveBeenCalled();
+            expect(harness.overlayer.removeInk).toHaveBeenCalledWith(
+                expect.stringContaining("preview"),
+            );
+
+            dispatch("pointerup", 30, 20, 0);
+            expect(onAdd).not.toHaveBeenCalled();
+            expect(harness.engine.getInkAnnotations()).toEqual([]);
+        } finally {
+            harness.engine.destroy();
+            frames.length = 0;
+        }
+    });
+
+    it("keeps fixed-layout zoom invalidation separate from reflow view-scale", async () => {
+        const harness = makeInkFlowHarness("paged");
+        (harness.engine as unknown as { isFixedLayoutFormat: boolean }).isFixedLayoutFormat = true;
+        try {
+            await harness.engine.init(document.createElement("div"));
+            applyReaderStyles({ ...baseSettings, fontSize: 18, zoom: 100, flow: "paged" });
+            expect(harness.attributes.get("zoom")).toBe("fit-page");
+            expect(harness.attributes.has("view-scale")).toBe(false);
+            const generation = harness.engine.getInkLayoutGeneration();
+
+            applyReaderStyles({ ...baseSettings, fontSize: 18, zoom: 150, flow: "paged" });
+
+            expect(harness.attributes.get("zoom")).toBe("1.5");
+            expect(harness.attributes.has("view-scale")).toBe(false);
+            expect(harness.engine.getInkLayoutGeneration()).toBeGreaterThan(generation);
+            expect(harness.engine.getViewScale()).toBe(1);
+        } finally {
+            harness.engine.destroy();
+        }
+    });
+
+    it("swallows direct renderer view-scale failures without breaking zoom settings", async () => {
+        const engine = new FoliateEngine({});
+        const doc = document.implementation.createHTMLDocument("section");
+        const setAttribute = vi.fn((name: string) => {
+            if (name === "view-scale") throw new Error("detached renderer");
+        });
+        const renderer = {
+            getContents: () => [{ index: 0, doc, overlayer: null }],
+            setAttribute,
+            removeAttribute: vi.fn(),
+            setStyles: vi.fn(),
+            render: vi.fn(),
+            size: 100,
+            pages: 1,
+            viewSize: 100,
+        };
+        const view = Object.assign(new EventTarget(), {
+            renderer,
+            style: { setProperty: vi.fn() },
+        });
+        Object.assign(engine as object, { view, book: {} });
+        await engine.init(document.createElement("div"));
+        try {
+            applyReaderStyles({ ...baseSettings, fontSize: 18, zoom: 100 });
+            expect(() => (engine as unknown as { applyRendererViewScale(): void }).applyRendererViewScale())
+                .not.toThrow();
+            applyReaderStyles({ ...baseSettings, fontSize: 18, zoom: 150 });
+            expect(engine.getZoomLevel()).toBe(1.5);
+            expect(doc.documentElement.style.getPropertyValue("font-size")).toBe("18px");
         } finally {
             engine.destroy();
         }

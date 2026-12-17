@@ -113,12 +113,20 @@ auto-pan while pan room remains and page turn only at the boundary; touch auto-p
 auto-turns). `ReaderViewport` forwards `view-zoom-request`/focal points and owns keyboard panning;
 `foliate-engine.ts` attaches one `keydown` path inside each section frame so `Shift+Arrow` pans by
 `resolveKeyboardPanStep` (`max(24px, 10% of the viewport)`) and yields to editable fields and
-native iframe selection extension. Pen/Eraser (`foliate-ink-interaction.ts`) uses base
+native iframe selection extension (the outer and iframe paths share `shouldPanWithKeyboard`, and
+the shortcut is listed in the in-app help registry as display-only because the dedicated input
+paths own it). Settings-driven zoom-only updates cancel an active Pen/Eraser gesture without
+invalidating ink layout, while fixed-layout zoom keeps its CSS/reflow invalidation. Gesture focal
+points are target-scale-aware and rejected/clamped requests are cleared so they cannot leak into
+a later settings zoom. Pen/Eraser (`foliate-ink-interaction.ts`) uses base
 iframe-local pointer coordinates and cancels an unfinished stroke/preview without committing when
 a second pointer or touch arrives so the shared pan/pinch gesture can proceed. Starting any zoom
-or pan emits `stage-transform-start`; `ReaderViewport` closes the footnote popover and dispatches
+or pan (including outer pinch/double-tap) emits `stage-transform-start` once per gesture;
+`ReaderViewport` closes the footnote popover and dispatches
 `theorem-reader-stage-transform`, which closes selection/dictionary/note transient overlays while
-docked TOC/search/settings/annotation panels stay open.
+docked TOC/search/settings/annotation panels stay open. Destroying the paginator disconnects its
+resize observer, cancels debounced scroll work, and removes container/scrollbar/document listeners
+and the book CSS transform listener.
 
 Navigation targets (TOC, bookmarks, annotations, search results, progress restore, internal links
 and footnote returns) resolve in base content geometry and convert through the active scale once

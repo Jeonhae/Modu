@@ -1925,6 +1925,15 @@ const BookReaderPage = memo(function BookReaderPage() {
                 handler: () => togglePanel("search"),
             },
             {
+                // Panning is owned by the viewport/iframe keyboard handlers so
+                // selection and editable precedence stay on one code path.
+                label: "Pan current reflow page or scroll viewport",
+                keys: "Shift+Arrow",
+                category: "Reader",
+                displayOnly: true,
+                handler: () => {},
+            },
+            {
                 label: "Toggle bookmark",
                 keys: "Ctrl+D",
                 category: "Reader",

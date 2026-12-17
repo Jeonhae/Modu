@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **SQLite WAL durability mode** — Apply `PRAGMA synchronous = NORMAL` on every pooled connection as documented, instead of only on the migration connection, so concurrent maintenance and app writes avoid full-sync stalls.
 - **Reflow ink scaling** — New EPUB/MOBI/AZW/AZW3/FB2/RSS ink stores scale-independent v2 anchors (text/flow-block em offsets, media box fractions, content-flow section fractions) so strokes stay attached through font-size, zoom, line-height, reflow, pagination, and resizing, with legacy v1 ink still readable and unknown versions preserved.
+- **Reflow zoom gesture hardening** — Settings-driven Zoom-only updates cancel an active Pen/Eraser gesture without invalidating ink layout, outer pinch/double-tap gestures emit one stage-transform-start per gesture and arm target-scale-aware focal points that rejected/clamped requests clear before later settings Zoom, `Shift+Arrow` panning appears in the in-app shortcut help, the paginator tears down its observer, debounced scroll and pan-scrollbar listeners on destroy, and scaled footprint/pan bounds clamp finite multiplication overflow.
 
 ## [1.6.2] - 2026-11-30 (Pre-release)
 

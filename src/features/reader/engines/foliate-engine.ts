@@ -35,6 +35,7 @@ import {
     resolveReaderFontSize,
 } from '../lib/reader-typography';
 import { normalizeViewScale, resolveKeyboardPanStep } from '../lib/reader-view-scale';
+import { shouldPanWithKeyboard } from '../lib/reflow-gesture-rules';
 import { baseRectToVisualRect } from '../lib/reader-view-geometry';
 import {
     comicPointToPage,
@@ -742,7 +743,7 @@ export class FoliateEngine {
                             }
                             // Native Shift+Arrow selection extension wins without
                             // preventDefault or any page/scroll movement.
-                            if (selectionExtending) return;
+                            if (!shouldPanWithKeyboard({ editable, selectionExtending })) return;
                             if (!this.isFixedLayoutFormat) {
                                 let dx = 0;
                                 let dy = 0;
@@ -1113,6 +1114,7 @@ export class FoliateEngine {
         if (baseChanged || (zoomChanged && this.isFixedLayoutFormat)) {
             // Bust the CSS cache so applySettingsAsync always recomputes with new typography/theme.
             this._lastCssSettingsKey = '';
+            if (!zoomChanged) this.clearZoomFocalPoint();
 
             // Apply sync layout changes first, then push new CSS to the iframe immediately
             // without waiting for a RAF so theme changes are instant.
@@ -1120,8 +1122,14 @@ export class FoliateEngine {
             this.applySettingsAsync().catch(() => undefined);
             this.invalidateInkLayout({ refreshNow: false, schedule: true });
         } else if (zoomChanged) {
+            // Reflow Zoom is view-only: cancel an active Pen/Eraser gesture
+            // without invalidating the resolved ink layout or scheduling redraw.
+            this.cancelActiveInkGesture();
             this.applyRendererViewScale();
             this.applyZoomSync();
+        } else {
+            // The external update clamped/rejected a pending gesture zoom.
+            this.clearZoomFocalPoint();
         }
     }
 
@@ -1339,12 +1347,27 @@ export class FoliateEngine {
         this.view?.history?.forward();
     }
 
-    setZoomFocalPoint(focalX: number, focalY: number): void {
+    setZoomFocalPoint(focalX: number, focalY: number, targetScale?: number): void {
         if (this.isFixedLayoutFormat) return;
         if (!Number.isFinite(focalX) || !Number.isFinite(focalY)) return;
         const renderer = this.view?.renderer as any;
         if (renderer && typeof renderer.setZoomFocalPoint === 'function') {
-            renderer.setZoomFocalPoint(focalX, focalY);
+            if (typeof targetScale === 'number' && Number.isFinite(targetScale) && targetScale > 0) {
+                renderer.setZoomFocalPoint(focalX, focalY, targetScale);
+            } else {
+                renderer.setZoomFocalPoint(focalX, focalY);
+            }
+        }
+    }
+
+    clearZoomFocalPoint(): void {
+        try {
+            const renderer = this.view?.renderer as any;
+            if (renderer && typeof renderer.clearZoomFocalPoint === 'function') {
+                renderer.clearZoomFocalPoint();
+            }
+        } catch {
+            // A failed or detached renderer must not break zoom settings.
         }
     }
 
