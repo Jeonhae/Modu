@@ -19,7 +19,7 @@ export function buildShareText(
         parts.push(`\n\nMy note: ${annotation.noteContent}`);
     }
 
-    parts.push("\n\nShared via Theorem");
+    parts.push("\n\nShared via Modu");
 
     return parts.join(" ");
 }
@@ -69,9 +69,9 @@ export async function downloadImage(blob: Blob, filename: string): Promise<{ ok:
             }
 
             const { writeFile, BaseDirectory, mkdir } = await import("@tauri-apps/plugin-fs");
-            try { await mkdir("Theorem", { baseDir: BaseDirectory.Download, recursive: true }); } catch {  }
+            try { await mkdir("Modu", { baseDir: BaseDirectory.Download, recursive: true }); } catch {  }
             const bytes = new Uint8Array(await blob.arrayBuffer());
-            await writeFile(`Theorem/${filename}`, bytes, { baseDir: BaseDirectory.Download });
+            await writeFile(`Modu/${filename}`, bytes, { baseDir: BaseDirectory.Download });
             return { ok: true };
         }
     } catch (e) {

@@ -445,7 +445,7 @@ function EmptyFeeds({ onAddFeed }: { onAddFeed: () => void }) {
                 Your Feed Reader
             </h2>
             <p className="mx-auto w-full max-w-[24rem] break-words text-[color:var(--color-text-muted)] mb-8 text-sm leading-relaxed">
-                Subscribe to your favorite blogs, news sites, and newsletters to read them right here in Theorem.
+                Subscribe to your favorite blogs, news sites, and newsletters to read them right here in Modu.
             </p>
             <button
                 onClick={onAddFeed}

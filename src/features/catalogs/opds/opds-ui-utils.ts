@@ -56,7 +56,7 @@ export function entryAction(entry: OpdsEntry): EntryAction {
 export const WEBSITE_REASON_LABEL: Record<"buy" | "borrow" | "drm" | "subscribe" | "other", string> = {
     buy: "This book is for sale. Open the catalog's website to buy it.",
     borrow: "This book is a loan. Open the catalog's website to borrow it.",
-    drm: "This file is protected by DRM, which Theorem cannot open.",
+    drm: "This file is protected by DRM, which Modu cannot open.",
     subscribe: "This book needs a subscription. Open the catalog's website.",
     other: "This book is available on the catalog's website.",
 };

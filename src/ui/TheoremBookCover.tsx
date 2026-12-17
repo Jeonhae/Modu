@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { cn } from "../core/lib/utils";
 import { isSafeImageUrl } from "../core/lib/url-safety";
+import moduIcon from "../../src-tauri/app-icon.png";
 
 export interface TheoremBookCoverProps {
     title: string;
@@ -85,13 +86,8 @@ export function TheoremBookCover({
 
             {/* Bottom Emblem */}
             <div className="relative z-10 flex items-center justify-center gap-1.5 pb-1">
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <rect x="0" y="0" width="3" height="24" fill="var(--cover-plate-emblem)" opacity="0.8" />
-                    <rect x="0" y="10.5" width="15" height="3" fill="var(--cover-plate-emblem)" opacity="0.8" />
-                </svg>
-                <span className="text-[7px] text-[color:var(--cover-plate-emblem)] opacity-80">
-                    THEOREM
-                </span>
+                <img src={moduIcon} alt="" width={12} height={12} draggable={false} />
+                <span className="text-[7px] text-[color:var(--cover-plate-emblem)] opacity-80">MODU</span>
             </div>
         </div>
     );

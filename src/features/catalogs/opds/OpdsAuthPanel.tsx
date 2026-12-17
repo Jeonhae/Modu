@@ -58,7 +58,7 @@ export function OpdsAuthPanel({
 
             {unsupported ? (
                 <p className="text-sm text-[color:var(--color-text-muted)]">
-                    This library signs in with a method Theorem can't use yet. You can still browse its public catalog in a web browser.
+                    This library signs in with a method Modu can't use yet. You can still browse its public catalog in a web browser.
                 </p>
             ) : (
                 <form onSubmit={submit} className="w-full space-y-3 text-left">

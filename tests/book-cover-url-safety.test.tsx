@@ -51,22 +51,31 @@ describe("TheoremBookCover URL safety", () => {
             "file:///etc/passwd",
         ]) {
             const container = render(url);
-            expect(container.querySelector("img")).toBeNull();
+            expect(container.querySelector('img[alt="A Book"]')).toBeNull();
+            for (const img of container.querySelectorAll("img")) {
+                expect(img.getAttribute("src")).not.toBe(url);
+            }
             expect(container.textContent).toContain("A Book");
         }
     });
 
     it("falls back for empty and missing sources", () => {
-        expect(render("").querySelector("img")).toBeNull();
-        expect(render("   ").querySelector("img")).toBeNull();
-        expect(render(null).querySelector("img")).toBeNull();
-        expect(render(undefined).querySelector("img")).toBeNull();
+        expect(render("").querySelector('img[alt="A Book"]')).toBeNull();
+        expect(render("   ").querySelector('img[alt="A Book"]')).toBeNull();
+        expect(render(null).querySelector('img[alt="A Book"]')).toBeNull();
+        expect(render(undefined).querySelector('img[alt="A Book"]')).toBeNull();
+    });
+
+    it("brands the fallback cover with MODU", () => {
+        const container = render(null);
+        expect(container.textContent).toContain("MODU");
+        expect(container.textContent).not.toContain("THEOREM");
     });
 
     it("keeps filtering Gutenberg's tiny placeholder icons", () => {
         const tiny = "data:image/png;base64," + "A".repeat(100);
         const container = render(tiny);
-        expect(container.querySelector("img")).toBeNull();
+        expect(container.querySelector('img[alt="A Book"]')).toBeNull();
         expect(container.textContent).toContain("A Book");
     });
 });

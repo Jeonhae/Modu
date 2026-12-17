@@ -140,7 +140,7 @@ function App() {
     useEffect(
         () =>
             onPersistWriteFailure((_name, error) => {
-                toast.error("Theorem could not save your changes", {
+                toast.error("Modu could not save your changes", {
                     id: "persist-write-failure",
                     description:
                         storageErrorHint(error) ??
@@ -160,7 +160,7 @@ function App() {
             setLoading(false);
             return;
         }
-        setLoading(true, "Loading Theorem…");
+        setLoading(true, "Loading Modu…");
         let cancelled = false;
         const done = () => {
             if (!cancelled) {
@@ -710,7 +710,7 @@ function App() {
                 </div>
 
                 <div className="relative flex-1 flex flex-col min-w-0">
-                    <AppTitlebar title="Theorem" />
+                    <AppTitlebar title="Modu" />
                     <AnnouncementBar />
                     {!isReaderMode && <Suspense fallback={null}><ImportProgressPanel /></Suspense>}
 

@@ -120,7 +120,7 @@ export function FootnotePopover({ footnote, onClose, onJump }: FootnotePopoverPr
                             <Compass className="h-3 w-3" />
                         </div>
                         <span className="text-[11px] text-[color:var(--color-text-primary)] truncate">
-                            {footnote.title || "Theorem Lens"}
+                            {footnote.title || "Modu Lens"}
                         </span>
                     </div>
 

@@ -68,13 +68,13 @@ async function writeOnMobile(filename: string, blob: Blob): Promise<void> {
 
 /**
  * Save arbitrary bytes the way book export does: desktop save dialog, Android
- * Downloads/Theorem, browser download.
+ * Downloads/Modu, browser download.
  */
 export async function saveFileAs(filename: string, blob: Blob): Promise<ExportResult> {
     try {
         if (isTauriMobile()) {
             await writeOnMobile(filename, blob);
-            return { ok: true, message: `Saved "${filename}" to Downloads/Theorem` };
+            return { ok: true, message: `Saved "${filename}" to Downloads/Modu` };
         }
         if (isTauriDesktop()) {
             const path = await showSaveFileDialog({ title: "Save File", defaultPath: filename });
@@ -111,7 +111,7 @@ export async function exportBook(book: Book): Promise<ExportResult> {
 
         if (isTauriMobile()) {
             await writeOnMobile(filename, blob);
-            return { ok: true, message: `Exported "${filename}" to Downloads/Theorem` };
+            return { ok: true, message: `Exported "${filename}" to Downloads/Modu` };
         }
 
         if (isTauriDesktop()) {

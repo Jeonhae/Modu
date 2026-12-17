@@ -278,7 +278,7 @@ export const LibraryFoldersSection = memo(function LibraryFoldersSection() {
                         </p>
                         <p className="text-xs text-[color:var(--color-text-muted)] mt-0.5">
                             {folderEntries.length === 0
-                                ? "Choose a folder on your device to scan and add its books to Theorem"
+                                ? "Choose a folder on your device to scan and add its books to Modu"
                                 : "Connect another folder from your device"}
                         </p>
                     </div>
@@ -286,7 +286,7 @@ export const LibraryFoldersSection = memo(function LibraryFoldersSection() {
                 </button>
             ) : (
                 <div className="p-4 border border-[var(--color-border)] bg-[var(--color-surface-muted)] text-xs text-[color:var(--color-text-muted)]">
-                    Folder connection is available in the Theorem desktop and mobile apps.
+                    Folder connection is available in the Modu desktop and mobile apps.
                 </div>
             )}
 
@@ -323,7 +323,7 @@ export const LibraryFoldersSection = memo(function LibraryFoldersSection() {
                                     onChange={(e) => setRemoveFolderDeleteBooks(e.target.checked)}
                                     className="border-[var(--color-border)] text-[color:var(--color-accent)]"
                                 />
-                                <span>Also remove {folderToRemove.count} {folderToRemove.count === 1 ? "book" : "books"} from Theorem library</span>
+                                <span>Also remove {folderToRemove.count} {folderToRemove.count === 1 ? "book" : "books"} from Modu library</span>
                             </label>
                         )}
                     </ModalBody>

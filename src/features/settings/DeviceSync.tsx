@@ -1022,7 +1022,7 @@ export function DeviceSyncSection() {
                         </div>
                     </div>
                     <p className="text-sm text-center text-[color:var(--color-text-muted)]">
-                        Scan this QR code from the other device&apos;s Theorem
+                        Scan this QR code from the other device&apos;s Modu
                         app. It works once, for 10 minutes, and you will be
                         asked to approve the device.
                     </p>

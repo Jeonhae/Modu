@@ -81,6 +81,6 @@ describe("LibraryFoldersSection in Settings", () => {
         });
 
         expect(document.body.textContent).toContain('Remove “pdf-epub” from your library?');
-        expect(document.body.textContent).toContain("Also remove 1 book from Theorem library");
+        expect(document.body.textContent).toContain("Also remove 1 book from Modu library");
     });
 });

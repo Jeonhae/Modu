@@ -67,10 +67,10 @@ const ERROR_MESSAGES: Record<OpdsErrorKind, string> = {
     rateLimited: "The catalog is limiting requests. Try again in a moment.",
     http: "The catalog returned an error.",
     authRequired: "This catalog requires a sign-in.",
-    tooLarge: "The catalog's response is larger than Theorem will accept.",
+    tooLarge: "The catalog's response is larger than Modu will accept.",
     unsupported: "This address is not an OPDS catalog.",
     io: "Could not save the download.",
-    cors: "This catalog does not allow web browsers to read it. Use the Theorem desktop or mobile app.",
+    cors: "This catalog does not allow web browsers to read it. Use the Modu desktop or mobile app.",
 };
 
 /** Native errors arrive as the serialised Rust enum: `{ kind: "authRequired", realm, ... }`. */
@@ -386,7 +386,7 @@ export const OpdsService = {
                 });
                 const imported = await importBooksIncremental([file.path], addBook, (_source, err) => failures.push(err));
                 if (imported[0]) return imported[0];
-                throw failures[0] instanceof Error ? failures[0] : new OpdsError("unsupported", "Theorem could not import this file.");
+                throw failures[0] instanceof Error ? failures[0] : new OpdsError("unsupported", "Modu could not import this file.");
             } catch (e) {
                 throw fromNative(e);
             } finally {
@@ -415,7 +415,7 @@ export const OpdsService = {
         const name = filenameFor(acquisition, response);
         const imported = await importBooksFromFilesIncremental([new File([blob], name, { type: blob.type })], addBook, (_s, err) => failures.push(err));
         if (imported[0]) return imported[0];
-        throw failures[0] instanceof Error ? failures[0] : new OpdsError("unsupported", "Theorem could not import this file.");
+        throw failures[0] instanceof Error ? failures[0] : new OpdsError("unsupported", "Modu could not import this file.");
     },
 };
 

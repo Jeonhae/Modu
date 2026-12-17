@@ -43,7 +43,7 @@ export function ReminderDeliveryNotice({ enabled }: { enabled: boolean }) {
     if (!status.notificationsAllowed) {
         return (
             <Notice
-                text="Notifications are off for Theorem, so the reminder cannot appear."
+                text="Notifications are off for Modu, so the reminder cannot appear."
                 action="Allow notifications"
                 onAction={async () => {
                     const result = await requestNotificationPermission();

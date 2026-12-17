@@ -1,7 +1,7 @@
 {
     "translation": {
         "app": {
-            "title": "Theorem"
+            "title": "Modu"
         },
         "sidebar": {
             "library": "Library",
@@ -116,7 +116,7 @@
             "unpair": "Unpair",
             "syncNow": "Sync Now",
             "noDevices": "No paired devices",
-            "pairing": "Scan the QR code with another device running Theorem"
+            "pairing": "Scan the QR code with another device running Modu"
         },
         "common": {
             "cancel": "Cancel",
