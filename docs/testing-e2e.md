@@ -568,3 +568,71 @@ screenshots/logcat/artifact paths for failures.
 If no Android hardware or emulator is available, mark Android verification explicitly as
 an unverified release blocker in the release record and in this document — never infer a
 pass from Linux E2E, Vitest or browser-mode probes.
+
+## Final verification record — 2026-12-17 (Windows host)
+
+> **Status: release remains BLOCKED.** Static/unit gates pass on this Windows host, but
+> Linux WebKitGTK E2E and Android device/emulator verification were not executed here.
+> The Task 0 WebView2/WebKitGTK/Android performance baselines are still not established.
+> Do not treat this record as release readiness.
+
+Recorded at commit `650b2ab8b3e07c086b10d787cf05ec147d9e61b7` on branch
+`reflow-geometric-zoom`.
+
+### Host and toolchain
+
+- **OS/runtime:** Windows 11 build 26300; Node v24.15.0; pnpm 10.18.1; `openspec`
+  CLI from the user npm prefix; Rust toolchain from `%USERPROFILE%\.cargo\bin`
+  (prepended to `PATH` for Cargo commands). Date: 2026-12-17.
+- **Windows limitations observed:** `bash` on the default `PATH` resolves to the WSL
+  launcher stub; `wsl --status`/`wsl --list --quiet` showed no usable Linux
+  distribution on this host. `pnpm foliate:check` was therefore run through Git for
+  Windows bash (`D:\Program Files\Git\bin\bash.exe scripts/sync-foliate-js.sh --check`).
+  No `WebKitWebDriver`, `tauri-driver`, Linux display, Android SDK, `adb`, emulator,
+  or Cargo NDK target was available. Running `pnpm e2e reflow-ink-scaling` on Windows
+  failed before launching the app because `e2e/run.mjs` requires `sh` and
+  `spawnSync("sh", ...)` returned no output (`TypeError: Cannot read properties of
+  undefined (reading 'trim')` at `e2e/run.mjs:45`).
+
+### Static and unit gates (all exited 0)
+
+| Gate | Command | Result |
+|---|---|---|
+| Rust fmt | `cargo fmt --check` (from `src-tauri/`) | clean, no diff |
+| Rust clippy | `cargo clippy --all-features --all-targets -- -D warnings` | clean (`EXIT=0`); only pre-existing Cargo manifest warnings (`redundant_homepage`, unused manifest dependencies) |
+| Rust tests | `cargo test --workspace --lib --tests` | all passed: `theorem` lib 520 passed / 9 ignored, `folder_import` 4 passed / 1 ignored, `theorem-core` 47 passed, `theorem-sync-core` 11 passed, Android TTS plugin 1 passed, remaining test binaries 0 tests. Total 583 passed, 10 ignored, 0 failed. |
+| JS install | `pnpm install --frozen-lockfile` | lockfile up to date, no changes |
+| Typecheck | `pnpm typecheck` | passed |
+| Design rules | `pnpm check:design` | `[check-design] ok` |
+| Vitest | `pnpm test` | 267 test files passed, 2572 tests passed (103.59 s; expected jsdom `HTMLCanvasElement.getContext()` notices only) |
+| Build | `pnpm build` | passed typecheck, Vite build, pdf.js asset check (10 assets) and startup budget: **654 kB startup JS (budget 700 kB)**; `reader` chunk 406.31 kB (109.00 kB gzip) |
+| Foliate runtime | `D:\Program Files\Git\bin\bash.exe scripts/sync-foliate-js.sh --check` | `foliate-js runtime matches submodule + patches` |
+| OpenSpec | `openspec validate "reflow-geometric-zoom" --strict` | `Change 'reflow-geometric-zoom' is valid` |
+
+Cargo build scripts regenerated tracked plugin permission files under
+`src-tauri/plugins/{android-tts-audio,mobile-folder-scan}/permissions/` during the
+Windows run; those unrelated generated diffs were restored and not committed.
+
+### Linux real-app E2E — SKIPPED / NOT VERIFIED (release blocker)
+
+`pnpm e2e reflow-ink-scaling` (and the full `pnpm e2e` suite, including the
+geometric Zoom scenarios in `e2e/specs/reflow-ink-scaling.test.mjs`) could not run on
+this Windows host. The attempted command failed at the Unix command lookup step
+(see host limitations above) rather than executing any spec. Record status for every
+Linux E2E case (typography/Zoom separation, 140%→150%, saved non-100% reopen, keyboard
+pan, zoomed search, plus the pre-existing suite) is **not executed / unverified**, not
+a pass. Release stays blocked until the complete suite runs on a Linux WebKitGTK host
+against the final commit.
+
+### Android device/emulator verification — NOT VERIFIED (release blocker)
+
+No Android SDK, `adb`, emulator, AVD, or device was present on this host, so the
+Android device/emulator smoke and performance checklist above was **not executed**.
+The following checklist items remain **unverified release blockers**: 100% identity,
+zoomed rendering/extents, touch gestures, selection/overlays, navigation/open/resume,
+recovery/compatibility, and post-warm-up performance baseline. No device model, OS/WebView
+version, APK/AAB artifact, multi-cycle trends, or performance numbers are claimed for
+Android. Also still unverified: the post-patch Windows Tauri WebView2 and Linux WebKitGTK
+performance baselines; only the Windows Edge 138 browser-mode pre-patch baseline exists
+above. Release must not proceed until Linux E2E and Android verification are completed
+on the final release commit.
