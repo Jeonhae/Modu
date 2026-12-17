@@ -113,7 +113,7 @@ afterEach(() => {
 });
 
 describe("B17: announcements cache TTL", () => {
-    it("ignores expired announcement cache entries older than ANNOUNCEMENT_CACHE_TTL_MS", async () => {
+    it("ignores stale announcement cache entries and never fetches upstream", async () => {
         localStorage.setItem(
             ANNOUNCEMENTS_CACHE_KEY,
             JSON.stringify({
@@ -129,10 +129,12 @@ describe("B17: announcements cache TTL", () => {
                 ],
             }),
         );
-        vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Offline")));
+        const fetchSpy = vi.fn();
+        vi.stubGlobal("fetch", fetchSpy);
 
         const result = await fetchAnnouncements(500);
         expect(result).toEqual([]);
+        expect(fetchSpy).not.toHaveBeenCalled();
     });
 });
 

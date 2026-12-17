@@ -44,7 +44,6 @@ log = "0.4"
 tauri-plugin-notification = "2"
 tauri-plugin-window-state = "2"
 tauri-plugin-global-shortcut = "2"
-tauri-plugin-updater = "2"
 tauri-plugin-mobile-folder-scan = { path = "plugins/mobile-folder-scan" }
 tauri-plugin-android-tts-audio = { path = "plugins/android-tts-audio" }
 serde = { version = "1", features = ["derive"] }

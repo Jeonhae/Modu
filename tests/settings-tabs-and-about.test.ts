@@ -22,9 +22,10 @@ describe("settings tabs", () => {
 });
 
 describe("about", () => {
-    it("names Fundaments and leaves out the tech stack", () => {
+    it("credits Modu and the upstream Theorem author and leaves out the tech stack", () => {
+        expect(settings).not.toContain(">Fundaments<");
         expect(settings).not.toContain(">Fundamentals<");
-        expect(settings).toContain(">Fundaments<");
+        expect(settings).toContain(">Jeonhae · Based on Theorem by Fundamentals<");
         expect(settings).not.toContain("React 19 + Tauri 2 + Rust");
     });
 });

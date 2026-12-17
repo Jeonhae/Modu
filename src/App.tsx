@@ -1,7 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { RouteErrorBoundary } from "./ui/RouteErrorBoundary";
 import { PageLoader, SplashScreen } from "./ui/loading";
-import { AnnouncementBar } from "./ui/AnnouncementBar";
 import { AppTitlebar, Sidebar, BottomNav } from "./shell";
 import { useUIStore, useLibraryStore, useSettingsStore } from "./core/store";
 import { isTauriDesktop, isTauri, isTauriMobile } from "./core/lib/env";
@@ -711,7 +710,6 @@ function App() {
 
                 <div className="relative flex-1 flex flex-col min-w-0">
                     <AppTitlebar title="Modu" />
-                    <AnnouncementBar />
                     {!isReaderMode && <Suspense fallback={null}><ImportProgressPanel /></Suspense>}
 
                             <main id="app-main" ref={mainScrollRef} className="flex flex-1 flex-col overflow-y-auto pb-[calc(4rem+var(--spacing-lg)+var(--safe-area-bottom))] md:px-8 md:py-6 scrollbar-solid overscroll-contain">

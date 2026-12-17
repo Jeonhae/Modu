@@ -28,7 +28,6 @@ export interface InlineNode {
     value: string;
 }
 
-export const ANNOUNCEMENT_ENDPOINT = "https://announcements.fundaments.work/api/announcements";
 export const ANNOUNCEMENTS_CACHE_KEY = "theorem-announcements-cache";
 export const ANNOUNCEMENTS_DISMISSED_KEY = "theorem-announcements:dismissed";
 export const ANNOUNCEMENT_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -319,63 +318,10 @@ export function dismissAnnouncement(id: string): void {
     }
 }
 
-/**
- * Fetches announcements from the remote worker endpoint with timeout and local cache fallback.
- */
+/** Upstream remote announcements are disabled in Modu. Never fetch or read cache. */
 export async function fetchAnnouncements(
-    timeoutMs = 8000,
-    endpoint = ANNOUNCEMENT_ENDPOINT
+    _timeoutMs = 8000,
+    _endpoint?: string,
 ): Promise<Announcement[]> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-    try {
-        const response = await fetch(endpoint, {
-            signal: controller.signal,
-            headers: {
-                Accept: "application/json",
-            },
-        });
-
-        const contentType = response.headers.get("content-type") || "";
-        if (response.ok && contentType.includes("application/json")) {
-            const data = await response.json();
-            const parsed = parseAnnouncements(data);
-
-            if (typeof localStorage !== "undefined") {
-                try {
-                    localStorage.setItem(
-                        ANNOUNCEMENTS_CACHE_KEY,
-                        JSON.stringify({ data: parsed, timestamp: Date.now() })
-                    );
-                } catch {
-                    /* ignore storage errors */
-                }
-            }
-
-            return parsed;
-        }
-    } catch {
-        /* network error or timeout — fallback to cached data */
-    } finally {
-        clearTimeout(timer);
-    }
-
-    // Attempt cache read
-    if (typeof localStorage !== "undefined") {
-        try {
-            const cachedRaw = localStorage.getItem(ANNOUNCEMENTS_CACHE_KEY);
-            if (cachedRaw) {
-                const cached = JSON.parse(cachedRaw);
-                const ageMs = typeof cached?.timestamp === "number" ? Date.now() - cached.timestamp : Number.POSITIVE_INFINITY;
-                if (cached && Array.isArray(cached.data) && ageMs >= 0 && ageMs <= ANNOUNCEMENT_CACHE_TTL_MS) {
-                    return parseAnnouncements(cached.data);
-                }
-            }
-        } catch {
-            /* ignore corrupted cache */
-        }
-    }
-
     return [];
 }

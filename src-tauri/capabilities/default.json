@@ -242,7 +242,6 @@
     "notification:default",
     "window-state:default",
     "global-shortcut:allow-is-registered",
-    "global-shortcut:allow-register",
-    "updater:default"
+    "global-shortcut:allow-register"
   ]
 }

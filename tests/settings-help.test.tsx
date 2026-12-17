@@ -48,7 +48,7 @@ describe("Settings help", () => {
         await act(async () => root.render(<SettingsPage />));
         expect(container.textContent).toContain("Help & Diagnostics");
         expect(container.textContent).toContain("Export Logs");
-        expect(container.textContent?.includes("Check for Updates")).toBe(platform === "Linux");
+        expect(container.textContent).not.toContain("Check for Updates");
         expect(container.textContent).toContain("Report an Issue");
         if (platform === "Android") {
             expect(new Set(Array.from(container.querySelectorAll("button[aria-pressed]")).map(b => b.textContent)).size).toBe(6);
@@ -65,12 +65,12 @@ describe("Settings help", () => {
         expect(container.textContent).not.toContain("Check for Updates");
     });
 
-    it("leaves updates to the software centre inside Flatpak", async () => {
+    it("has no updater UI inside Flatpak and hides the release link", async () => {
         vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Linux");
         h.flatpak = true;
         sessionStorage.setItem("theorem-settings:active-tab", "help");
         await act(async () => root.render(<SettingsPage />));
-        expect(container.textContent).toContain("software centre");
+        expect(container.textContent).not.toContain("software centre");
         expect(container.textContent).not.toContain("Check for Updates");
         expect(container.textContent).not.toContain("Download Latest Release");
         expect(container.textContent).toContain("Report an Issue");

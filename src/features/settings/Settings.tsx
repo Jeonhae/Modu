@@ -30,8 +30,6 @@ import { ExportLogsButton } from "./ExportLogsButton";
 import { HELP_ACTION_CLASS } from "./help-action-styles";
 import { BackupSection } from "./BackupSection";
 import { LibraryFoldersSection } from "./LibraryFoldersSection";
-import { MomoIcon } from "../../ui/MomoIcon";
-import { BUY_ME_MOMO_URL } from "../../core/lib/support-prompt";
 import { openExternalUrl } from "../../core/lib/open-external-url";
 import {
     Database,
@@ -50,7 +48,6 @@ import {
     Target,
     AlertCircle,
     Keyboard,
-    RefreshCw,
     Terminal,
     FolderOpen,
 } from "lucide-react";
@@ -396,8 +393,6 @@ export const SettingsPage = memo(function SettingsPage() {
     const [showClearDataConfirm, setShowClearDataConfirm] = useState(false);
     const [removeDictionaryInfo, setRemoveDictionaryInfo] = useState<{ id: string; name: string } | null>(null);
     const [alertInfo, setAlertInfo] = useState<{ title: string; message: string } | null>(null);
-    const [updateChecking, setUpdateChecking] = useState(false);
-    const [updateInfo, setUpdateInfo] = useState<{ version: string; body: string; prerelease?: boolean; url?: string } | null>(null);
     const [cliStatus, setCliStatus] = useState<{ installed: boolean; linkPath: string; isAppImage: boolean } | null>(null);
     const [cliBusy, setCliBusy] = useState(false);
     const cliEnabled = settings.cli?.enabled ?? false;
@@ -550,59 +545,6 @@ export const SettingsPage = memo(function SettingsPage() {
 
             window.location.reload();
         } catch (error) {
-        }
-    };
-
-    const handleCheckForUpdates = async () => {
-        if (!isTauriDesktop()) {
-            setAlertInfo({ title: "Not Available", message: "Updates can only be checked from the desktop app." });
-            return;
-        }
-        setUpdateChecking(true);
-        setUpdateInfo(null);
-        try {
-            const { check } = await import("@tauri-apps/plugin-updater");
-            const update = await check();
-            if (update) {
-                setUpdateInfo({ version: update.version, body: update.body || "" });
-                return;
-            }
-            // Stable channel is up to date — pre-release builds additionally
-            // query GitHub Releases so beta users see newer betas (#106).
-            const { fetchLatestApplicableRelease, isPrereleaseVersion } = await import("../../core/lib/app-update");
-            if (isPrereleaseVersion(__APP_VERSION__)) {
-                const beta = await fetchLatestApplicableRelease(__APP_VERSION__);
-                if (beta) {
-                    const version = beta.tag_name.replace(/^[vV]/, "");
-                    setUpdateInfo({
-                        version,
-                        body: beta.body || "",
-                        prerelease: true,
-                        url: beta.html_url,
-                    });
-                    return;
-                }
-            }
-            setAlertInfo({ title: "Up to Date", message: `Theorem ${__APP_VERSION__} is the latest version.` });
-        } catch (e) {
-            setAlertInfo({ title: "Update Check Failed", message: String(e) });
-        } finally {
-            setUpdateChecking(false);
-        }
-    };
-
-    const handleInstallUpdate = async () => {
-        if (!isTauriDesktop() || !updateInfo) return;
-        try {
-            const { check } = await import("@tauri-apps/plugin-updater");
-            const update = await check();
-            if (update) {
-                await update.downloadAndInstall(() => {});
-                setAlertInfo({ title: "Update Installed", message: "Please restart Theorem to apply the update." });
-                setUpdateInfo(null);
-            }
-        } catch (e) {
-            setAlertInfo({ title: "Update Failed", message: String(e) });
         }
     };
 
@@ -1156,7 +1098,7 @@ export const SettingsPage = memo(function SettingsPage() {
                     {isLinuxDesktop && !isFlatpak && (
                         <Section
                             title="Terminal CLI"
-                            description={<>Expose Theorem&apos;s native engines (dictionary, search, library, article extraction, sync) to your terminal, scripts, and AI agents via the <code className="font-mono">theorem</code> command, including an interactive TUI (<code className="font-mono">theorem tui</code>).</>}
+                            description={<>Expose Modu&apos;s native engines (dictionary, search, library, article extraction, sync) to your terminal, scripts, and AI agents via the <code className="font-mono">theorem</code> command, including an interactive TUI (<code className="font-mono">theorem tui</code>).</>}
                             icon={<Terminal className="w-5 h-5" />}
                         >
                             <SettingRow
@@ -1401,7 +1343,7 @@ export const SettingsPage = memo(function SettingsPage() {
 
             {(activeTab === "about" || visitedTabs.has("about")) && <div className={activeTab === "about" ? "space-y-8" : "hidden"}>
                     <Section
-                        title="Theorem"
+                        title="Modu"
                         description="Local-first reader for PDFs, EPUBs, and RSS"
                         icon={<BookOpen className="w-5 h-5" />}
                     >
@@ -1425,7 +1367,7 @@ export const SettingsPage = memo(function SettingsPage() {
                                 </div>
                                 <div className="flex items-center justify-between py-1.5">
                                     <span className="text-[12px] text-[color:var(--color-text-secondary)]">Made by</span>
-                                    <span className="text-[12px] text-[color:var(--color-text-primary)]">Fundaments</span>
+                                    <span className="text-[12px] text-[color:var(--color-text-primary)]">Jeonhae · Based on Theorem by Fundamentals</span>
                                 </div>
                             </div>
                         </div>
@@ -1438,30 +1380,17 @@ export const SettingsPage = memo(function SettingsPage() {
                     >
                         <div className="space-y-2">
                             <a
-                                href="https://github.com/fundaments-work/Theorem"
+                                href="https://github.com/Jeonhae/Modu"
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 onClick={(e) => {
                                     e.preventDefault();
-                                    void openExternalUrl("https://github.com/fundaments-work/Theorem");
+                                    void openExternalUrl("https://github.com/Jeonhae/Modu");
                                 }}
                                 className="flex items-center gap-2 p-3 border border-[var(--color-border)] text-[12px] text-[var(--color-accent)] hover:bg-[var(--color-surface-hover)] hover:border-[var(--color-accent)] transition-colors"
                             >
                                 <BookOpen className="w-4 h-4" />
                                 <span>GitHub Repository</span>
-                            </a>
-                            <a
-                                href={BUY_ME_MOMO_URL}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={(e) => {
-                                    e.preventDefault();
-                                    void openExternalUrl(BUY_ME_MOMO_URL);
-                                }}
-                                className="flex items-center gap-2 p-3 border border-[var(--color-border)] text-[12px] text-[var(--color-accent)] hover:bg-[var(--color-surface-hover)] hover:border-[var(--color-accent)] transition-colors"
-                            >
-                                <MomoIcon className="w-4 h-4" />
-                                <span>Support Theorem (Buy Me Momo)</span>
                             </a>
                         </div>
                     </Section>
@@ -1470,65 +1399,17 @@ export const SettingsPage = memo(function SettingsPage() {
             {(activeTab === "help" || visitedTabs.has("help")) && <div className={activeTab === "help" ? "space-y-8" : "hidden"}>
                     <Section
                         title="Help & Diagnostics"
-                        description="Get updates, save logs and report a problem"
+                        description="Save logs and report a problem"
                         icon={<AlertCircle className="w-5 h-5" />}
                     >
                         <div className="space-y-2">
-                             {isFlatpak && (
-                                 <p className="text-[12px] text-[color:var(--color-text-secondary)]">
-                                     Updates to this Flatpak come from your software centre.
-                                 </p>
-                             )}
-                             {isTauriDesktop() && !isFlatpak && (updateInfo ? (
-                                 <div className="space-y-2">
-                                     <div className="p-3 border border-[var(--color-accent)]/20 bg-[var(--color-accent)]/5">
-                                         <p className="text-[12px]">{updateInfo.prerelease ? "Beta" : "Update"} Available: v{updateInfo.version}</p>
-                                         {updateInfo.body ? (
-                                             <p className="text-[11px] text-[color:var(--color-text-secondary)] mt-1">{updateInfo.body}</p>
-                                         ) : null}
-                                     </div>
-                                     {!updateInfo.prerelease ? (
-                                         <button
-                                             onClick={handleInstallUpdate}
-                                             className={HELP_ACTION_CLASS}
-                                         >
-                                             <Download className="w-4 h-4" />
-                                             <span>Install Update & Restart</span>
-                                         </button>
-                                     ) : null}
-                                     {updateInfo.prerelease && updateInfo.url ? (
-                                         <a
-                                             href={updateInfo.url}
-                                             target="_blank"
-                                             rel="noopener noreferrer"
-                                             onClick={(e) => {
-                                                 e.preventDefault();
-                                                 void openExternalUrl(updateInfo.url!);
-                                             }}
-                                             className={HELP_ACTION_CLASS}
-                                         >
-                                             <Download className="w-4 h-4" />
-                                             <span>View Beta Release</span>
-                                         </a>
-                                     ) : null}
-                                 </div>
-                             ) : (
-                                 <button
-                                     onClick={handleCheckForUpdates}
-                                     disabled={updateChecking}
-                                     className={HELP_ACTION_CLASS}
-                                 >
-                                     <RefreshCw className={updateChecking ? "w-4 h-4 animate-spin" : "w-4 h-4"} />
-                                     <span>{updateChecking ? "Checking..." : "Check for Updates"}</span>
-                                 </button>
-                             ))}
                             {!isFlatpak && <a
-                                href="https://github.com/fundaments-work/theorem/releases"
+                                href="https://github.com/Jeonhae/Modu/releases"
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 onClick={(e) => {
                                     e.preventDefault();
-                                    void openExternalUrl("https://github.com/fundaments-work/theorem/releases");
+                                    void openExternalUrl("https://github.com/Jeonhae/Modu/releases");
                                 }}
                                 className={HELP_ACTION_CLASS}
                             >
@@ -1536,12 +1417,12 @@ export const SettingsPage = memo(function SettingsPage() {
                                 <span>Download Latest Release</span>
                             </a>}
                             <a
-                                href="https://github.com/fundaments-work/theorem/issues"
+                                href="https://github.com/Jeonhae/Modu/issues"
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 onClick={(e) => {
                                     e.preventDefault();
-                                    void openExternalUrl("https://github.com/fundaments-work/theorem/issues");
+                                    void openExternalUrl("https://github.com/Jeonhae/Modu/issues");
                                 }}
                                 className={HELP_ACTION_CLASS}
                             >

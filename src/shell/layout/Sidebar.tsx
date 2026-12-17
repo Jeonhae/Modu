@@ -6,8 +6,6 @@ import { useUIStore } from "../../core/store";
 import { useSettingsStore } from "../../core/store";
 import type { AppRoute } from "../../core/types";
 import { ModuLogo } from "../ModuLogo";
-import { MomoIcon } from "../../ui/MomoIcon";
-import { useSupportPrompt } from "../../core/lib/support-prompt";
 import { isNavItemActive } from "./nav-items";
 import { usePrimaryDestinations } from "./use-primary-destinations";
 
@@ -16,7 +14,6 @@ export const Sidebar = memo(function Sidebar() {
     const currentRoute = useUIStore((state) => state.currentRoute);
     const setRoute = useUIStore((state) => state.setRoute);
     const currentStreak = useSettingsStore((state) => state.stats.currentStreak);
-    const { isEligible: showSupport, openSupport: handleSupportClick } = useSupportPrompt();
 
     const displayStreak = currentStreak > 0;
 
@@ -76,22 +73,6 @@ export const Sidebar = memo(function Sidebar() {
                         <Flame className={cn(NAV_CONTROL_ICON, "text-[color:var(--color-accent)]")} />
                         <span className="font-mono text-[10px] text-[color:var(--color-text-primary)]">{currentStreak}</span>
                     </div>
-                )}
-                {showSupport && (
-                    <button
-                        type="button"
-                        onClick={() => void handleSupportClick()}
-                        className="group relative flex h-12 w-12 items-center justify-center text-[color:var(--color-text-secondary)] ui-signal-hover"
-                        aria-label="Support Theorem on Buy Me Momo"
-                    >
-                        <MomoIcon className={NAV_CONTROL_ICON} />
-                        <span
-                            className="pointer-events-none absolute left-full top-1/2 z-30 ml-1 hidden -translate-y-1/2 whitespace-nowrap border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-2 py-1 text-xs text-[color:var(--color-text-primary)] group-hover:flex group-focus-visible:flex"
-                            aria-hidden="true"
-                        >
-                            Support Theorem on Buy Me Momo
-                        </span>
-                    </button>
                 )}
                 {/* Utilities, apart from the destinations: the same pair phones keep in the top bar. */}
                 {railButton("statistics", "Statistics", <BarChart3 className={NAV_CONTROL_ICON} />, () => setRoute("statistics"))}
