@@ -416,7 +416,7 @@ export function buildFallbackCoverSvg(title: string, author: string): string {
   <rect x="72" y="72" width="756" height="1206" fill="none" stroke="#18181b" stroke-width="1"/>
   
   <!-- Header series mark -->
-  <text x="450" y="160" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="18" fill="#71717a" font-weight="700" letter-spacing="8">THEOREM CLASSICS</text>
+  <text x="450" y="160" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="18" fill="#71717a" font-weight="700" letter-spacing="8">MODU CLASSICS</text>
   <line x1="360" y1="190" x2="540" y2="190" stroke="#3f3f46" stroke-width="1.5"/>
 
   <!-- Title & Author Block -->
@@ -430,12 +430,8 @@ export function buildFallbackCoverSvg(title: string, author: string): string {
     </text>
   </g>
 
-  <!-- Bottom emblem -->
-  <g transform="translate(442, 1170)">
-    <rect x="0" y="0" width="3.5" height="28" fill="#71717a"/>
-    <rect x="0" y="12" width="18" height="3.5" fill="#71717a"/>
-  </g>
-  <text x="450" y="1230" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14" fill="#71717a" font-weight="700" letter-spacing="4">THEOREM</text>
+  <!-- Bottom brand -->
+  <text x="450" y="1230" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14" fill="#71717a" font-weight="700" letter-spacing="4">MODU</text>
 </svg>`;
 }
 
