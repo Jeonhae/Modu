@@ -591,7 +591,17 @@ mod identity_tests {
     use super::APP_IDENTIFIER;
 
     #[test]
-    fn app_identifier_is_modu() {
+    fn cli_and_tauri_conf_share_modu_identity() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         assert_eq!(APP_IDENTIFIER, "io.github.jeonhae.modu");
+        assert_eq!(config["identifier"], APP_IDENTIFIER);
+        assert_eq!(config["productName"], "Modu");
+        assert_eq!(config["mainBinaryName"], "Modu");
+        assert_eq!(config["app"]["windows"][0]["title"], "Modu");
+        assert_eq!(
+            config["bundle"]["windows"]["wix"]["upgradeCode"],
+            "33ce22ab-c056-58c0-99c4-d51feb817236"
+        );
     }
 }

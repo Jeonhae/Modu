@@ -69,7 +69,7 @@ mod tests {
 
     #[test]
     fn underscores_and_dashes_are_accepted() {
-        let id = Some("io.github.jeonhae.modu-beta");
+        let id = Some("io.github.jeonhae.Modu_Work-beta");
         assert_eq!(valid_flatpak_id(true, id).as_deref(), id);
     }
 }
