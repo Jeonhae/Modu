@@ -8,8 +8,12 @@ import { AppTitlebar } from "../src/shell/AppTitlebar";
 // @ts-expect-error React 19 act environment flag
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
+const { mockIsMobile } = vi.hoisted(() => ({
+    mockIsMobile: vi.fn(() => false),
+}));
+
 vi.mock("../src/core/lib/env", () => ({
-    isMobile: () => false,
+    isMobile: () => mockIsMobile(),
     isTauri: () => false,
     isTauriMobile: () => false,
     isTauriDesktop: () => false,
@@ -28,6 +32,8 @@ function render(ui: React.ReactElement) {
 afterEach(() => {
     while (mounted.length) act(() => mounted.pop()!.unmount());
     document.body.innerHTML = "";
+    mockIsMobile.mockReturnValue(false);
+    mockIsMobile.mockClear();
 });
 
 describe("Modu shell has no upstream support prompt", () => {
@@ -37,8 +43,20 @@ describe("Modu shell has no upstream support prompt", () => {
         expect(container.textContent).not.toContain("Support Theorem");
     });
 
-    it("does not render a Buy Me Momo support button in the titlebar", () => {
+    it("does not render a Buy Me Momo support button in the titlebar on mobile", () => {
+        mockIsMobile.mockReturnValue(true);
         const container = render(<AppTitlebar title="Modu" />);
+        expect(mockIsMobile).toHaveBeenCalled();
+        expect(container.querySelector("input")).not.toBeNull();
+        expect(container.querySelector('[aria-label*="Buy Me Momo"]')).toBeNull();
+        expect(container.querySelector('button[aria-label*="Support"]')).toBeNull();
+    });
+
+    it("does not render a Buy Me Momo support button in the titlebar on desktop", () => {
+        mockIsMobile.mockReturnValue(false);
+        const container = render(<AppTitlebar title="Modu" />);
+        expect(mockIsMobile).toHaveBeenCalled();
+        expect(container.querySelector("input")).not.toBeNull();
         expect(container.querySelector('[aria-label*="Buy Me Momo"]')).toBeNull();
     });
 });
