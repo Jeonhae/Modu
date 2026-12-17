@@ -264,6 +264,7 @@ class View {
     #column = true
     #size
     #layout = {}
+    #contentSize = 0
     constructor({ container, onExpand }) {
         this.container = container
         this.onExpand = onExpand
@@ -300,6 +301,9 @@ class View {
     }
     get document() {
         return this.#iframe.contentDocument
+    }
+    get contentSize() {
+        return this.#contentSize
     }
     async load(src, afterLoad, beforeRender) {
         if (typeof src !== 'string') throw new Error(`${src} is not string`)
@@ -435,6 +439,7 @@ class View {
                 const contentStart = this.#vertical ? 0
                     : this.#rtl ? (contentRect ? rootRect.right - contentRect.right : 0) : (contentRect ? contentRect.left - rootRect.left : 0)
                 const contentSize = contentStart + (contentRect && contentRect[side] > 0 ? contentRect[side] : (rootRect[side] || 1))
+                this.#contentSize = finiteNumber(contentSize, 0)
                 const columnSize = this.#size || (this.#vertical ? rootRect.height : rootRect.width) || 1
                 const pageCount = Math.max(1, Math.ceil(contentSize / columnSize))
                 const expandedSize = pageCount * columnSize
@@ -455,6 +460,7 @@ class View {
                 const side = this.#vertical ? 'width' : 'height'
                 const otherSide = this.#vertical ? 'height' : 'width'
                 const contentSize = documentElement.getBoundingClientRect()[side]
+                this.#contentSize = finiteNumber(contentSize, 0)
                 const expandedSize = contentSize
                 const { margin } = this.#layout
                 // Add a generous bottom buffer (64px) in scrolled mode so fixed bottom chrome never obscures the last lines of text
@@ -512,7 +518,6 @@ export class Paginator extends HTMLElement {
     #margin = 0
     #index = -1
     #anchor = 0 
-    #justAnchored = false
     #locked = false 
     #styles
     #styleMap = new WeakMap()
@@ -537,6 +542,13 @@ export class Paginator extends HTMLElement {
     #touchMoveBound = e => this.#onTouchMove(e)
     #touchEndBound = e => this.#onTouchEnd(e)
     #touchCancelBound = e => this.#onTouchCancel(e)
+    #scaleOffsetX = 0
+    #scaleOffsetY = 0
+    #lastReadingScroll = null
+    #layoutSignature = null
+    #styleKey = ''
+    #styleRevision = 0
+    #rendering = false
     
     #selectionActiveUntil = 0
     
@@ -719,10 +731,16 @@ export class Paginator extends HTMLElement {
         this.#observer.observe(this.#container)
         this.#container.addEventListener('scroll', () => this.dispatchEvent(new Event('scroll')))
         this.#container.addEventListener('scroll', debounce(() => {
-            if (this.scrolled) {
-                if (this.#justAnchored) this.#justAnchored = false
-                else this.#afterScroll('scroll')
-            }
+            if (!this.scrolled) return
+            const container = this.#container
+            if (!container) return
+            const readingOffset = finiteNumber(container[this.scrollProp], 0)
+            const last = this.#lastReadingScroll
+            // Cross-axis pan and zoom focal scroll corrections never change the
+            // reading-axis offset; only reading-axis movement may relocate.
+            if (last !== null && Math.abs(readingOffset - last) <= 0.5) return
+            this.#lastReadingScroll = readingOffset
+            this.#afterScroll('scroll')
         }, 250))
 
         const opts = { passive: false }
@@ -766,8 +784,11 @@ export class Paginator extends HTMLElement {
             case 'gap':
             case 'margin':
             case 'max-block-size':
+                this.#top.style.setProperty('--_' + name, value)
+                break
             case 'max-column-count':
                 this.#top.style.setProperty('--_' + name, value)
+                this.render()
                 break
             case 'max-inline-size':
                 
@@ -848,7 +869,10 @@ export class Paginator extends HTMLElement {
         }
         this.#view = new View({
             container: this,
-            onExpand: () => this.#scrollToAnchor(this.#anchor),
+            onExpand: () => {
+                this.#refreshStageBounds()
+                if (!this.#rendering) this.#reanchorForLayout()
+            },
         })
         this.#panStage.append(this.#view.element)
         this.#applyViewScale()
@@ -932,6 +956,7 @@ export class Paginator extends HTMLElement {
         if (this.getAttribute('flow') === 'scrolled') {
             this.#pageOffset = 0
             this.resetStagePan()
+            this.#lastReadingScroll = finiteNumber(this.#container?.[this.scrollProp], 0)
             const el = this.#view.element
             if (el) {
                 el.style.transform = ''
@@ -939,11 +964,17 @@ export class Paginator extends HTMLElement {
             }
         }
         this.#refreshStageBounds()
-        this.#view.render(this.#beforeRender({
+        const layout = this.#beforeRender({
             vertical: this.#vertical,
             rtl: this.#rtl,
-        }))
-        this.#scrollToAnchor(this.#anchor)
+        })
+        this.#rendering = true
+        try {
+            this.#view.render(layout)
+        } finally {
+            this.#rendering = false
+        }
+        this.#reanchorForLayout()
     }
     get scrolled() {
         return this.getAttribute('flow') === 'scrolled'
@@ -960,7 +991,10 @@ export class Paginator extends HTMLElement {
     }
     get size() {
         const { width, height } = this.#readLogicalViewport()
-        return finitePositive(this.sideProp === 'width' ? width : height, 1)
+        const base = finitePositive(this.sideProp === 'width' ? width : height, 1)
+        return this.scrolled
+            ? base / finitePositive(this.#viewScale, 1)
+            : base
     }
     get viewSize() {
         const raw = this.#view?.element?.getBoundingClientRect?.()[this.sideProp]
@@ -1039,12 +1073,21 @@ export class Paginator extends HTMLElement {
         const { width, height } = this.#readLogicalViewport()
         if (width > 0) this.#scaleStage.style.width = `${width}px`
         else this.#scaleStage.style.removeProperty('width')
+        const scale = finitePositive(this.#viewScale, 1)
         if (this.scrolled) {
             if (this.#vertical) {
                 // Vertical scrolled content sizes its width inline and relies
                 // on a definite height through pan-stage -> view -> iframe.
                 this.#scaleStage.style.height = height > 0 ? `${height}px` : '100%'
                 this.#scaleStage.style.removeProperty('min-height')
+            } else if (scale < 1) {
+                // A transform does not shrink the scroll container's layout
+                // footprint. At scales below 100% size the stage to the scaled
+                // visual footprint so the scroll extent matches the content.
+                const visualHeight = Math.max(0, finiteNumber(this.viewSize * scale, 0))
+                const layoutHeight = Math.max(height, visualHeight)
+                this.#scaleStage.style.height = layoutHeight > 0 ? `${layoutHeight}px` : 'auto'
+                this.#scaleStage.style.minHeight = height > 0 ? `${height}px` : '100%'
             } else {
                 this.#scaleStage.style.height = 'auto'
                 this.#scaleStage.style.minHeight = height > 0 ? `${height}px` : '100%'
@@ -1053,16 +1096,10 @@ export class Paginator extends HTMLElement {
             this.#scaleStage.style.height = height > 0 ? `${height}px` : '100%'
             this.#scaleStage.style.removeProperty('min-height')
         }
+        this.#applyScaleTransform(scale)
         this.#clampStagePan()
     }
-    #applyViewScale() {
-        const scale = finitePositive(parseFloat(this.getAttribute('view-scale')), 1)
-        const previousScale = finitePositive(this.#viewScale, 1)
-        const scaleChanged = scale !== previousScale
-        // Gesture zoom requests already announce their transform start (pinch
-        // on first move, double-tap before requesting the zoom change).
-        const gestureZoom = Boolean(this.#pendingFocal) || this.#gesture?.kind === 'pinch'
-        this.#viewScale = scale
+    #setRawScaleTransform(scale) {
         if (!this.#scaleStage) return
         if (scale === 1) {
             this.#scaleStage.style.transform = ''
@@ -1071,26 +1108,80 @@ export class Paginator extends HTMLElement {
             this.#scaleStage.style.transform = `scale(${scale})`
             this.#scaleStage.style.willChange = 'transform'
         }
+    }
+    #applyScaleTransform(scale = finitePositive(this.#viewScale, 1)) {
+        if (!this.#scaleStage) return
+        if (scale === 1) {
+            this.#scaleOffsetX = 0
+            this.#scaleOffsetY = 0
+            this.#scaleStage.style.transform = ''
+            this.#scaleStage.style.willChange = ''
+            return
+        }
+        let offsetX = 0
+        let offsetY = 0
+        if (this.scrolled) {
+            const { width, height } = this.#readLogicalViewport()
+            const safeWidth = Math.max(0, finiteNumber(width, 0))
+            const safeHeight = Math.max(0, finiteNumber(height, 0))
+            const footprintWidth = this.#vertical ? this.viewSize : safeWidth
+            const footprintHeight = this.#vertical ? safeHeight : this.viewSize
+            const scaledWidth = footprintWidth * scale
+            const scaledHeight = footprintHeight * scale
+            if (scaledWidth > 0 && scaledWidth < safeWidth)
+                offsetX = (safeWidth - scaledWidth) / 2
+            if (scaledHeight > 0 && scaledHeight < safeHeight)
+                offsetY = (safeHeight - scaledHeight) / 2
+            offsetX = Math.max(0, finiteNumber(offsetX, 0))
+            offsetY = Math.max(0, finiteNumber(offsetY, 0))
+        }
+        this.#scaleOffsetX = offsetX
+        this.#scaleOffsetY = offsetY
+        this.#scaleStage.style.transform = offsetX || offsetY
+            ? `translate(${offsetX}px, ${offsetY}px) scale(${scale})`
+            : `scale(${scale})`
+        this.#scaleStage.style.willChange = 'transform'
+    }
+    #applyViewScale() {
+        const scale = finitePositive(parseFloat(this.getAttribute('view-scale')), 1)
+        const previousScale = finitePositive(this.#viewScale, 1)
+        const scaleChanged = scale !== previousScale
+        // Gesture zoom requests already announce their transform start (pinch
+        // on first move, double-tap before requesting the zoom change).
+        const gestureZoom = Boolean(this.#pendingFocal) || this.#gesture?.kind === 'pinch'
+        const oldOffsetX = this.#scaleOffsetX
+        const oldOffsetY = this.#scaleOffsetY
+        const oldPanX = finiteNumber(this.#panX, 0)
+        const oldPanY = finiteNumber(this.#panY, 0)
+        const oldScrollLeft = finiteNumber(this.#container?.scrollLeft, 0)
+        const oldScrollTop = finiteNumber(this.#container?.scrollTop, 0)
+        this.#viewScale = scale
+        if (!this.#scaleStage) return
+        // Refresh the raw scale first so the view rect measured for logical
+        // footprint/centering reflects the new scale once.
+        this.#setRawScaleTransform(scale)
         this.#refreshStageBounds()
         if (scaleChanged && !gestureZoom) this.#notifyStageTransformStart()
         const pending = this.#pendingFocal
         this.#pendingFocal = null
-        if (pending && scaleChanged) this.#applyPendingFocal(pending, scale)
+        if (pending && scaleChanged) {
+            this.#applyPendingFocal(pending, scale, oldOffsetX, oldOffsetY)
+        } else if (scaleChanged && !gestureZoom) {
+            this.#applyCenterFocal(
+                previousScale, oldPanX, oldPanY, oldScrollLeft, oldScrollTop,
+                oldOffsetX, oldOffsetY, scale,
+            )
+        }
+        if (this.scrolled && scaleChanged) this.#syncReadingScroll()
     }
-    #applyPendingFocal(pending, scale) {
-        if (!pending || !Number.isFinite(pending.x) || !Number.isFinite(pending.y)) return
-        if (gestureNow() - finiteNumber(pending.time, 0) > PINCH_ZOOM_MAX_AGE_MS) return
-        const targetScale = finitePositive(pending.targetScale, 0)
-        if (targetScale > 0 && Math.abs(scale - targetScale) > 1e-3) return
-        const oldScale = finitePositive(pending.oldScale, 1)
-        const focalX = pending.x
-        const focalY = pending.y
+    #applyZoomFocalAt(focalX, focalY, oldScale, oldPanX, oldPanY, oldScrollLeft, oldScrollTop,
+        oldOffsetX, oldOffsetY, scale) {
+        if (!Number.isFinite(focalX) || !Number.isFinite(focalY)) return
+        const safeOldScale = finitePositive(oldScale, 1)
         if (!this.scrolled) {
             const metrics = this.stageMetrics
-            const oldPanX = finiteNumber(pending.oldPanX, 0)
-            const oldPanY = finiteNumber(pending.oldPanY, 0)
-            const baseX = (focalX + oldPanX) / oldScale
-            const baseY = (focalY + oldPanY) / oldScale
+            const baseX = (focalX + finiteNumber(oldPanX, 0)) / safeOldScale
+            const baseY = (focalY + finiteNumber(oldPanY, 0)) / safeOldScale
             this.setStagePan(
                 clampPan(baseX * scale - focalX, metrics.maxPanX),
                 clampPan(baseY * scale - focalY, metrics.maxPanY),
@@ -1099,12 +1190,12 @@ export class Paginator extends HTMLElement {
         }
         const container = this.#container
         if (!container) return
-        const oldLeft = finiteNumber(pending.oldScrollLeft, finiteNumber(container.scrollLeft, 0))
-        const oldTop = finiteNumber(pending.oldScrollTop, finiteNumber(container.scrollTop, 0))
-        const baseX = (oldLeft + focalX) / oldScale
-        const baseY = (oldTop + focalY) / oldScale
-        let nextLeft = baseX * scale - focalX
-        let nextTop = baseY * scale - focalY
+        const baseX = (focalX - finiteNumber(oldOffsetX, 0)
+            + finiteNumber(oldScrollLeft, 0)) / safeOldScale
+        const baseY = (focalY - finiteNumber(oldOffsetY, 0)
+            + finiteNumber(oldScrollTop, 0)) / safeOldScale
+        let nextLeft = this.#scaleOffsetX + baseX * scale - focalX
+        let nextTop = this.#scaleOffsetY + baseY * scale - focalY
         const clientWidth = finitePositive(container.clientWidth, 0)
         const clientHeight = finitePositive(container.clientHeight, 0)
         const scrollWidth = finitePositive(container.scrollWidth, 0)
@@ -1121,6 +1212,41 @@ export class Paginator extends HTMLElement {
         }
         container.scrollLeft = nextLeft
         container.scrollTop = nextTop
+        this.#syncReadingScroll()
+    }
+    #applyCenterFocal(oldScale, oldPanX, oldPanY, oldScrollLeft, oldScrollTop,
+        oldOffsetX, oldOffsetY, scale) {
+        const { width, height } = this.#readLogicalViewport()
+        const focalX = Math.max(0, finiteNumber(width, 0)) / 2
+        const focalY = Math.max(0, finiteNumber(height, 0)) / 2
+        this.#applyZoomFocalAt(
+            focalX, focalY, oldScale, oldPanX, oldPanY, oldScrollLeft, oldScrollTop,
+            oldOffsetX, oldOffsetY, scale,
+        )
+    }
+    #applyPendingFocal(pending, scale, fallbackOldOffsetX = 0, fallbackOldOffsetY = 0) {
+        if (!pending || !Number.isFinite(pending.x) || !Number.isFinite(pending.y)) return
+        if (gestureNow() - finiteNumber(pending.time, 0) > PINCH_ZOOM_MAX_AGE_MS) return
+        const targetScale = finitePositive(pending.targetScale, 0)
+        if (targetScale > 0 && Math.abs(scale - targetScale) > 1e-3) return
+        const oldScale = finitePositive(pending.oldScale, 1)
+        const oldPanX = finiteNumber(pending.oldPanX, 0)
+        const oldPanY = finiteNumber(pending.oldPanY, 0)
+        const container = this.#container
+        const oldScrollLeft = finiteNumber(pending.oldScrollLeft,
+            finiteNumber(container?.scrollLeft, 0))
+        const oldScrollTop = finiteNumber(pending.oldScrollTop,
+            finiteNumber(container?.scrollTop, 0))
+        const oldOffsetX = finiteNumber(pending.oldOffsetX, fallbackOldOffsetX)
+        const oldOffsetY = finiteNumber(pending.oldOffsetY, fallbackOldOffsetY)
+        this.#applyZoomFocalAt(
+            pending.x, pending.y, oldScale, oldPanX, oldPanY,
+            oldScrollLeft, oldScrollTop, oldOffsetX, oldOffsetY, scale,
+        )
+    }
+    #syncReadingScroll() {
+        if (!this.scrolled || !this.#container) return
+        this.#lastReadingScroll = finiteNumber(this.#container[this.scrollProp], 0)
     }
     setZoomFocalPoint(focalX, focalY) {
         if (typeof focalX !== 'number' || !Number.isFinite(focalX)) return
@@ -1139,6 +1265,8 @@ export class Paginator extends HTMLElement {
             oldPanY: this.#panY,
             oldScrollLeft: finiteNumber(this.#container?.scrollLeft, 0),
             oldScrollTop: finiteNumber(this.#container?.scrollTop, 0),
+            oldOffsetX: this.#scaleOffsetX,
+            oldOffsetY: this.#scaleOffsetY,
             time: gestureNow(),
         }
     }
@@ -1625,6 +1753,8 @@ export class Paginator extends HTMLElement {
                 oldPanY: this.#panY,
                 oldScrollLeft: finiteNumber(this.#container?.scrollLeft, 0),
                 oldScrollTop: finiteNumber(this.#container?.scrollTop, 0),
+                oldOffsetX: this.#scaleOffsetX,
+                oldOffsetY: this.#scaleOffsetY,
                 time: gestureNow(),
             }
         } else {
@@ -2223,7 +2353,7 @@ export class Paginator extends HTMLElement {
                 ? ({ top, bottom }) => ({ left: top, right: bottom })
                 : f => f
     }
-    async #scrollToRect(rect, reason, preservePan = false) {
+    async #scrollToRect(rect, reason, preservePan = false, centerTarget = !preservePan) {
         if (!rect) return
         if (this.scrolled) {
             if (!(this.viewSize > 0)) return this.#scrollTo(0, reason)
@@ -2237,7 +2367,7 @@ export class Paginator extends HTMLElement {
         const maxPage = Math.max(1, this.pages > 2 ? this.pages - 2 : 1)
         const targetPage = Math.max(1, Math.min(rawPage, maxPage))
         await this.#scrollToPage(targetPage, reason, undefined, !preservePan)
-        if (this.#viewScale > 1 && !preservePan) {
+        if (this.#viewScale > 1 && !preservePan && centerTarget) {
             const metrics = this.stageMetrics
             const scale = finitePositive(this.#viewScale, 1)
             const pageSize = finitePositive(this.size, 1)
@@ -2282,11 +2412,14 @@ export class Paginator extends HTMLElement {
             : finiteNumber(this.#pageOffset, 0)
         const apply = (x, animate = true) => {
             const safeX = finiteNumber(x, 0)
-            if (scrolled) this.#container[this.scrollProp] = safeX
-            else this.#setViewPosition(safeX, animate)
+            if (scrolled) {
+                this.#container[this.scrollProp] = safeX
+                this.#syncReadingScroll()
+            } else this.#setViewPosition(safeX, animate)
         }
         if (cur() === target) {
             this.#scrollBounds = [signedTarget, this.atStart ? 0 : size, this.atEnd ? 0 : size]
+            if (scrolled) this.#syncReadingScroll()
             this.#afterScroll(reason)
             
             if (!scrolled) apply(target, false)
@@ -2315,7 +2448,7 @@ export class Paginator extends HTMLElement {
     async scrollToAnchor(anchor, select) {
         return this.#scrollToAnchor(anchor, select ? 'selection' : 'navigation')
     }
-    async #scrollToAnchor(anchor, reason = 'anchor', preservePan = reason === 'anchor') {
+    async #scrollToAnchor(anchor, reason = 'anchor', preservePan = false, centerTarget = !preservePan) {
         if (typeof anchor === 'function') this.#anchor = anchor
         else if (typeof this.#anchor !== 'function') this.#anchor = anchor
         const resolvedAnchor = typeof anchor === 'function' && this.#view?.document
@@ -2361,7 +2494,7 @@ export class Paginator extends HTMLElement {
                 }
             }
             if (rect) {
-                await this.#scrollToRect(rect, reason, preservePan)
+                await this.#scrollToRect(rect, reason, preservePan, centerTarget)
                 return
             }
         }
@@ -2389,7 +2522,7 @@ export class Paginator extends HTMLElement {
         
         if (reason !== 'selection' && reason !== 'navigation' && reason !== 'anchor')
             this.#anchor = range
-        else this.#justAnchored = true
+        if (this.scrolled) this.#syncReadingScroll()
 
         const index = this.#index
         const detail = { reason, range, index, fraction: 0 }
@@ -2517,8 +2650,9 @@ export class Paginator extends HTMLElement {
     #scrollNext(distance) {
         if (!this.#view) return true
         if (this.scrolled) {
-            if (this.viewSize - this.end > 2) return this.#scrollTo(
-                Math.min(this.viewSize, distance ? this.start + distance : this.end), null, true)
+            const maxStart = Math.max(0, this.viewSize - this.size)
+            if (maxStart - this.start > 2) return this.#scrollTo(
+                Math.min(maxStart, distance ? this.start + distance : this.end), null, true)
             return true
         }
         if (this.atEnd) return
@@ -2527,9 +2661,17 @@ export class Paginator extends HTMLElement {
         return this.#scrollToPage(page, 'page', true).then(() => page >= pages - 1)
     }
     get atStart() {
+        if (this.scrolled) {
+            return this.#adjacentIndex(-1) == null && this.start <= 0.5
+        }
         return this.#adjacentIndex(-1) == null && this.page <= 1
     }
     get atEnd() {
+        if (this.scrolled) {
+            if (this.#adjacentIndex(1) != null) return false
+            const viewSize = this.viewSize
+            return viewSize <= 0 || this.end >= viewSize - 2
+        }
         return this.#adjacentIndex(1) == null && this.page >= this.pages - 2
     }
     #adjacentIndex(dir) {
@@ -2586,8 +2728,52 @@ export class Paginator extends HTMLElement {
         }]
         return []
     }
+    #layoutSignatureKey() {
+        const { width, height } = this.#readLogicalViewport()
+        const view = this.#view
+        const doc = view?.document
+        const rootFontSize = doc?.documentElement?.style?.getPropertyValue?.('font-size') ?? ''
+        const bodyFontSize = doc?.body?.style?.getPropertyValue?.('font-size') ?? ''
+        const viewStyle = view?.element?.style
+        const contentSize = finiteNumber(view?.contentSize, 0)
+        const sideSize = viewStyle?.[this.sideProp] ?? ''
+        return [
+            this.getAttribute('flow') ?? '',
+            this.getAttribute('max-inline-size') ?? '',
+            this.getAttribute('max-column-count') ?? '',
+            this.getAttribute('max-block-size') ?? '',
+            this.getAttribute('gap') ?? '',
+            this.getAttribute('margin') ?? '',
+            this.#vertical ? 'vertical' : 'horizontal',
+            this.#rtl ? 'rtl' : 'ltr',
+            Math.round(finiteNumber(width, 0) * 1000) / 1000,
+            Math.round(finiteNumber(height, 0) * 1000) / 1000,
+            Math.round(contentSize * 1000) / 1000,
+            Math.round(this.viewSize * 1000) / 1000,
+            sideSize,
+            rootFontSize,
+            bodyFontSize,
+            this.#styleRevision,
+        ].join('|')
+    }
+    async #reanchorForLayout() {
+        const signature = this.#layoutSignatureKey()
+        const changed = signature !== this.#layoutSignature
+        this.#layoutSignature = signature
+        // A base layout change invalidates old visual pan coordinates: reset
+        // pan to the anchored page's base origin (clamped) without recentering
+        // a target. Pure same-layout internal re-anchors keep the live pan.
+        return this.#scrollToAnchor(this.#anchor, 'anchor', !changed, false)
+    }
     setStyles(styles) {
         this.#styles = styles
+        const nextStyleKey = Array.isArray(styles)
+            ? styles.map(part => part == null ? '' : String(part)).join('\u0000')
+            : String(styles ?? '')
+        if (nextStyleKey !== this.#styleKey) {
+            this.#styleKey = nextStyleKey
+            this.#styleRevision += 1
+        }
         const $$styles = this.#styleMap.get(this.#view?.document)
         if (!$$styles) return
         const [$beforeStyle, $style] = $$styles

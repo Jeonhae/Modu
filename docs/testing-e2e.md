@@ -440,9 +440,12 @@ annotations through the app's SQLite IPC commands. Its reflow Zoom scenarios cov
   the result lands in Chapter 4 with the stage still at 1.5×.
 
 The reopen E2E assertions check the settled restored page and scale. First-frame
-“no 100% flash”, no extra pagination/anchor-resolution work on initial open, and center
-anchor math are covered by the engine/runtime Vitest suites rather than sampled from the
-WebDriver first frame.
+“no 100% flash” is inferred from the engine initial-typography Vitest assertions that
+`view-scale` is applied before initial navigation, not sampled from the WebDriver first
+frame. Settings/preset and gesture center/focal anchoring at paged and scroll zooms is
+covered by the runtime/engine Vitest suites (`tests/foliate-paginator-view-scale.test.ts`
+and `tests/reflow-gesture-runtime.test.tsx`). Native E2E does not sample the first paint
+frame or measure extra pagination/anchor-resolution work during initial open.
 
 Not covered by native E2E (recorded limitations; do not infer a pass for these):
 

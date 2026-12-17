@@ -81,17 +81,27 @@ responsive/article state changes.
 ### Reflow geometric Zoom stage, input and coordinates
 
 The paginator's static layers are `#container > #scale-stage > #pan-stage > view element`.
-`#scale-stage` carries `scale(viewScale)` (cleared with `will-change` at 1.0), `#pan-stage` carries
-the paged pan offset in local units (`translate3d(-panX / viewScale, -panY / viewScale, 0)`) clamped
-to `viewport * (scale - 1)`, and `#view.element` keeps its logical page `translate3d` and 0.3s
-page-turn transition. `#createView()` and every section replacement remove/append the view element
-inside `#pan-stage`; a loaded iframe is never reparented, and a new chapter or section mounts
-inside the active stage from its first frame (no 100% flash or offset jump). Scrolled flow keeps
-real `#container` scrolling with `scrollbar-gutter: stable`; logical viewport dimensions subtract
-per-axis scrollbar gutters. Paged `#container` remains `overflow: clip`, with explicit pan
-scrollbars shown only when `scale > 1` and overflow exists. Logical `size`, `viewSize`
-(`getBoundingClientRect().size / viewScale`), `start`/`end`, page count, progress fractions and
-navigation anchors use base geometry; `relocate` fractions and scroll extents stay base-calculated.
+`#scale-stage` carries `scale(viewScale)` (cleared with `will-change` at 1.0), plus a centering
+`translate(...)` and scaled-footprint layout height for scaled-down/fitting scrolled content;
+`#pan-stage` carries the paged pan offset in local units
+(`translate3d(-panX / viewScale, -panY / viewScale, 0)`) clamped to `viewport * (scale - 1)`, and
+`#view.element` keeps its logical page `translate3d` and 0.3s page-turn transition. `#createView()`
+and every section replacement remove/append the view element inside `#pan-stage`; a loaded iframe
+is never reparented, and a new chapter or section mounts inside the active stage from its first
+frame (no 100% flash or offset jump). Scrolled flow keeps real `#container` scrolling with
+`scrollbar-gutter: stable`; logical viewport dimensions subtract per-axis scrollbar gutters, and
+the scrolled visible `size` is the raw container side divided by `viewScale`. Paged
+`#container` remains `overflow: clip`, with explicit pan scrollbars shown only when `scale > 1`
+and overflow exists. Logical `size`, `viewSize` (`getBoundingClientRect().size / viewScale`),
+`start`/`end`, page count, `atStart`/`atEnd`, scroll next/prev steps, visible ranges, progress
+fractions and navigation anchors use base geometry; `relocate` fractions and scroll extents stay
+base-calculated. Settings/preset `view-scale` changes preserve the content point at the visual
+viewport center (paged pan or scrolled scroll offsets, clamped) unless a gesture focal point is
+pending; scrolled cross-axis scroll and zoom-focal scroll corrections do not emit `relocate` or
+change progress. A base-layout signature (viewport size, flow/layout attributes, generated styles,
+root/body font size, view content extent) resets paged pan to the anchored page origin and clamps
+on reflow, while pure same-layout internal re-anchors keep the live pan; focus/selection/navigation
+targets still recenter visibly.
 
 One shared gesture controller in the paginator owns iframe-local
 `touchstart`/`touchmove`/`touchend`/`touchcancel` and wheel input, attached to the active section

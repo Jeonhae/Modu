@@ -932,12 +932,16 @@ describe("reflow paginator gesture runtime", () => {
             frames.step();
             expect(requests).toEqual([]);
 
-            // Subsequent scale change must not apply a stale pinch focal point.
+            // Subsequent settings-style scale change anchors the viewport
+            // center instead of applying a stale pinch focal point.
             paginator.setAttribute("view-scale", "2");
-            expect(paginator.getStagePan()).toEqual({ x: 50, y: 75 });
+            expect(paginator.getStagePan().x).toBeCloseTo(133.3333333333, 5);
+            expect(paginator.getStagePan().y).toBeCloseTo(200, 5);
+            paginator.setAttribute("view-scale", "1.5");
+            expect(paginator.getStagePan().x).toBeCloseTo(50, 5);
+            expect(paginator.getStagePan().y).toBeCloseTo(75, 5);
 
             // A pinch queued then canceled must also discard its pending focal.
-            paginator.setAttribute("view-scale", "1.5");
             paginator.setStagePan(80, 90);
             dispatchTouch(doc.body, "touchstart", [touch(100, 100), touch(200, 100)]);
             dispatchTouch(doc.body, "touchmove", [touch(50, 100), touch(250, 100)]);
@@ -945,7 +949,10 @@ describe("reflow paginator gesture runtime", () => {
             frames.step();
             expect(requests).toEqual([]);
             paginator.setAttribute("view-scale", "2");
-            expect(paginator.getStagePan()).toEqual({ x: 80, y: 90 });
+            // Center anchoring (not the canceled 2x pinch focal) from 150%:
+            // base center = ((200+80)/1.5, (300+90)/1.5).
+            expect(paginator.getStagePan().x).toBeCloseTo(173.3333333333, 5);
+            expect(paginator.getStagePan().y).toBeCloseTo(220, 5);
         } finally {
             destroyPaginator(paginator);
         }
@@ -1229,6 +1236,52 @@ describe("reflow paginator gesture runtime", () => {
             doc.dispatchEvent(new Event("selectionchange"));
             expect(relocates.length).toBeGreaterThan(0);
             expect(relocates.at(-1)?.reason).toBe("anchor");
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("recenters focus and selection targets instead of preserving stale paged pan", async () => {
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame, doc } = await loadSection(paginator, 0, {
+                beforeLoad: (sectionDoc) => {
+                    sectionDoc.body.innerHTML = "<p><span id='target'>target text</span></p>";
+                },
+            });
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 3000, 900);
+            paginator.setAttribute("view-scale", "1.5");
+            await paginator.scrollToAnchor(0);
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+
+            const target = doc.getElementById("target") as HTMLElement;
+            Object.defineProperty(target, "getClientRects", {
+                configurable: true,
+                value: () => [new DOMRect(700, 500, 20, 20)],
+            });
+
+            // Focusin scrolls the focused element into view with target-centered pan.
+            const frames = installFrameQueue();
+            target.dispatchEvent(new Event("focusin", { bubbles: true }));
+            expect(frames.pending()).toBeGreaterThan(0);
+            frames.step();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(paginator.page).toBe(2);
+            expect(paginator.getStagePan()).toEqual({ x: 200, y: 300 });
+
+            // Selection/TTS anchor scrolling recenters the target too.
+            paginator.setStagePan(0, 0);
+            const range = doc.createRange();
+            range.selectNodeContents(target);
+            Object.defineProperty(range, "getClientRects", {
+                configurable: true,
+                value: () => [new DOMRect(1000, 300, 20, 20)],
+            });
+            await paginator.scrollToAnchor(range, true);
+            expect(paginator.page).toBe(3);
+            expect(paginator.getStagePan()).toEqual({ x: 100, y: 150 });
         } finally {
             destroyPaginator(paginator);
         }

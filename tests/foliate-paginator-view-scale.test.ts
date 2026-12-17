@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../src/features/reader/foliate-js-runtime/paginator.js";
+import { FoliateEngine } from "../src/features/reader/engines/foliate-engine";
 
 const iframeSrcDescriptor = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src");
 
@@ -80,6 +81,41 @@ function mockViewGeometry(viewElement: HTMLElement, width: number, height: numbe
     Object.defineProperty(viewElement, "getBoundingClientRect", {
         configurable: true,
         value: () => new DOMRect(0, 0, width, height),
+    });
+}
+
+function mockScaledViewGeometry(
+    paginator: any,
+    viewElement: HTMLElement,
+    logicalWidth: number,
+    logicalHeight: number,
+) {
+    Object.defineProperty(viewElement, "getBoundingClientRect", {
+        configurable: true,
+        value: () => {
+            const scale = paginator.viewScale;
+            return new DOMRect(0, 0, logicalWidth * scale, logicalHeight * scale);
+        },
+    });
+}
+
+function mockScaledScrollExtents(
+    container: HTMLElement,
+    paginator: any,
+    contentWidth: number,
+    contentHeight: number,
+    viewportWidth = 400,
+    viewportHeight = 600,
+) {
+    Object.defineProperties(container, {
+        scrollWidth: {
+            configurable: true,
+            get: () => Math.max(viewportWidth, contentWidth * paginator.viewScale),
+        },
+        scrollHeight: {
+            configurable: true,
+            get: () => Math.max(viewportHeight, contentHeight * paginator.viewScale),
+        },
     });
 }
 
@@ -478,8 +514,15 @@ describe("Foliate paginator geometric view scale", () => {
                 expect(paged.end).toBe(800);
 
                 scrolled.setAttribute("view-scale", value);
+                await scrolled.scrollToAnchor(0);
                 expect(scrolled.viewScale).toBe(scale);
-                expect(scrolled.viewScaleTransform).toBe(scale === 1 ? "none" : `scale(${scale})`);
+                expect(scrolled.viewScaleTransform).toBe(
+                    scale === 1
+                        ? "none"
+                        : scale < 1
+                            ? `translate(${(400 * (1 - scale)) / 2}px, 0px) scale(${scale})`
+                            : `scale(${scale})`,
+                );
                 expect(scrolled.stageMetrics).toMatchObject({
                     width: 400,
                     height: 600,
@@ -487,10 +530,10 @@ describe("Foliate paginator geometric view scale", () => {
                     maxPanX: Math.max(0, 400 * scale - 400),
                     maxPanY: Math.max(0, 600 * scale - 600),
                 });
-                expect(scrolled.size).toBe(600);
+                expect(scrolled.size).toBeCloseTo(600 / scale, 6);
                 expect(scrolled.viewSize).toBeCloseTo(1800 / scale, 6);
                 expect(scrolled.start).toBe(0);
-                expect(scrolled.end).toBe(600);
+                expect(scrolled.end).toBeCloseTo(600 / scale, 6);
             }
         } finally {
             destroyPaginator(paged);
@@ -672,6 +715,11 @@ describe("Foliate paginator geometric view scale", () => {
             });
             paginator.render();
             expect(paginator.stageMetrics).toMatchObject({ maxPanX: 100, maxPanY: 150 });
+            // A viewport resize reflows the base layout, so stale paged pan
+            // resets to the anchored page origin and clamps.
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+            expect(panStage.style.transform).toBe("");
+            paginator.setStagePan(99999, 99999);
             expect(paginator.getStagePan()).toEqual({ x: 100, y: 150 });
             expect(panStage.style.transform).toBe(
                 `translate3d(${-100 / 1.5}px, ${-150 / 1.5}px, 0)`,
@@ -869,6 +917,7 @@ describe("Foliate paginator geometric view scale", () => {
             expect(barX.hidden).toBe(false);
             expect(barY.hidden).toBe(false);
             expect(paginator.panScrollbarState).toEqual({ overflowX: 200, overflowY: 300 });
+            paginator.resetStagePan();
 
             const starts: Event[] = [];
             paginator.addEventListener("stage-transform-start", (e: Event) => starts.push(e));
@@ -908,6 +957,7 @@ describe("Foliate paginator geometric view scale", () => {
                 clientHeight: 600,
             });
             paginator.setAttribute("view-scale", "1.5");
+            paginator.resetStagePan();
             const starts: Event[] = [];
             paginator.addEventListener("stage-transform-start", (e: Event) => starts.push(e));
 
@@ -1034,6 +1084,7 @@ describe("Foliate paginator geometric view scale", () => {
             Object.defineProperty(barX, "clientWidth", { configurable: true, value: 400 });
             Object.defineProperty(barY, "clientHeight", { configurable: true, value: 600 });
             paginator.setAttribute("view-scale", "1.5");
+            paginator.resetStagePan();
 
             const thumbX = barX.firstElementChild as HTMLElement;
             const thumbY = barY.firstElementChild as HTMLElement;
@@ -1078,6 +1129,7 @@ describe("Foliate paginator geometric view scale", () => {
             (barY as any).setPointerCapture = setCaptureY;
             (barY as any).releasePointerCapture = releaseCaptureY;
             paginator.setAttribute("view-scale", "1.5");
+            paginator.resetStagePan();
 
             const dispatchPointer = (
                 target: EventTarget,
@@ -1279,6 +1331,7 @@ describe("Foliate paginator geometric view scale", () => {
 
             paginator.setAttribute("view-scale", "1.5");
             expect(starts).toHaveLength(1);
+            paginator.resetStagePan();
             starts.length = 0;
             const ctrlWheel = new WheelEvent("wheel", {
                 deltaX: 10,
@@ -1468,7 +1521,7 @@ describe("Foliate paginator geometric view scale", () => {
         }
     });
 
-    it("preserves user pan on internal preservePan re-anchors and recenters explicit navigation", async () => {
+    it("preserves user pan only for pure same-layout re-anchors and recenters explicit navigation", async () => {
         const paginator = createOpenPaginator([
             { load: async () => "about:blank" },
         ]);
@@ -1490,13 +1543,16 @@ describe("Foliate paginator geometric view scale", () => {
                 configurable: true,
                 value: () => [new DOMRect(700, 500, 20, 20)],
             });
+            // Settle the layout signature after mocking the viewport/content
+            // geometry, then verify the same-layout internal re-anchor path.
+            paginator.render();
+            await new Promise((resolve) => setTimeout(resolve, 0));
 
             await paginator.scrollToAnchor(anchor);
             expect(paginator.getStagePan()).toEqual({ x: 200, y: 300 });
             paginator.setStagePan(20, 30);
 
-            // render() re-anchors the current element with preservePan=true;
-            // it must not discard the user's paged pan.
+            // Pure same-layout render re-anchors without discarding user pan.
             paginator.render();
             await new Promise((resolve) => setTimeout(resolve, 0));
             expect(paginator.getStagePan()).toEqual({ x: 20, y: 30 });
@@ -1531,6 +1587,7 @@ describe("Foliate paginator geometric view scale", () => {
             expect(starts).toHaveLength(1);
             expect(starts[0].bubbles).toBe(true);
             expect(starts[0].composed).toBe(true);
+            paginator.resetStagePan();
             starts.length = 0;
 
             // Engine keyboard panning calls scrollStageBy; each pan action
@@ -1645,6 +1702,7 @@ describe("Foliate paginator geometric view scale", () => {
             });
             mockViewGeometry(rtlRefs.viewElement, 3000, 900);
             rtl.setAttribute("view-scale", "1.5");
+            rtl.resetStagePan();
             expect(rtl.scrollProp).toBe("scrollLeft");
             expect(rtl.sideProp).toBe("width");
             expect(rtl.stageMetrics).toMatchObject({
@@ -1705,6 +1763,7 @@ describe("Foliate paginator geometric view scale", () => {
             });
             mockViewGeometry(verticalRefs.viewElement, 1200, 4500);
             vertical.setAttribute("view-scale", "1.5");
+            vertical.resetStagePan();
             expect(vertical.sideProp).toBe("height");
             expect(vertical.stageMetrics).toMatchObject({
                 width: 400,
@@ -1797,6 +1856,754 @@ describe("Foliate paginator geometric view scale", () => {
             await expect(paginator.scrollToAnchor(range)).resolves.toBeUndefined();
             expect(events).toHaveLength(2);
             expect(events.at(-1)).toMatchObject({ range: null, fraction: 0 });
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("keeps scrolled size/start/end/page/pages/atStart/atEnd in logical units across scales", async () => {
+        const paginator = createOpenPaginator([
+            { load: async () => "about:blank" },
+        ]);
+        try {
+            const { frame } = await loadSection(paginator, 0);
+            const { viewElement, container } = stageElements(frame);
+            mockContainerGeometry(container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+                offsetWidth: 400,
+                offsetHeight: 600,
+            });
+            mockScaledViewGeometry(paginator, viewElement, 400, 2400);
+            mockScaledScrollExtents(container, paginator, 400, 2400);
+            paginator.setAttribute("flow", "scrolled");
+            for (const [value, scale] of [["0.5", 0.5], ["1", 1], ["1.5", 1.5], ["2", 2]] as const) {
+                paginator.setAttribute("view-scale", value);
+                await paginator.scrollToAnchor(0);
+                const visible = 600 / scale;
+                expect(paginator.size).toBeCloseTo(visible, 6);
+                expect(paginator.viewSize).toBeCloseTo(2400, 6);
+                expect(paginator.start).toBeCloseTo(0, 6);
+                expect(paginator.end).toBeCloseTo(visible, 6);
+                expect(paginator.page).toBe(0);
+                expect(paginator.pages).toBe(Math.round(2400 / visible));
+                expect(paginator.atStart).toBe(true);
+                expect(paginator.atEnd).toBe(false);
+
+                const maxScrollTop = (2400 - visible) * scale;
+                container.scrollTop = maxScrollTop;
+                expect(paginator.start).toBeCloseTo(2400 - visible, 6);
+                expect(paginator.end).toBeCloseTo(2400, 6);
+                expect(paginator.page).toBe(paginator.pages - 1);
+                expect(paginator.atStart).toBe(false);
+                expect(paginator.atEnd).toBe(true);
+            }
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("scrolls next/prev by one logical viewport without distance at 50/100/150/200", async () => {
+        const paginator = createOpenPaginator([
+            { load: async () => "about:blank" },
+        ]);
+        try {
+            const { frame } = await loadSection(paginator, 0);
+            const { viewElement, container } = stageElements(frame);
+            mockContainerGeometry(container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+                offsetWidth: 400,
+                offsetHeight: 600,
+            });
+            mockScaledViewGeometry(paginator, viewElement, 400, 2400);
+            mockScaledScrollExtents(container, paginator, 400, 2400);
+            paginator.setAttribute("flow", "scrolled");
+            for (const [value, scale] of [["0.5", 0.5], ["1", 1], ["1.5", 1.5], ["2", 2]] as const) {
+                paginator.setAttribute("view-scale", value);
+                await paginator.scrollToAnchor(0);
+                expect(container.scrollTop).toBeCloseTo(0, 6);
+                await paginator.next();
+                // One raw viewport (600 visual px), neither 1.5x nor ending early.
+                expect(container.scrollTop).toBeCloseTo(600, 6);
+                expect(paginator.start).toBeCloseTo(600 / scale, 6);
+                await paginator.prev();
+                expect(container.scrollTop).toBeCloseTo(0, 6);
+            }
+
+            paginator.setAttribute("view-scale", "1.5");
+            await paginator.scrollToAnchor(0);
+            // Six logical pages at 150%: five next steps reach the end exactly.
+            for (let step = 1; step <= 5; step++) {
+                await paginator.next();
+                expect(container.scrollTop).toBeCloseTo(step * 600, 6);
+            }
+            expect(paginator.start).toBeCloseTo(2000, 6);
+            expect(paginator.atEnd).toBe(true);
+            await paginator.next();
+            expect(container.scrollTop).toBeCloseTo(3000, 6);
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("reports visible range and progress from base geometry at 150% and 50%", async () => {
+        for (const [value, scale] of [["1.5", 1.5], ["0.5", 0.5]] as const) {
+            const paginator = createOpenPaginator([
+                { load: async () => "about:blank" },
+            ]);
+            try {
+                const { frame } = await loadSection(paginator, 0, {
+                    beforeLoad: (sectionDoc) => {
+                        sectionDoc.body.innerHTML = [
+                            "<p>First paragraph text</p>",
+                            "<p>Second paragraph text</p>",
+                            "<p>Third paragraph text</p>",
+                            "<p>Fourth paragraph text</p>",
+                        ].join("");
+                        const paragraphs = Array.from(sectionDoc.querySelectorAll("p"));
+                        paragraphs.forEach((p, index) => {
+                            const rect = new DOMRect(0, index * 1200, 300, 1100);
+                            (p as any).__rect = rect;
+                            Object.defineProperty(p, "getBoundingClientRect", {
+                                configurable: true,
+                                value: () => rect,
+                            });
+                        });
+                        const originalCreateRange = sectionDoc.createRange.bind(sectionDoc);
+                        const mockRangeRect = function (this: Range) {
+                            const containerNode = this.startContainer;
+                            const owner = containerNode?.nodeType === 1
+                                ? containerNode as HTMLElement
+                                : (containerNode as Text | null)?.parentElement;
+                            return (owner as any)?.__rect ?? new DOMRect(0, 0, 0, 0);
+                        };
+                        Object.defineProperty(sectionDoc, "createRange", {
+                            configurable: true,
+                            value: () => {
+                                const range = originalCreateRange();
+                                (range as any).getBoundingClientRect = mockRangeRect;
+                                (range as any).getClientRects = () => [mockRangeRect.call(range)];
+                                return range;
+                            },
+                        });
+                    },
+                });
+                const { viewElement, container } = stageElements(frame);
+                mockContainerGeometry(container, {
+                    width: 400,
+                    height: 600,
+                    clientWidth: 400,
+                    clientHeight: 600,
+                });
+                mockScaledViewGeometry(paginator, viewElement, 400, 4800);
+                mockScaledScrollExtents(container, paginator, 400, 4800);
+                paginator.setAttribute("flow", "scrolled");
+                paginator.setAttribute("view-scale", value);
+                const events: any[] = [];
+                paginator.addEventListener("relocate", (e: CustomEvent) => events.push(e.detail));
+                await paginator.scrollToAnchor(0.5);
+
+                expect(container.scrollTop).toBeCloseTo(2400 * scale, 6);
+                expect(paginator.start).toBeCloseTo(2400, 6);
+                expect(paginator.size).toBeCloseTo(600 / scale, 6);
+                expect(events.at(-1).fraction).toBeCloseTo(0.5, 6);
+                expect(events.at(-1).range).not.toBeNull();
+                const rangeNode = events.at(-1).range.startContainer?.nodeType === 1
+                    ? events.at(-1).range.startContainer
+                    : events.at(-1).range.startContainer?.parentElement;
+                expect(rangeNode?.textContent).toContain("Third paragraph text");
+            } finally {
+                destroyPaginator(paginator);
+            }
+        }
+    });
+
+    it("handles short chapter atEnd and last-page behavior in scrolled flow", async () => {
+        const paginator = createOpenPaginator([
+            { load: async () => "about:blank" },
+        ]);
+        try {
+            const { frame } = await loadSection(paginator, 0);
+            const { viewElement, container } = stageElements(frame);
+            mockContainerGeometry(container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+                offsetWidth: 400,
+                offsetHeight: 600,
+            });
+            mockScaledViewGeometry(paginator, viewElement, 400, 300);
+            mockScaledScrollExtents(container, paginator, 400, 300);
+            paginator.setAttribute("flow", "scrolled");
+            for (const [value, scale] of [["0.5", 0.5], ["1", 1], ["1.5", 1.5], ["2", 2]] as const) {
+                paginator.setAttribute("view-scale", value);
+                await paginator.scrollToAnchor(0);
+                expect(paginator.size).toBeCloseTo(600 / scale, 6);
+                expect(paginator.viewSize).toBeCloseTo(300, 6);
+                expect(paginator.atStart).toBe(true);
+                expect(paginator.atEnd).toBe(true);
+                const before = container.scrollTop;
+                await paginator.next();
+                expect(container.scrollTop).toBeCloseTo(before, 6);
+                expect(paginator.atEnd).toBe(true);
+            }
+
+            // A chapter taller than the viewport is not atEnd until the last
+            // logical page is reached.
+            paginator.setAttribute("view-scale", "1.5");
+            mockScaledViewGeometry(paginator, viewElement, 400, 1500);
+            mockScaledScrollExtents(container, paginator, 400, 1500);
+            paginator.render();
+            await paginator.scrollToAnchor(0);
+            expect(paginator.size).toBeCloseTo(400, 6);
+            expect(paginator.viewSize).toBeCloseTo(1500, 6);
+            expect(paginator.atEnd).toBe(false);
+            container.scrollTop = (1500 - 400) * 1.5;
+            expect(paginator.end).toBeCloseTo(1500, 6);
+            expect(paginator.atEnd).toBe(true);
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("anchors settings/preset paged zoom at the viewport center and clamps", async () => {
+        const paginator = createOpenPaginator([
+            { load: async () => "about:blank" },
+        ]);
+        try {
+            const { frame } = await loadSection(paginator, 0);
+            const { viewElement, container } = stageElements(frame);
+            mockContainerGeometry(container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+                offsetWidth: 400,
+                offsetHeight: 600,
+            });
+            mockViewGeometry(viewElement, 3000, 900);
+            await paginator.scrollToAnchor(0);
+            paginator.resetStagePan();
+
+            // 100% -> 150% keeps the base point at viewport center (200, 300).
+            expect(paginator.viewScale).toBe(1);
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+            paginator.setAttribute("view-scale", "1.5");
+            expect(paginator.getStagePan()).toEqual({ x: 100, y: 150 });
+            expect((200 + paginator.getStagePan().x) / 1.5).toBeCloseTo(200, 6);
+            expect((300 + paginator.getStagePan().y) / 1.5).toBeCloseTo(300, 6);
+
+            // 150% -> 100% clamps the center-preserving pan to the fit bounds.
+            paginator.setAttribute("view-scale", "1");
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+
+            // 200% -> 150% preserves a panned viewport center.
+            paginator.setAttribute("view-scale", "2");
+            expect(paginator.getStagePan()).toEqual({ x: 200, y: 300 });
+            paginator.setStagePan(150, 220);
+            const baseX = (200 + 150) / 2;
+            const baseY = (300 + 220) / 2;
+            paginator.setAttribute("view-scale", "1.5");
+            expect(paginator.getStagePan().x).toBeCloseTo(baseX * 1.5 - 200, 5);
+            expect(paginator.getStagePan().y).toBeCloseTo(baseY * 1.5 - 300, 5);
+            expect((200 + paginator.getStagePan().x) / 1.5).toBeCloseTo(baseX, 5);
+            expect((300 + paginator.getStagePan().y) / 1.5).toBeCloseTo(baseY, 5);
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("anchors settings/preset scrolled zoom at the viewport center across 100->150, 150->100, and 50->150", async () => {
+        const paginator = createOpenPaginator([
+            { load: async () => "about:blank" },
+        ]);
+        try {
+            const { frame } = await loadSection(paginator, 0);
+            const { viewElement, container } = stageElements(frame);
+            mockContainerGeometry(container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+                offsetWidth: 400,
+                offsetHeight: 600,
+            });
+            mockScaledViewGeometry(paginator, viewElement, 400, 2400);
+            mockScaledScrollExtents(container, paginator, 400, 2400);
+            paginator.setAttribute("flow", "scrolled");
+            await paginator.scrollToAnchor(0);
+
+            // 100% -> 150%: scrollTop 300 becomes 600, cross-axis centers at 100.
+            container.scrollTop = 300;
+            container.scrollLeft = 0;
+            paginator.setAttribute("view-scale", "1.5");
+            expect(container.scrollTop).toBeCloseTo(600, 5);
+            expect(container.scrollLeft).toBeCloseTo(100, 5);
+            expect(600 * 1.5 - container.scrollTop).toBeCloseTo(300, 5);
+            expect(200 * 1.5 - container.scrollLeft).toBeCloseTo(200, 5);
+
+            // 150% -> 100%: the same base center clamps cross-axis to zero.
+            paginator.setAttribute("view-scale", "1");
+            expect(container.scrollTop).toBeCloseTo(300, 5);
+            expect(container.scrollLeft).toBeCloseTo(0, 5);
+            expect(600 * 1 - container.scrollTop).toBeCloseTo(300, 5);
+
+            // Move to 50%, then 50% -> 150% accounts for the centered stage
+            // offset (offsetX 100) when computing the base center.
+            paginator.setAttribute("view-scale", "0.5");
+            await paginator.scrollToAnchor(0);
+            container.scrollTop = 200;
+            container.scrollLeft = 0;
+            paginator.setAttribute("view-scale", "1.5");
+            expect(container.scrollLeft).toBeCloseTo(100, 5);
+            expect(container.scrollTop).toBeCloseTo(1200, 5);
+            expect(200 * 1.5 - container.scrollLeft).toBeCloseTo(200, 5);
+            expect(1000 * 1.5 - container.scrollTop).toBeCloseTo(300, 5);
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("centers scaled-down scrolled content without clipping and sizes its scroll footprint", async () => {
+        const tall = createOpenPaginator([{ load: async () => "about:blank" }]);
+        const short = createOpenPaginator([{ load: async () => "about:blank" }]);
+        const vertical = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            // Tall content at 50%: centered horizontally, top-aligned with a
+            // scroll extent matching the scaled visual height (1800 * 0.5).
+            const tallLoaded = await loadSection(tall, 0);
+            const tallRefs = stageElements(tallLoaded.frame);
+            mockContainerGeometry(tallRefs.container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+            });
+            mockScaledViewGeometry(tall, tallRefs.viewElement, 400, 1800);
+            tall.setAttribute("flow", "scrolled");
+            tall.setAttribute("view-scale", "0.5");
+            await tall.scrollToAnchor(0);
+            expect(tallRefs.scaleStage.style.transform).toBe("translate(100px, 0px) scale(0.5)");
+            expect(tallRefs.scaleStage.style.width).toBe("400px");
+            expect(tallRefs.scaleStage.style.height).toBe("900px");
+            expect(tallRefs.scaleStage.style.minHeight).toBe("600px");
+            expect(tall.size).toBeCloseTo(1200, 6);
+            expect(tall.viewSize).toBeCloseTo(1800, 6);
+            const tallRect = tallRefs.viewElement.getBoundingClientRect();
+            expect(tallRect.width).toBeCloseTo(200, 6);
+            expect(tallRect.height).toBeCloseTo(900, 6);
+
+            // Short content at 50%: centered in both axes and no vertical
+            // scroll extent beyond the viewport.
+            const shortLoaded = await loadSection(short, 0);
+            const shortRefs = stageElements(shortLoaded.frame);
+            mockContainerGeometry(shortRefs.container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+            });
+            mockScaledViewGeometry(short, shortRefs.viewElement, 400, 800);
+            short.setAttribute("flow", "scrolled");
+            short.setAttribute("view-scale", "0.5");
+            await short.scrollToAnchor(0);
+            expect(shortRefs.scaleStage.style.transform).toBe("translate(100px, 100px) scale(0.5)");
+            expect(shortRefs.scaleStage.style.width).toBe("400px");
+            expect(shortRefs.scaleStage.style.height).toBe("600px");
+            expect(shortRefs.scaleStage.style.minHeight).toBe("600px");
+            const shortRect = shortRefs.viewElement.getBoundingClientRect();
+            expect(shortRect.width).toBeCloseTo(200, 6);
+            expect(shortRect.height).toBeCloseTo(400, 6);
+            expect(100 + shortRect.height).toBeLessThanOrEqual(600);
+
+            // Vertical writing at 50%: narrow content centers horizontally and
+            // the fixed viewport height centers vertically too.
+            const verticalLoaded = await loadSection(vertical, 0, {
+                beforeLoad: (doc) => {
+                    doc.body.style.writingMode = "vertical-rl";
+                },
+            });
+            const verticalRefs = stageElements(verticalLoaded.frame);
+            mockContainerGeometry(verticalRefs.container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+            });
+            mockScaledViewGeometry(vertical, verticalRefs.viewElement, 600, 600);
+            vertical.setAttribute("flow", "scrolled");
+            vertical.setAttribute("view-scale", "0.5");
+            await vertical.scrollToAnchor(0);
+            expect(verticalRefs.scaleStage.style.transform).toBe("translate(50px, 150px) scale(0.5)");
+            expect(verticalRefs.scaleStage.style.height).toBe("600px");
+        } finally {
+            destroyPaginator(tall);
+            destroyPaginator(short);
+            destroyPaginator(vertical);
+        }
+    });
+
+    it("resets paged pan to the anchored page origin when base layout changes", async () => {
+        const paginator = createOpenPaginator([
+            { load: async () => "about:blank" },
+        ]);
+        try {
+            const { frame, doc } = await loadSection(paginator, 0);
+            const { viewElement, container } = stageElements(frame);
+            const geometry = mockContainerGeometry(container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+                offsetWidth: 400,
+                offsetHeight: 600,
+            });
+            mockViewGeometry(viewElement, 3000, 900);
+            paginator.setAttribute("view-scale", "1.5");
+            const anchor = doc.createElement("span");
+            anchor.textContent = "target";
+            doc.body.appendChild(anchor);
+            Object.defineProperty(anchor, "getClientRects", {
+                configurable: true,
+                value: () => [new DOMRect(700, 500, 20, 20)],
+            });
+            await paginator.scrollToAnchor(anchor);
+            expect(paginator.getStagePan()).toEqual({ x: 200, y: 300 });
+
+            const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+            // Font-size reflow.
+            paginator.setStagePan(40, 50);
+            doc.documentElement.style.setProperty("font-size", "27px", "important");
+            paginator.render();
+            await settle();
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+
+            // Generated style sheet change.
+            paginator.setStagePan(35, 45);
+            paginator.setStyles(["", "html { font-size: 21px !important; }"]);
+            paginator.render();
+            await settle();
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+
+            // max-inline-size attribute reflow.
+            paginator.setStagePan(30, 40);
+            paginator.setAttribute("max-inline-size", "960px");
+            await settle();
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+
+            // max-column-count layout change.
+            paginator.setStagePan(25, 35);
+            paginator.setAttribute("max-column-count", "1");
+            await settle();
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+
+            // View content-size change (page count / repagination).
+            paginator.setStagePan(20, 30);
+            mockViewGeometry(viewElement, 4500, 900);
+            paginator.render();
+            await settle();
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+
+            // Window resize.
+            paginator.setStagePan(15, 25);
+            geometry.set({
+                width: 300,
+                height: 500,
+                clientWidth: 300,
+                clientHeight: 500,
+                offsetWidth: 300,
+                offsetHeight: 500,
+            });
+            paginator.render();
+            await settle();
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+            expect(paginator.stageMetrics.panX).toBeLessThanOrEqual(paginator.stageMetrics.maxPanX);
+            expect(paginator.stageMetrics.panY).toBeLessThanOrEqual(paginator.stageMetrics.maxPanY);
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("suppresses scrolled relocate for cross-axis pan and emits on reading-axis scroll", async () => {
+        const horizontal = createOpenPaginator([{ load: async () => "about:blank" }]);
+        const vertical = createOpenPaginator([{ load: async () => "about:blank" }]);
+        const waitDebounce = () => new Promise((resolve) => setTimeout(resolve, 300));
+        try {
+            const loaded = await loadSection(horizontal, 0);
+            const refs = stageElements(loaded.frame);
+            mockContainerGeometry(refs.container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+            });
+            mockScaledViewGeometry(horizontal, refs.viewElement, 400, 1800);
+            mockScaledScrollExtents(refs.container, horizontal, 400, 1800);
+            horizontal.setAttribute("flow", "scrolled");
+            horizontal.setAttribute("view-scale", "1.5");
+            await horizontal.scrollToAnchor(0);
+            const events: any[] = [];
+            horizontal.addEventListener("relocate", (e: CustomEvent) => events.push(e.detail));
+
+            // Horizontal writing: scrollLeft is cross-axis, scrollTop is reading axis.
+            refs.container.scrollLeft = 100;
+            refs.container.dispatchEvent(new Event("scroll"));
+            await waitDebounce();
+            expect(events).toEqual([]);
+
+            refs.container.scrollTop = 300;
+            refs.container.dispatchEvent(new Event("scroll"));
+            await waitDebounce();
+            expect(events).toHaveLength(1);
+            expect(events[0].reason).toBe("scroll");
+            expect(events[0].fraction).toBeCloseTo(200 / 1800, 5);
+
+            refs.container.scrollLeft = 0;
+            refs.container.dispatchEvent(new Event("scroll"));
+            await waitDebounce();
+            expect(events).toHaveLength(1);
+
+            const verticalLoaded = await loadSection(vertical, 0, {
+                beforeLoad: (doc) => {
+                    doc.body.style.writingMode = "vertical-rl";
+                },
+            });
+            const verticalRefs = stageElements(verticalLoaded.frame);
+            mockContainerGeometry(verticalRefs.container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+            });
+            mockScaledViewGeometry(vertical, verticalRefs.viewElement, 2400, 600);
+            mockScaledScrollExtents(verticalRefs.container, vertical, 2400, 600);
+            vertical.setAttribute("flow", "scrolled");
+            vertical.setAttribute("view-scale", "1.5");
+            await vertical.scrollToAnchor(0);
+            const verticalEvents: any[] = [];
+            vertical.addEventListener("relocate", (e: CustomEvent) => verticalEvents.push(e.detail));
+
+            // Vertical writing: scrollTop is cross-axis, scrollLeft is reading axis.
+            verticalRefs.container.scrollTop = 120;
+            verticalRefs.container.dispatchEvent(new Event("scroll"));
+            await waitDebounce();
+            expect(verticalEvents).toEqual([]);
+
+            verticalRefs.container.scrollLeft = -300;
+            verticalRefs.container.dispatchEvent(new Event("scroll"));
+            await waitDebounce();
+            expect(verticalEvents).toHaveLength(1);
+            expect(verticalEvents[0].reason).toBe("scroll");
+            expect(verticalEvents[0].fraction).toBeCloseTo(200 / 2400, 5);
+        } finally {
+            destroyPaginator(horizontal);
+            destroyPaginator(vertical);
+        }
+    });
+
+    it("suppresses scrolled relocate for zoom-induced focal scroll adjustments", async () => {
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        const waitDebounce = () => new Promise((resolve) => setTimeout(resolve, 300));
+        try {
+            const { frame } = await loadSection(paginator, 0);
+            const { viewElement, container } = stageElements(frame);
+            mockContainerGeometry(container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+            });
+            mockScaledViewGeometry(paginator, viewElement, 400, 2400);
+            mockScaledScrollExtents(container, paginator, 400, 2400);
+            paginator.setAttribute("flow", "scrolled");
+            await paginator.scrollToAnchor(0);
+            const events: any[] = [];
+            paginator.addEventListener("relocate", (e: CustomEvent) => events.push(e.detail));
+
+            // Settings/preset zoom center anchoring moves both scroll axes.
+            container.scrollTop = 300;
+            container.scrollLeft = 0;
+            paginator.setAttribute("view-scale", "1.5");
+            expect(container.scrollTop).toBeCloseTo(600, 5);
+            expect(container.scrollLeft).toBeCloseTo(100, 5);
+            container.dispatchEvent(new Event("scroll"));
+            await waitDebounce();
+            expect(events).toEqual([]);
+
+            // Gesture focal zoom correction must not relocate either.
+            container.scrollTop = 300;
+            container.scrollLeft = 0;
+            paginator.setZoomFocalPoint(150, 100);
+            paginator.setAttribute("view-scale", "2");
+            container.dispatchEvent(new Event("scroll"));
+            await waitDebounce();
+            expect(events).toEqual([]);
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("anchors engine settings/preset zoom changes through the runtime at viewport center", async () => {
+        const paged = createOpenPaginator([{ load: async () => "about:blank" }]);
+        const scrolled = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const pagedLoaded = await loadSection(paged, 0);
+            const pagedRefs = stageElements(pagedLoaded.frame);
+            mockContainerGeometry(pagedRefs.container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+            });
+            mockViewGeometry(pagedRefs.viewElement, 3000, 900);
+            await paged.scrollToAnchor(0);
+            paged.resetStagePan();
+            const pagedChanges: any[] = [];
+            const pagedEngine = new FoliateEngine({
+                onLocationChange: (location) => pagedChanges.push(location),
+            });
+            const pagedView = Object.assign(new EventTarget(), {
+                renderer: paged,
+                getCFI: vi.fn(() => "epubcfi(/6/2!/4/2)"),
+            }) as any;
+            Object.assign(pagedEngine as any, {
+                view: pagedView,
+                book: { sections: [{ linear: "yes", size: 100 }] },
+                flow: "paged",
+                layout: "auto",
+                zoom_level: 1,
+                format: "epub",
+                isFixedLayoutFormat: false,
+            });
+            (pagedEngine as any).setupEventListeners();
+
+            pagedEngine.setZoomLevel(1.5);
+            expect(paged.viewScale).toBe(1.5);
+            expect(paged.getStagePan()).toEqual({ x: 100, y: 150 });
+            pagedEngine.setZoomLevel(1);
+            expect(paged.getStagePan()).toEqual({ x: 0, y: 0 });
+            pagedEngine.applyTheme({ zoom: 200 });
+            expect(paged.viewScale).toBe(2);
+            expect(paged.getStagePan()).toEqual({ x: 200, y: 300 });
+            pagedEngine.applyTheme({ zoom: 100 });
+            expect(paged.getStagePan()).toEqual({ x: 0, y: 0 });
+            expect(pagedChanges).toEqual([]);
+            pagedEngine.destroy();
+
+            const scrolledLoaded = await loadSection(scrolled, 0);
+            const scrolledRefs = stageElements(scrolledLoaded.frame);
+            mockContainerGeometry(scrolledRefs.container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+                offsetWidth: 400,
+                offsetHeight: 600,
+            });
+            mockScaledViewGeometry(scrolled, scrolledRefs.viewElement, 400, 2400);
+            mockScaledScrollExtents(scrolledRefs.container, scrolled, 400, 2400);
+            scrolled.setAttribute("flow", "scrolled");
+            scrolled.setAttribute("view-scale", "0.5");
+            await scrolled.scrollToAnchor(0);
+            scrolledRefs.container.scrollTop = 200;
+            scrolledRefs.container.scrollLeft = 0;
+            const scrolledEngine = new FoliateEngine({});
+            const scrolledView = Object.assign(new EventTarget(), {
+                renderer: scrolled,
+                getCFI: vi.fn(() => "epubcfi(/6/2!/4/2)"),
+            }) as any;
+            Object.assign(scrolledEngine as any, {
+                view: scrolledView,
+                book: { sections: [{ linear: "yes", size: 100 }] },
+                flow: "scroll",
+                layout: "auto",
+                zoom_level: 0.5,
+                format: "epub",
+                isFixedLayoutFormat: false,
+            });
+            (scrolledEngine as any).setupEventListeners();
+
+            scrolledEngine.setZoomLevel(1.5);
+            expect(scrolled.viewScale).toBe(1.5);
+            expect(scrolledRefs.container.scrollLeft).toBeCloseTo(100, 5);
+            expect(scrolledRefs.container.scrollTop).toBeCloseTo(1200, 5);
+            scrolledEngine.destroy();
+        } finally {
+            destroyPaginator(paged);
+            destroyPaginator(scrolled);
+        }
+    });
+
+    it("keeps engine currentLocation and progress unchanged for cross-axis and zoom-only scrolled movement", async () => {
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        const waitDebounce = () => new Promise((resolve) => setTimeout(resolve, 300));
+        try {
+            const { frame } = await loadSection(paginator, 0);
+            const { viewElement, container } = stageElements(frame);
+            mockContainerGeometry(container, {
+                width: 400,
+                height: 600,
+                clientWidth: 400,
+                clientHeight: 600,
+            });
+            mockScaledViewGeometry(paginator, viewElement, 400, 2400);
+            mockScaledScrollExtents(container, paginator, 400, 2400);
+            paginator.setAttribute("flow", "scrolled");
+            paginator.setAttribute("view-scale", "1.5");
+            await paginator.scrollToAnchor(0);
+
+            const onLocationChange = vi.fn();
+            const engine = new FoliateEngine({ onLocationChange });
+            const view = Object.assign(new EventTarget(), {
+                renderer: paginator,
+                getCFI: vi.fn(() => "epubcfi(/6/2!/4/2)"),
+            }) as any;
+            paginator.addEventListener("relocate", (event: Event) => {
+                view.dispatchEvent(new CustomEvent("relocate", {
+                    detail: (event as CustomEvent).detail,
+                }));
+            });
+            Object.assign(engine as any, {
+                view,
+                book: { sections: [{ linear: "yes", size: 100 }] },
+                flow: "scroll",
+                layout: "auto",
+                zoom_level: 1.5,
+                format: "epub",
+                isFixedLayoutFormat: false,
+            });
+            (engine as any).setupEventListeners();
+
+            // Establish a reading location with a reading-axis scroll.
+            container.scrollTop = 300;
+            container.dispatchEvent(new Event("scroll"));
+            await waitDebounce();
+            const settledCount = onLocationChange.mock.calls.length;
+            const settledLocation = (engine as any).currentLocation;
+            expect(settledCount).toBeGreaterThan(0);
+            expect(settledLocation).not.toBeNull();
+
+            // Cross-axis pan is view-only.
+            container.scrollLeft = 100;
+            container.dispatchEvent(new Event("scroll"));
+            await waitDebounce();
+            expect(onLocationChange.mock.calls.length).toBe(settledCount);
+            expect((engine as any).currentLocation).toBe(settledLocation);
+
+            // Settings zoom focal correction is also view-only.
+            paginator.setAttribute("view-scale", "2");
+            container.dispatchEvent(new Event("scroll"));
+            await waitDebounce();
+            expect(onLocationChange.mock.calls.length).toBe(settledCount);
+            expect((engine as any).currentLocation).toBe(settledLocation);
+            engine.destroy();
         } finally {
             destroyPaginator(paginator);
         }
