@@ -1,8 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Theorem",
+  "productName": "Modu",
+  "mainBinaryName": "Modu",
   "version": "1.6.2",
-  "identifier": "work.fundamentals.theorem",
+  "identifier": "io.github.jeonhae.modu",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Theorem",
+        "title": "Modu",
         "width": 1440,
         "height": 900,
         "minWidth": 800,
@@ -171,6 +172,11 @@
     },
     "android": {
       "minSdkVersion": 24
+    },
+    "windows": {
+      "wix": {
+        "upgradeCode": "33ce22ab-c056-58c0-99c4-d51feb817236"
+      }
     }
   },
   "plugins": {

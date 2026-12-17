@@ -1099,7 +1099,7 @@ mod tests {
 
     #[test]
     fn test_real_mdx_file_lookup_if_present() {
-        let real_path = std::path::PathBuf::from("/home/sapiens/.local/share/work.fundamentals.theorem/dictionaries/4d500fc1-6d19-4d17-86a0-beaccdd73297/dict-en-en.mdx");
+        let real_path = std::path::PathBuf::from("/home/sapiens/.local/share/io.github.jeonhae.modu/dictionaries/4d500fc1-6d19-4d17-86a0-beaccdd73297/dict-en-en.mdx");
         if !real_path.exists() {
             return;
         }

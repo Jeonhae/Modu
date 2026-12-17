@@ -432,7 +432,7 @@ fn run(command: Command, output: &Output, data_dir: &std::path::Path) -> i32 {
 
 /// The app's bundle identifier (`identifier` in tauri.conf.json); the app
 /// keeps its data in `<user data dir>/<identifier>`.
-const APP_IDENTIFIER: &str = "work.fundamentals.theorem";
+const APP_IDENTIFIER: &str = "io.github.jeonhae.modu";
 
 /// The folder the app keeps its data in, resolved the way Tauri resolves
 /// `app_data_dir()` (the OS data folder plus the bundle identifier), without
@@ -583,5 +583,15 @@ mod tests {
             "list"
         ])));
         assert!(!launches_gui(&args(&["--data-dir", "/tmp/custom"])));
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::APP_IDENTIFIER;
+
+    #[test]
+    fn app_identifier_is_modu() {
+        assert_eq!(APP_IDENTIFIER, "io.github.jeonhae.modu");
     }
 }

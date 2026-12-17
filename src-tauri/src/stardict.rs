@@ -1255,7 +1255,7 @@ author=Wiktionary Contributors
     #[test]
     fn test_real_dictionary_if_present() {
         let base_dir =
-            PathBuf::from("/home/sapiens/.local/share/work.fundamentals.theorem/dictionaries");
+            PathBuf::from("/home/sapiens/.local/share/io.github.jeonhae.modu/dictionaries");
         if !base_dir.exists() {
             return;
         }

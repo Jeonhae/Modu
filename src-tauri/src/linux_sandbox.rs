@@ -41,7 +41,7 @@ mod tests {
 
     #[test]
     fn the_id_counts_only_inside_a_sandbox() {
-        let id = Some("work.fundaments.theorem");
+        let id = Some("io.github.jeonhae.modu");
         assert_eq!(valid_flatpak_id(true, id).as_deref(), id);
         assert_eq!(valid_flatpak_id(false, id), None);
         assert_eq!(valid_flatpak_id(true, None), None);
@@ -69,7 +69,7 @@ mod tests {
 
     #[test]
     fn underscores_and_dashes_are_accepted() {
-        let id = Some("io.github.fundaments_work.Theorem-beta");
+        let id = Some("io.github.jeonhae.modu-beta");
         assert_eq!(valid_flatpak_id(true, id).as_deref(), id);
     }
 }

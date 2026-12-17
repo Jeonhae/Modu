@@ -10,7 +10,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const APP_ID: &str = "work.fundamentals.theorem";
+const APP_ID: &str = "io.github.jeonhae.modu";
 
 struct Sandbox {
     home: tempfile::TempDir,
@@ -722,6 +722,17 @@ fn read_prints_clean_paragraphs() {
 }
 
 // ── A10/A12: help, and usage errors never start the app ─────────────────────
+
+#[test]
+fn version_json_reports_theorem_cli_contract() {
+    let sb = Sandbox::new();
+    let out = sb.run(&["--json", "version"]);
+    assert_ok(&out);
+    assert_eq!(
+        json(&out),
+        serde_json::json!({ "name": "theorem", "version": env!("CARGO_PKG_VERSION") })
+    );
+}
 
 #[test]
 fn help_works_and_bad_command_lines_are_usage_errors() {

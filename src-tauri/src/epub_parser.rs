@@ -1354,8 +1354,8 @@ mod tests {
     #[test]
     fn test_real_user_big_book_opening() {
         let home = std::env::var("HOME").unwrap_or_else(|_| "/home/sapiens".to_string());
-        let cache_dir = std::path::PathBuf::from(home)
-            .join(".local/share/work.fundamentals.theorem/book-cache");
+        let cache_dir =
+            std::path::PathBuf::from(home).join(".local/share/io.github.jeonhae.modu/book-cache");
 
         if !cache_dir.exists() {
             println!("No book cache dir found at: {:?}", cache_dir);

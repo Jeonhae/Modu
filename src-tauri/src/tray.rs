@@ -152,13 +152,13 @@ mod tests {
     fn the_icon_moves_only_inside_flatpak() {
         let run = Path::new("/run/user/1000");
         assert_eq!(
-            tray_icon_dir(Some("work.fundaments.theorem"), Some(run)),
+            tray_icon_dir(Some("io.github.jeonhae.modu"), Some(run)),
             Some(PathBuf::from(
-                "/run/user/1000/app/work.fundaments.theorem/tray-icon"
+                "/run/user/1000/app/io.github.jeonhae.modu/tray-icon"
             ))
         );
         assert_eq!(tray_icon_dir(None, Some(run)), None);
-        assert_eq!(tray_icon_dir(Some("work.fundaments.theorem"), None), None);
+        assert_eq!(tray_icon_dir(Some("io.github.jeonhae.modu"), None), None);
     }
 
     #[test]
