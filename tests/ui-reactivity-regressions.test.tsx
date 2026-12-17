@@ -128,6 +128,36 @@ describe("UI reactivity and render stability regressions", () => {
         expect(renderSpy.mock.calls.length).toBeLessThanOrEqual(2);
     });
 
+    it("KnapTemplateEditor preview sample uses Modu tags for canonical and live-book samples", async () => {
+        const renderSpy = vi.spyOn(knapTemplates, "renderKnapBookPage").mockResolvedValue({
+            output: "# Preview\n",
+            errors: [],
+        });
+
+        await act(async () => {
+            root.render(<KnapTemplateEditor template={DEFAULT_KNAP_TEMPLATE} onChange={vi.fn()} />);
+            await Promise.resolve();
+        });
+
+        expect(renderSpy).toHaveBeenCalled();
+        expect(renderSpy.mock.calls[0]?.[1].tags).toEqual(["reading/highlights", "modu"]);
+
+        renderSpy.mockClear();
+        const book = makeBook("knap-tags-b1");
+        const ann = makeHighlight("knap-tags-a1", book.id, "Highlighted passage");
+
+        await act(async () => {
+            useLibraryStore.setState({ books: [book], annotations: [ann] });
+            await Promise.resolve();
+        });
+
+        expect(renderSpy).toHaveBeenCalled();
+        expect(renderSpy.mock.calls[renderSpy.mock.calls.length - 1]?.[1].tags).toEqual([
+            "reading/highlights",
+            "modu",
+        ]);
+    });
+
     it("AnnotationsPage Cards view clamps groupIndex cleanly when annotation groups shrink", () => {
         const b1 = makeBook("ann-b1", { title: "Book One" });
         const b2 = makeBook("ann-b2", { title: "Book Two" });

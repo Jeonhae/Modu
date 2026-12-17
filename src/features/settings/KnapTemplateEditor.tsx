@@ -40,7 +40,7 @@ const CANONICAL_SAMPLE: KnapBookData = {
     ],
     totalHighlights: 2,
     syncDate: "2026-09-24",
-    tags: ["reading/highlights", "theorem"],
+    tags: ["reading/highlights", "modu"],
 };
 
 const INSERT_VARIABLES = [
@@ -84,7 +84,7 @@ export function KnapTemplateEditor({ template, onChange }: KnapTemplateEditorPro
                     })),
                     totalHighlights: bookAnnos.length,
                     syncDate: sampleSyncDate,
-                    tags: ["reading/highlights", "theorem"],
+                    tags: ["reading/highlights", "modu"],
                 };
             }
         }
