@@ -59,7 +59,7 @@ describe("reading setup", () => {
     it("keeps the feature guide available on demand", async () => {
         await act(async () => root.render(<ReadingSetup onComplete={completed} />));
         await act(async () => click("Explore features"));
-        expect(host.textContent).toContain("Welcome to Theorem");
+        expect(host.textContent).toContain("Welcome to Modu");
         await act(async () => click("Skip"));
         expect(host.textContent).toContain("Make room for reading");
         expect(completed).not.toHaveBeenCalled();
