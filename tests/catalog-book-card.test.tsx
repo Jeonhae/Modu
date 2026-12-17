@@ -43,40 +43,52 @@ afterEach(() => {
     document.body.innerHTML = "";
 });
 
+const COVER_ALT = "A Perfectly Ordinary Title";
+
+function expectOnlyDecorativeEmblem(container: HTMLElement) {
+    expect(container.querySelector('img:not([alt=""])')).toBeNull();
+    const imgs = Array.from(container.querySelectorAll("img"));
+    expect(imgs).toHaveLength(1);
+    expect(imgs[0].getAttribute("alt")).toBe("");
+    expect(imgs[0].getAttribute("src")).toBeTruthy();
+}
+
 describe("CatalogBookCard", () => {
     it("renders the feed's cover when one is available", () => {
         const container = render({ cover: "https://example.com/cover.jpg" });
-        expect(container.querySelector("img")!.getAttribute("src")).toBe("https://example.com/cover.jpg");
+        expect(container.querySelector(`img[alt="${COVER_ALT}"]`)!.getAttribute("src")).toBe("https://example.com/cover.jpg");
     });
 
     it("prefers the thumbnail over the full-size cover", () => {
         // Catalogs commonly serve a full-size image several times larger.
         const container = render({ cover: "https://example.com/full.jpg", thumbnail: "https://example.com/thumb.jpg" });
-        expect(container.querySelector("img")!.getAttribute("src")).toBe("https://example.com/thumb.jpg");
+        expect(container.querySelector(`img[alt="${COVER_ALT}"]`)!.getAttribute("src")).toBe("https://example.com/thumb.jpg");
     });
 
     it("falls back to a drawn cover when the entry has no image", () => {
         const container = render();
-        expect(container.querySelector("img")).toBeNull();
+        expectOnlyDecorativeEmblem(container);
         // The clothbound fallback spells the title out on the cover itself...
-        expect(container.querySelector("h3")!.textContent).toBe("A Perfectly Ordinary Title");
+        expect(container.querySelector("h3")!.textContent).toBe(COVER_ALT);
         // ...and the card's own metadata block still carries it exactly once.
         expect(container.querySelectorAll("[data-catalog-card-title]")).toHaveLength(1);
     });
 
     it("falls back to a drawn cover when the cover URL fails to load", () => {
         const container = render({ cover: "https://example.com/gone.jpg" });
-        const img = container.querySelector("img")!;
+        const img = container.querySelector(`img[alt="${COVER_ALT}"]`)!;
+        expect(img.getAttribute("src")).toBe("https://example.com/gone.jpg");
         act(() => {
             img.dispatchEvent(new Event("error", { bubbles: false }));
         });
-        expect(container.querySelector("img")).toBeNull();
-        expect(container.textContent).toContain("A Perfectly Ordinary Title");
+        expect(container.contains(img)).toBe(false);
+        expectOnlyDecorativeEmblem(container);
+        expect(container.textContent).toContain(COVER_ALT);
     });
 
     it("refuses to load a cover from an unsafe scheme", () => {
         const container = render({ cover: "javascript:alert(1)" });
-        expect(container.querySelector("img")).toBeNull();
+        expectOnlyDecorativeEmblem(container);
     });
 
     it("always shows the title and joins several authors", () => {

@@ -275,7 +275,7 @@ describe("signing in to a catalog", () => {
         expect(c.querySelector('[role="alert"]')!.textContent).toContain("did not accept");
     });
 
-    it("says plainly when a server offers only a sign-in method Theorem lacks", async () => {
+    it("says plainly when a server offers only a sign-in method Modu lacks", async () => {
         load.mockRejectedValue(
             new OpdsError("authRequired", "Library card", {
                 hint: { type: "authentication", title: "Library card", flows: [{ kind: "http://opds-spec.org/auth/oauth/implicit" }] },
@@ -283,7 +283,7 @@ describe("signing in to a catalog", () => {
         );
         const c = renderBrowser();
         await flush();
-        expect(c.textContent).toContain("signs in with a method Theorem can't use yet");
+        expect(c.textContent).toContain("signs in with a method Modu can't use yet");
         expect(c.querySelector("form")).toBeNull();
     });
 
