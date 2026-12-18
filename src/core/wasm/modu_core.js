@@ -1,4 +1,4 @@
-/* @ts-self-types="./theorem_core.d.ts" */
+/* @ts-self-types="./modu_core.d.ts" */
 
 /**
  * @param {string} candidates_json
@@ -277,7 +277,7 @@ function __wbg_get_imports() {
     };
     return {
         __proto__: null,
-        "./theorem_core_bg.js": import0,
+        "./modu_core_bg.js": import0,
     };
 }
 
@@ -488,7 +488,7 @@ async function __wbg_init(module_or_path) {
     }
 
     if (module_or_path === undefined) {
-        module_or_path = new URL('theorem_core_bg.wasm', import.meta.url);
+        module_or_path = new URL('modu_core_bg.wasm', import.meta.url);
     }
     const imports = __wbg_get_imports();
 

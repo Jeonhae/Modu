@@ -27,7 +27,7 @@ pub(crate) fn dialog_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn apply_linux_webkit_workarounds() {
-    if env::var("THEOREM_WEBKIT_WORKAROUNDS")
+    if env::var("MODU_WEBKIT_WORKAROUNDS")
         .map(|value| value == "0")
         .unwrap_or(false)
     {

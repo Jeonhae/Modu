@@ -18,7 +18,7 @@ import init, {
     wasm_opds_parse,
     wasm_reading_rhythm,
     wasm_opds_expand_search,
-} from "../wasm/theorem_core.js";
+} from "../wasm/modu_core.js";
 
 export interface FuzzyRankCandidate {
     id: string;
@@ -37,9 +37,9 @@ let wasmReady = false;
 let wasmInitPromise: Promise<boolean> | null = null;
 
 /**
- * Initialize theorem-core WebAssembly module in the web client or test runner.
+ * Initialize modu-core WebAssembly module in the web client or test runner.
  */
-export async function initTheoremCoreWasm(
+export async function initModuCoreWasm(
     input?: RequestInfo | URL | Response | BufferSource
 ): Promise<boolean> {
     if (wasmReady) return true;
@@ -47,7 +47,7 @@ export async function initTheoremCoreWasm(
 
     wasmInitPromise = (async () => {
         try {
-            const wasmInput = input || (globalThis as any).__THEOREM_WASM_BYTES__;
+            const wasmInput = input || (globalThis as any).__MODU_WASM_BYTES__;
             if (wasmInput) {
                 if (wasmInput instanceof ArrayBuffer || ArrayBuffer.isView(wasmInput)) {
                     initSync({ module: wasmInput as BufferSource });
@@ -69,12 +69,12 @@ export async function initTheoremCoreWasm(
                         let filePath: string;
                         try {
                             const { fileURLToPath } = req("node:url");
-                            filePath = fileURLToPath(new URL("../wasm/theorem_core_bg.wasm", import.meta.url));
+                            filePath = fileURLToPath(new URL("../wasm/modu_core_bg.wasm", import.meta.url));
                         } catch {
-                            filePath = path.resolve(globalProcess.cwd(), "src/core/wasm/theorem_core_bg.wasm");
+                            filePath = path.resolve(globalProcess.cwd(), "src/core/wasm/modu_core_bg.wasm");
                         }
                         if (!fs.existsSync(filePath)) {
-                            filePath = path.resolve(globalProcess.cwd(), "src/core/wasm/theorem_core_bg.wasm");
+                            filePath = path.resolve(globalProcess.cwd(), "src/core/wasm/modu_core_bg.wasm");
                         }
                         const bytes = fs.readFileSync(filePath);
                         initSync({ module: bytes });
@@ -88,14 +88,14 @@ export async function initTheoremCoreWasm(
 
             // In browser / web worker environment:
             if (typeof window !== "undefined" || typeof self !== "undefined") {
-                const wasmUrl = new URL("../wasm/theorem_core_bg.wasm", import.meta.url);
+                const wasmUrl = new URL("../wasm/modu_core_bg.wasm", import.meta.url);
                 try {
                     await init(wasmUrl);
                     wasmReady = true;
                     return true;
                 } catch {
                     // Try absolute /wasm/ public path fallback
-                    const fallbackUrl = "/wasm/theorem_core_bg.wasm";
+                    const fallbackUrl = "/wasm/modu_core_bg.wasm";
                     await init(fallbackUrl);
                     wasmReady = true;
                     return true;
@@ -104,7 +104,7 @@ export async function initTheoremCoreWasm(
 
             return false;
         } catch (e) {
-            console.warn("[theorem-core] WebAssembly initialization fallback to JS:", e);
+            console.warn("[modu-core] WebAssembly initialization fallback to JS:", e);
             return false;
         }
     })();
@@ -113,7 +113,7 @@ export async function initTheoremCoreWasm(
 }
 
 /**
- * Returns true if theorem-core WASM is instantiated and ready.
+ * Returns true if modu-core WASM is instantiated and ready.
  */
 export function isWasmCoreReady(): boolean {
     return wasmReady;
@@ -238,7 +238,7 @@ export function buildFrontmatter(title: string, author?: string, tags: string[] 
 // Auto-initialize WASM client eagerly in browser environment
 const envProcess = (globalThis as Record<string, any>).process;
 if (typeof window !== "undefined" && !envProcess?.versions?.node && !wasmReady) {
-    initTheoremCoreWasm().catch(() => {});
+    initModuCoreWasm().catch(() => {});
 }
 
 /** Shared Rust goal/XP rules. Initialization is owned by the lazy rhythm bridge. */

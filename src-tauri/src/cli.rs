@@ -102,7 +102,7 @@ struct Cli {
     #[arg(long, global = true)]
     force: bool,
 
-    /// Path to data directory (or use THEOREM_DATA_DIR env var)
+    /// Path to data directory (or use MODU_DATA_DIR env var)
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
 
@@ -302,7 +302,7 @@ fn dispatch(args: &[String]) -> i32 {
         .data_dir
         .clone()
         .or_else(|| {
-            std::env::var("THEOREM_DATA_DIR")
+            std::env::var("MODU_DATA_DIR")
                 .ok()
                 .filter(|s| !s.is_empty())
                 .map(PathBuf::from)

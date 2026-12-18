@@ -36,10 +36,10 @@
 +    const toc = prefetch?.toc
 +
 +    if (!textCache && !sizes) {
-+        if (!file?.isNativeRangeFile && typeof window !== 'undefined' && window.__THEOREM_CORE_WORKER__ && typeof file?.arrayBuffer === 'function') {
++        if (!file?.isNativeRangeFile && typeof window !== 'undefined' && window.__MODU_CORE_WORKER__ && typeof file?.arrayBuffer === 'function') {
 +            try {
 +                const buffer = await file.arrayBuffer();
-+                const worker = window.__THEOREM_CORE_WORKER__;
++                const worker = window.__MODU_CORE_WORKER__;
 +                const { entries } = await worker.initEpub(buffer);
 +                const sizeMap = new Map();
 +                for (const e of entries) {

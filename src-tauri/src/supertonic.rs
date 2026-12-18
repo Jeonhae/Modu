@@ -1576,7 +1576,7 @@ pub mod desktop {
         #[ignore]
         fn real_synthesis_produces_speech() {
             let home = std::env::var("HOME").unwrap_or_default();
-            let base = std::env::var("THEOREM_TTS_DIR")
+            let base = std::env::var("MODU_TTS_DIR")
                 .unwrap_or_else(|_| format!("{home}/.local/share/io.github.jeonhae.modu/tts"));
             let base = Path::new(&base);
             let mut engine = load_engine_at(base).expect("engine load");
@@ -1613,7 +1613,7 @@ pub mod desktop {
         #[ignore]
         fn reload_engine_and_synthesize() {
             let home = std::env::var("HOME").unwrap_or_default();
-            let base = std::env::var("THEOREM_TTS_DIR")
+            let base = std::env::var("MODU_TTS_DIR")
                 .unwrap_or_else(|_| format!("{home}/.local/share/io.github.jeonhae.modu/tts"));
             let base = Path::new(&base);
             {

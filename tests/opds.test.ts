@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { initTheoremCoreWasm, wasmOpdsParse } from "../src/core/lib/theorem-core";
+import { initModuCoreWasm, wasmOpdsParse } from "../src/core/lib/modu-core";
 import { DEFAULT_OPDS_PRESETS } from "../src/core/services/OpdsService";
 import { useOpdsStore } from "../src/core/store/opdsStore";
 import type { OpdsOutcome } from "../src/core/types";
@@ -43,7 +43,7 @@ const sampleAtomXml = `<?xml version="1.0" encoding="UTF-8"?>
 
 describe("OPDS parsing (the Rust parser, via WebAssembly as the web build runs it)", () => {
     it("parses OPDS 1.2 feed metadata, navigation entries, and acquisition books", async () => {
-        await initTheoremCoreWasm();
+        await initModuCoreWasm();
         const outcome = wasmOpdsParse(new TextEncoder().encode(sampleAtomXml), "application/atom+xml", "https://example.com/opds") as OpdsOutcome;
         if (outcome.type !== "feed") throw new Error(`expected a feed, got ${outcome.type}`);
         const feed = outcome.feed;

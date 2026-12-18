@@ -73,8 +73,8 @@ pub(crate) struct BuildInfo {
 #[tauri::command]
 pub(crate) fn app_build_info() -> BuildInfo {
     BuildInfo {
-        build_date: env!("THEOREM_BUILD_DATE").to_string(),
-        git_hash: env!("THEOREM_GIT_HASH").to_string(),
+        build_date: env!("MODU_BUILD_DATE").to_string(),
+        git_hash: env!("MODU_GIT_HASH").to_string(),
         flatpak: crate::linux_sandbox::flatpak_id().is_some(),
     }
 }

@@ -112,8 +112,8 @@ pub fn windows_rate(speed: Option<f32>) -> i32 {
 pub const WINDOWS_SPEECH_SCRIPT: &str = "[Console]::InputEncoding=[System.Text.Encoding]::UTF8; \
 Add-Type -AssemblyName System.Speech; \
 $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; \
-$s.Rate=[int]$env:THEOREM_TTS_RATE; \
-if($env:THEOREM_TTS_VOICE){try{$s.SelectVoice($env:THEOREM_TTS_VOICE)}catch{}}; \
+$s.Rate=[int]$env:MODU_TTS_RATE; \
+if($env:MODU_TTS_VOICE){try{$s.SelectVoice($env:MODU_TTS_VOICE)}catch{}}; \
 $s.Speak([Console]::In.ReadToEnd())";
 
 /// How a narration process ended on its own (never reported for one that was
@@ -334,8 +334,8 @@ mod tests {
     fn windows_script_never_embeds_user_text() {
         assert!(WINDOWS_SPEECH_SCRIPT.contains("[Console]::In.ReadToEnd()"));
         // Voice and rate arrive through the environment, never spliced into the script.
-        assert!(WINDOWS_SPEECH_SCRIPT.contains("$env:THEOREM_TTS_VOICE"));
-        assert!(WINDOWS_SPEECH_SCRIPT.contains("$env:THEOREM_TTS_RATE"));
+        assert!(WINDOWS_SPEECH_SCRIPT.contains("$env:MODU_TTS_VOICE"));
+        assert!(WINDOWS_SPEECH_SCRIPT.contains("$env:MODU_TTS_RATE"));
         assert!(
             !WINDOWS_SPEECH_SCRIPT.contains('\''),
             "no quoted literals to break out of"

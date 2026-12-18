@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-    initTheoremCoreWasm,
+    initModuCoreWasm,
     isWasmCoreReady,
     wasmFuzzyRank,
     wasmMarkdownToHtml,
@@ -8,9 +8,9 @@ import {
     safeVaultFilename,
     buildFrontmatter,
     type FuzzyRankCandidate,
-} from "../src/core/lib/theorem-core";
+} from "../src/core/lib/modu-core";
 
-describe("R9: theorem-core shared computational utilities", () => {
+describe("R9: modu-core shared computational utilities", () => {
     it("safeVaultFilename sanitizes unsafe characters", () => {
         expect(safeVaultFilename("Dune: Part One?")).toBe("Dune- Part One");
         expect(safeVaultFilename("Book / Title \\ With * Invalid < Characters >")).toBe(
@@ -31,7 +31,7 @@ describe("R9: theorem-core shared computational utilities", () => {
     });
 
     it("initializes WASM and runs SIMD nucleo-matcher fuzzy ranking (W2)", async () => {
-        const ready = await initTheoremCoreWasm();
+        const ready = await initModuCoreWasm();
         expect(ready).toBe(true);
         expect(isWasmCoreReady()).toBe(true);
 
@@ -53,7 +53,7 @@ describe("R9: theorem-core shared computational utilities", () => {
     });
 
     it("renders markdown via WASM pulldown-cmark (W2)", async () => {
-        await initTheoremCoreWasm();
+        await initModuCoreWasm();
         const html = wasmMarkdownToHtml("# Chapter 1\n\nThis is **bold** and *italic* text.");
         expect(html).toContain("<h1>Chapter 1</h1>");
         expect(html).toContain("<strong>bold</strong>");

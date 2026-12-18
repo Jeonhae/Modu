@@ -596,12 +596,12 @@ mod tests {
         assert_eq!(out, vec![0x00, 0x42]);
     }
 
-    /// Real-book smoke test: `THEOREM_TEST_MOBI=/path/to/book.mobi cargo
+    /// Real-book smoke test: `MODU_TEST_MOBI=/path/to/book.mobi cargo
     /// test --real-mobi -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn test_real_mobi_book_extracts() {
-        let Ok(path) = std::env::var("THEOREM_TEST_MOBI") else {
+        let Ok(path) = std::env::var("MODU_TEST_MOBI") else {
             return;
         };
         let text = extract_mobi_text(std::path::Path::new(&path)).unwrap();

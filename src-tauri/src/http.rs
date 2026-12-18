@@ -23,7 +23,7 @@ pub(crate) const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) App
 
 /// Theorem's own user agent, for services that should know who is asking
 /// (catalogs, feeds, the dictionary API, model downloads).
-pub(crate) const THEOREM_USER_AGENT: &str = concat!(
+pub(crate) const MODU_USER_AGENT: &str = concat!(
     "Modu/",
     env!("CARGO_PKG_VERSION"),
     " (+https://github.com/Jeonhae/Modu)"
@@ -286,7 +286,7 @@ pub(crate) fn client() -> Result<&'static reqwest::Client, String> {
     remember(&CLIENT, "shared", || {
         reqwest::Client::builder()
             .tls_backend_preconfigured(tls_config()?)
-            .user_agent(THEOREM_USER_AGENT)
+            .user_agent(MODU_USER_AGENT)
             .connect_timeout(CONNECT_TIMEOUT)
             .dns_resolver(std::sync::Arc::new(SafeDnsResolver))
             .redirect(safe_redirect_policy())
@@ -385,8 +385,8 @@ mod tests {
             "Modu/{} (+https://github.com/Jeonhae/Modu)",
             env!("CARGO_PKG_VERSION")
         );
-        assert_eq!(THEOREM_USER_AGENT, expected);
-        assert!(!THEOREM_USER_AGENT.contains("theorem.fundaments.work"));
+        assert_eq!(MODU_USER_AGENT, expected);
+        assert!(!MODU_USER_AGENT.contains("theorem.fundaments.work"));
     }
 
     #[tokio::test]
@@ -394,7 +394,7 @@ mod tests {
         let (url, server) = echo_user_agent_once();
         let response = client().unwrap().get(&url).send().await.unwrap();
         assert!(response.status().is_success());
-        assert_eq!(server.join().unwrap().as_deref(), Some(THEOREM_USER_AGENT));
+        assert_eq!(server.join().unwrap().as_deref(), Some(MODU_USER_AGENT));
 
         let (url, server) = echo_user_agent_once();
         client()

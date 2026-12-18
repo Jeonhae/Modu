@@ -2,7 +2,7 @@
 //!
 //! `cargo test --release --lib db_maintenance::bench -- --ignored --nocapture --test-threads=1`
 //!
-//! The databases go under `$THEOREM_BENCH_DIR` (default `target/`), on disk:
+//! The databases go under `$MODU_BENCH_DIR` (default `target/`), on disk:
 //! a tmpfs `/tmp` counts against the memory limit of the build scope, and a
 //! page-cache-only file would flatter the timings. "Cold" evicts the
 //! database from the page cache first (Linux), like the first start after a
@@ -177,7 +177,7 @@ pub(super) fn build_legacy_library(dir: &Path) -> PathBuf {
 }
 
 pub(super) fn bench_dir() -> tempfile::TempDir {
-    let base = std::env::var_os("THEOREM_BENCH_DIR")
+    let base = std::env::var_os("MODU_BENCH_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("target"));
     std::fs::create_dir_all(&base).unwrap();

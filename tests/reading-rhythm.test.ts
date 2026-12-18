@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { initTheoremCoreWasm, evaluateReadingRhythm } from "../src/core/lib/theorem-core";
+import { initModuCoreWasm, evaluateReadingRhythm } from "../src/core/lib/modu-core";
 import { mergeReadingRhythm, prepareReadingRhythm, recordReadingRhythm, setWeeklyReadingGoal } from "../src/core/lib/reading-rhythm";
 import { useSettingsStore } from "../src/core/store";
 import { splitReadingInterval } from "../src/features/reader/lib/reading-interval";
 
 beforeEach(async () => {
-    await initTheoremCoreWasm();
+    await initModuCoreWasm();
     await prepareReadingRhythm();
     useSettingsStore.setState(state => ({ rhythmOutbox: {}, stats: { ...state.stats, rhythm: undefined, dailyActivity: [] } }));
 });

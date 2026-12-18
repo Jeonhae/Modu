@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../src/core/lib/env", async original => ({...await original<object>(),isTauri:vi.fn(() => false)}));
 vi.mock("@tauri-apps/api/core", async original => ({...await original<object>(),invoke:vi.fn().mockResolvedValue(null)}));
-vi.mock("../src/core/lib/theorem-core", () => ({initTheoremCoreWasm:vi.fn().mockRejectedValue(new Error("WASM prohibited"))}));
+vi.mock("../src/core/lib/modu-core", () => ({initModuCoreWasm:vi.fn().mockRejectedValue(new Error("WASM prohibited"))}));
 import { isTauri } from "../src/core/lib/env";
 import { invoke } from "@tauri-apps/api/core";
-import { initTheoremCoreWasm } from "../src/core/lib/theorem-core";
+import { initModuCoreWasm } from "../src/core/lib/modu-core";
 import { useSettingsStore } from "../src/core/store";
 import { localDateKey } from "../src/core/lib/date-keys";
 import { setWeeklyReadingGoal, recordReadingRhythm, flushReadingRhythmOutbox, type RhythmProgress } from "../src/core/lib/reading-rhythm";
@@ -23,7 +23,7 @@ describe("native reading rhythm adapter", () => {
         vi.mocked(invoke).mockResolvedValue(response);
         await setWeeklyReadingGoal(4);
         expect(invoke).toHaveBeenCalledWith("evaluate_reading_rhythm",{request:expect.objectContaining({goal:expect.objectContaining({days:4})})});
-        expect(initTheoremCoreWasm).not.toHaveBeenCalled();
+        expect(initModuCoreWasm).not.toHaveBeenCalled();
         expect(useSettingsStore.getState().stats.rhythm).toEqual(response.state);
     });
     it("retains counters after IPC failure and replays them after restart", async () => {

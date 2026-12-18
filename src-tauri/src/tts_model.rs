@@ -277,7 +277,7 @@ pub async fn tts_model_download_asset(
     let response = crate::http::download_client()?
         .get(asset_url(&asset))
         .timeout(std::time::Duration::from_secs(1800))
-        .header(reqwest::header::USER_AGENT, crate::http::THEOREM_USER_AGENT)
+        .header(reqwest::header::USER_AGENT, crate::http::MODU_USER_AGENT)
         .send()
         .await
         .map_err(|e| format!("Download failed: {e}"))?;

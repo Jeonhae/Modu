@@ -54,10 +54,10 @@ pub(crate) fn tts_speak(
             tts_desktop::WINDOWS_SPEECH_SCRIPT,
         ])
         .env(
-            "THEOREM_TTS_RATE",
+            "MODU_TTS_RATE",
             tts_desktop::windows_rate(speed).to_string(),
         )
-        .env("THEOREM_TTS_VOICE", &voice);
+        .env("MODU_TTS_VOICE", &voice);
         tts_desktop::spawn_tracked(cmd, Some(text), on_end)
             .map_err(|e| crate::error::AppError::io(format!("TTS: {e}")))?;
     }

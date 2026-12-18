@@ -38,7 +38,7 @@ import { readFileSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import { OpdsError, OpdsService, clearOpdsCache, describeOpdsError } from "../src/core/services/OpdsService";
 
-const fixture = (name: string) => readFileSync(resolvePath("src-tauri/crates/theorem-core/tests/fixtures/opds", name));
+const fixture = (name: string) => readFileSync(resolvePath("src-tauri/crates/modu-core/tests/fixtures/opds", name));
 
 type Route = { status?: number; type?: string; body?: Uint8Array | string; headers?: Record<string, string>; throws?: boolean };
 let routes: Record<string, Route> = {};

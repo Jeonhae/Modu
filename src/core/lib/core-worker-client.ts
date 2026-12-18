@@ -6,13 +6,13 @@
  */
 
 import {
-    initTheoremCoreWasm,
+    initModuCoreWasm,
     isWasmCoreReady,
     wasmFuzzyRank,
     wasmMarkdownToHtml,
     type FuzzyRankCandidate,
     type FuzzyRankResult,
-} from "./theorem-core";
+} from "./modu-core";
 
 export interface CoreWorkerEntryMetadata {
     filename: string;
@@ -100,7 +100,7 @@ export class CoreWorkerClient {
         }
 
         if (!isWasmCoreReady()) {
-            await initTheoremCoreWasm();
+            await initModuCoreWasm();
         }
         return wasmFuzzyRank(candidates, query);
     }
@@ -118,7 +118,7 @@ export class CoreWorkerClient {
         }
 
         if (!isWasmCoreReady()) {
-            await initTheoremCoreWasm();
+            await initModuCoreWasm();
         }
         return items.map((item) => wasmMarkdownToHtml(item));
     }
@@ -200,5 +200,5 @@ export class CoreWorkerClient {
 export const coreWorker = new CoreWorkerClient();
 
 if (typeof window !== "undefined") {
-    (window as any).__THEOREM_CORE_WORKER__ = coreWorker;
+    (window as any).__MODU_CORE_WORKER__ = coreWorker;
 }

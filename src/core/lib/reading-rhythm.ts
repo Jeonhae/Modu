@@ -35,8 +35,8 @@ export function prepareReadingRhythm(): Promise<void> {
             const { invoke } = await import("@tauri-apps/api/core");
             evaluate = request => invoke<RhythmProgress>("evaluate_reading_rhythm", { request });
         } else {
-            const core = await import("./theorem-core");
-            if (!await core.initTheoremCoreWasm()) throw new Error("Reading progress is unavailable. Please restart Modu.");
+            const core = await import("./modu-core");
+            if (!await core.initModuCoreWasm()) throw new Error("Reading progress is unavailable. Please restart Modu.");
             evaluate = core.evaluateReadingRhythm;
         }
     })().catch(error => { loading = undefined; throw error; });

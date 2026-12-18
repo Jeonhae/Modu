@@ -23,7 +23,7 @@ import { Button, PageHeader, ConfirmDialog, AlertDialog } from "../../ui";
 import { getFilteredAndSortedBooks } from "./filtering";
 import { useDebounce } from "../../core/lib/useDebounce";
 import { twoTierSearchBooks, sqliteQueryBooksWindow } from "../../core/lib/sqlite-storage";
-import { initTheoremCoreWasm, isWasmCoreReady } from "../../core/lib/theorem-core";
+import { initModuCoreWasm, isWasmCoreReady } from "../../core/lib/modu-core";
 import { exportBook, exportBooks } from "../../core/lib/book-export";
 import { EditBookModal } from "./components/modals/EditBookModal";
 import { AssignSeriesModal } from "./components/modals/AssignSeriesModal";
@@ -237,7 +237,7 @@ export function LibraryPage() {
     useEffect(() => {
         if (wasmMatcherReady || !debouncedSearchQuery.trim() || (isTauri() && !nativeSearchFailed)) return;
         let cancelled = false;
-        void initTheoremCoreWasm().then((ready) => {
+        void initModuCoreWasm().then((ready) => {
             if (!cancelled && ready) setWasmMatcherReady(true);
         });
         return () => { cancelled = true; };

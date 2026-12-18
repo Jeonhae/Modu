@@ -5,7 +5,7 @@
  *
  * - Desktop/Android: the `fuzzy_rank_candidates` Tauri command.
  * - Browser build (or a failed native call): the same matcher compiled to
- *   WebAssembly (`wasmFuzzyRank` from theorem-core).
+ *   WebAssembly (`wasmFuzzyRank` from modu-core).
  *
  * The matcher knows two fields per item, a primary and a secondary one (it
  * calls them title and author); every query word must match one of them.
@@ -19,7 +19,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "../env";
-import { initTheoremCoreWasm, isWasmCoreReady, wasmFuzzyRank } from "../theorem-core";
+import { initModuCoreWasm, isWasmCoreReady, wasmFuzzyRank } from "../modu-core";
 
 export interface RankFields {
     /** The field that matters most (a title, a highlight's text, a term). */
@@ -71,7 +71,7 @@ async function rankNative(candidates: WireCandidate[], query: string, limit: num
 }
 
 async function rankWasm(candidates: WireCandidate[], query: string): Promise<WireResult[]> {
-    if (!isWasmCoreReady() && !(await initTheoremCoreWasm())) {
+    if (!isWasmCoreReady() && !(await initModuCoreWasm())) {
         throw new FuzzyRankUnavailableError();
     }
     return wasmFuzzyRank(candidates, query);

@@ -90,8 +90,8 @@ fn main() {
         })
         .unwrap_or_else(|| "unknown".to_string());
 
-    println!("cargo:rustc-env=THEOREM_GIT_HASH={hash}");
-    println!("cargo:rustc-env=THEOREM_BUILD_DATE={date}");
+    println!("cargo:rustc-env=MODU_GIT_HASH={hash}");
+    println!("cargo:rustc-env=MODU_BUILD_DATE={date}");
 }
 
 /// Days since 1970-01-01 → (year, month, day). Howard Hinnant's civil_from_days.

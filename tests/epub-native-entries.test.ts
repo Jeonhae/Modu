@@ -77,14 +77,14 @@ describe("EPUB entries inflated natively", () => {
         Object.defineProperty(file, 'isNativeRangeFile', { value: true });
         const wholeRead = vi.spyOn(file, 'arrayBuffer').mockRejectedValue(new Error('Whole-file read forbidden'));
         const worker = { initEpub: vi.fn() };
-        (window as any).__THEOREM_CORE_WORKER__ = worker;
+        (window as any).__MODU_CORE_WORKER__ = worker;
         try {
             const book = await makeBook(file, Promise.resolve(null)) as LoadedBook & { getCover(): Promise<Blob> };
             expect(book.sections).toHaveLength(1);
             expect(new Uint8Array(await (await book.getCover()).arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));
             expect(worker.initEpub).not.toHaveBeenCalled();
             expect(wholeRead).not.toHaveBeenCalled();
-        } finally { delete (window as any).__THEOREM_CORE_WORKER__; }
+        } finally { delete (window as any).__MODU_CORE_WORKER__; }
     });
 
 });

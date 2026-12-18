@@ -11,11 +11,11 @@ const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 
 const wasmFuzzyRank = vi.fn();
-const initTheoremCoreWasm = vi.fn(async () => true);
+const initModuCoreWasm = vi.fn(async () => true);
 let wasmReady = true;
-vi.mock("../src/core/lib/theorem-core", () => ({
+vi.mock("../src/core/lib/modu-core", () => ({
     isWasmCoreReady: () => wasmReady,
-    initTheoremCoreWasm: () => initTheoremCoreWasm(),
+    initModuCoreWasm: () => initModuCoreWasm(),
     wasmFuzzyRank: (...args: unknown[]) => wasmFuzzyRank(...args),
 }));
 
@@ -46,8 +46,8 @@ const setTauri = (on: boolean) => {
 beforeEach(() => {
     invoke.mockReset();
     wasmFuzzyRank.mockReset();
-    initTheoremCoreWasm.mockReset();
-    initTheoremCoreWasm.mockResolvedValue(true);
+    initModuCoreWasm.mockReset();
+    initModuCoreWasm.mockResolvedValue(true);
     wasmReady = true;
     setTauri(false);
 });
@@ -98,19 +98,19 @@ describe("rankByNativeFuzzy", () => {
 
     it("in the browser uses the WebAssembly matcher, initialising it first when needed", async () => {
         wasmReady = false;
-        initTheoremCoreWasm.mockImplementation(async () => {
+        initModuCoreWasm.mockImplementation(async () => {
             wasmReady = true;
             return true;
         });
         wasmFuzzyRank.mockReturnValue([{ id: "3", score: 5, titleIndices: [0], authorIndices: [] }]);
         expect(names(await rankByNativeFuzzy(items, "arrakis", fields))).toEqual(["Dunes of Arrakis"]);
-        expect(initTheoremCoreWasm).toHaveBeenCalledTimes(1);
+        expect(initModuCoreWasm).toHaveBeenCalledTimes(1);
         expect(invoke).not.toHaveBeenCalled();
     });
 
     it("rejects when no matcher can run, rather than reporting no matches", async () => {
         wasmReady = false;
-        initTheoremCoreWasm.mockResolvedValue(false);
+        initModuCoreWasm.mockResolvedValue(false);
         await expect(rankByNativeFuzzy(items, "dune", fields)).rejects.toBeInstanceOf(FuzzyRankUnavailableError);
     });
 
@@ -162,7 +162,7 @@ describe("createFuzzyRanker", () => {
         let rejectOld: (e: unknown) => void = () => {};
         invoke.mockImplementationOnce(() => new Promise((_r, rej) => (rejectOld = rej)));
         wasmReady = false;
-        initTheoremCoreWasm.mockResolvedValue(false);
+        initModuCoreWasm.mockResolvedValue(false);
         const ranker = createFuzzyRanker();
         const pending = ranker.rank(items, "dune", fields);
         ranker.cancel();
@@ -249,7 +249,7 @@ describe("useFuzzyRank", () => {
 
     it("shows the list unfiltered (null) when no matcher can run", async () => {
         wasmReady = false;
-        initTheoremCoreWasm.mockResolvedValue(false);
+        initModuCoreWasm.mockResolvedValue(false);
         await render({ items, query: "dune" });
         expect(latest).toBeNull();
     });

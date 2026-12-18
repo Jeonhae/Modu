@@ -389,9 +389,9 @@ mod tests {
         let new = sqlite_load_all_annotations_inner(&conn).unwrap();
         let new_wire = serde_json::to_string(&new).unwrap();
         let new_ms = start.elapsed().as_secs_f64() * 1000.0;
-        // Set THEOREM_ANN_BENCH_DIR to keep both payloads for timing the
+        // Set MODU_ANN_BENCH_DIR to keep both payloads for timing the
         // webview side (one JSON.parse per row before, one per payload now).
-        if let Some(dir) = std::env::var_os("THEOREM_ANN_BENCH_DIR") {
+        if let Some(dir) = std::env::var_os("MODU_ANN_BENCH_DIR") {
             let dir = std::path::PathBuf::from(dir);
             std::fs::write(dir.join("theorem-ann-old.json"), &old_wire).unwrap();
             std::fs::write(dir.join("theorem-ann-new.json"), &new_wire).unwrap();

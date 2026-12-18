@@ -1,7 +1,7 @@
 import { normalizeAuthor } from "../../core/lib/utils";
 import { FORMAT_DISPLAY_NAMES } from "../../core/types";
 import { joinFields } from "../../core/lib/search/native-rank";
-import { isWasmCoreReady, wasmFuzzyRank } from "../../core/lib/theorem-core";
+import { isWasmCoreReady, wasmFuzzyRank } from "../../core/lib/modu-core";
 
 import type { Book, LibrarySortBy, LibrarySortOrder, LibraryStatusFilter } from "../../core/types";
 

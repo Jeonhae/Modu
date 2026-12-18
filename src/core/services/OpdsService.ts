@@ -1,6 +1,6 @@
 import { isTauri } from "../lib/env";
 import { browserCatalogUrl } from "../lib/catalog-fetch-url";
-import { initTheoremCoreWasm, wasmOpdsExpandSearch, wasmOpdsParse } from "../lib/theorem-core";
+import { initModuCoreWasm, wasmOpdsExpandSearch, wasmOpdsParse } from "../lib/modu-core";
 import { importBooksFromFilesIncremental, importBooksIncremental } from "../lib/import";
 import { useLibraryStore } from "../store";
 import type {
@@ -150,7 +150,7 @@ function sameOrigin(originUrl: string | undefined, targetUrl: string): boolean {
 
 /** Browser (web build) path: fetch, then hand the bytes to the same Rust parser via WebAssembly. */
 async function loadInBrowser(startUrl: string, auth?: OpdsCredentials, originUrl?: string): Promise<OpdsLoaded> {
-    if (!(await initTheoremCoreWasm())) {
+    if (!(await initModuCoreWasm())) {
         throw new OpdsError("unsupported", "The catalog parser could not start in this browser.");
     }
     let url = startUrl.trim();
@@ -331,7 +331,7 @@ export const OpdsService = {
             }
             template = described.outcome.templates[0].template;
         }
-        await initTheoremCoreWasm();
+        await initModuCoreWasm();
         const url = wasmOpdsExpandSearch(template, q);
         if (!url) throw new OpdsError("unsupported", "This catalog's search could not be started.");
         return expectFeed(await loadRaw(url, { auth, originUrl: origin }));

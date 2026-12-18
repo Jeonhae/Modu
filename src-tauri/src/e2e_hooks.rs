@@ -7,7 +7,7 @@
 //! build therefore registers this stand-in under the plugin name `dialog`:
 //! the same commands (`open`, `save`, `message`), the same capabilities, but
 //! the answers come from files the test writes into the directory named by
-//! `THEOREM_E2E_DIALOGS`:
+//! `MODU_E2E_DIALOGS`:
 //!
 //! * `<seq>.open.json` / `<seq>.save.json` / `<seq>.message.json` hold the
 //!   JSON answer for the next call of that kind (oldest `<seq>` first);
@@ -32,7 +32,7 @@ use tauri::{Manager, Wry};
 static LOCK: Mutex<()> = Mutex::new(());
 
 fn queue_dir() -> Option<PathBuf> {
-    std::env::var_os("THEOREM_E2E_DIALOGS").map(PathBuf::from)
+    std::env::var_os("MODU_E2E_DIALOGS").map(PathBuf::from)
 }
 
 fn record(kind: &str, args: &Value) {

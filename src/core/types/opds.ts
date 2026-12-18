@@ -1,6 +1,6 @@
 /**
  * OPDS catalog types. These mirror, field for field, the JSON the Rust parser
- * (`theorem_core::opds`) produces — desktop and mobile get it from native commands, the web
+ * (`modu_core::opds`) produces — desktop and mobile get it from native commands, the web
  * build from WebAssembly — so there is nothing to map between the two.
  */
 

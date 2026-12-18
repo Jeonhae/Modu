@@ -12,7 +12,7 @@
 import init, {
     wasm_fuzzy_rank,
     wasm_markdown_to_html,
-} from "../wasm/theorem_core.js";
+} from "../wasm/modu_core.js";
 import { unzipSync, strFromU8 } from "fflate";
 
 let wasmReady = false;
@@ -21,13 +21,13 @@ const activeEntriesMap = new Map<string, Uint8Array>();
 async function ensureWasm(wasmUrl?: string): Promise<boolean> {
     if (wasmReady) return true;
     try {
-        const url = wasmUrl || new URL("../wasm/theorem_core_bg.wasm", import.meta.url);
+        const url = wasmUrl || new URL("../wasm/modu_core_bg.wasm", import.meta.url);
         await init(url);
         wasmReady = true;
         return true;
     } catch {
         try {
-            await init("/wasm/theorem_core_bg.wasm");
+            await init("/wasm/modu_core_bg.wasm");
             wasmReady = true;
             return true;
         } catch {

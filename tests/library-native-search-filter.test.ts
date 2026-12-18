@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { getFilteredAndSortedBooks } from "../src/features/library/filtering";
-import { initTheoremCoreWasm, isWasmCoreReady } from "../src/core/lib/theorem-core";
+import { initModuCoreWasm, isWasmCoreReady } from "../src/core/lib/modu-core";
 import type { Book } from "../src/core/types";
 
 const book = (id: string, title: string) => ({ id, title, author: "A", format: "epub", tags: [], addedAt: new Date(0) }) as unknown as Book;
@@ -40,7 +40,7 @@ describe("library search: native vs JS matching", () => {
 
 describe("library search: browser build or failed native call", () => {
     beforeAll(async () => {
-        expect(await initTheoremCoreWasm()).toBe(true);
+        expect(await initModuCoreWasm()).toBe(true);
     });
 
     it("uses the WebAssembly build of the Rust matcher", () => {

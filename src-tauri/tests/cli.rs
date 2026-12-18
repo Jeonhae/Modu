@@ -1185,11 +1185,11 @@ fn data_dir_flag_and_env_var_override_library_location() {
     assert_eq!(json(&out), serde_json::json!([]));
     assert!(flag_dir.join("theorem.db").exists());
 
-    // 2. THEOREM_DATA_DIR environment variable
+    // 2. MODU_DATA_DIR environment variable
     let env_dir = sb.path().join("custom_env_dir");
     let mut cmd = sb.command(&["--json", "library", "list"]);
-    cmd.env("THEOREM_DATA_DIR", &env_dir);
-    let out = cmd.output().expect("run with THEOREM_DATA_DIR");
+    cmd.env("MODU_DATA_DIR", &env_dir);
+    let out = cmd.output().expect("run with MODU_DATA_DIR");
     assert_ok(&out);
     assert_eq!(json(&out), serde_json::json!([]));
     assert!(env_dir.join("theorem.db").exists());

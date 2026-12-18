@@ -199,10 +199,10 @@ impl IrohSyncEndpoint {
             .transport_config(transport_config())
             .hooks(PeerGate::new(allowlist, ALPN));
 
-        let builder = if std::env::var("THEOREM_DISABLE_MDNS").is_err() {
+        let builder = if std::env::var("MODU_DISABLE_MDNS").is_err() {
             builder.address_lookup(MdnsAddressLookup::builder())
         } else {
-            log::info!("[iroh-sync] mDNS disabled via THEOREM_DISABLE_MDNS env var");
+            log::info!("[iroh-sync] mDNS disabled via MODU_DISABLE_MDNS env var");
             builder
         };
         let endpoint = builder

@@ -2,12 +2,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import {
-    initTheoremCoreWasm,
+    initModuCoreWasm,
     isWasmCoreReady,
     wasmFuzzyRank,
     wasmMarkdownToHtml,
     type FuzzyRankCandidate,
-} from "../src/core/lib/theorem-core";
+} from "../src/core/lib/modu-core";
 import { coreWorker } from "../src/core/lib/core-worker-client";
 import {
     isOpfsSupported,
@@ -36,10 +36,10 @@ describe("Web & Edge Performance Parity (W1 - W4)", () => {
 
     describe("W2: Active Client WASM Hookup", () => {
         beforeEach(async () => {
-            await initTheoremCoreWasm();
+            await initModuCoreWasm();
         });
 
-        it("instantiates theorem-core.wasm and provides SIMD nucleo-matcher ranking", () => {
+        it("instantiates modu-core.wasm and provides SIMD nucleo-matcher ranking", () => {
             expect(isWasmCoreReady()).toBe(true);
 
             const candidates: FuzzyRankCandidate[] = [
