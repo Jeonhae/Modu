@@ -1,4 +1,4 @@
-package work.fundamentals.theorem.libraryscan
+package io.github.jeonhae.modu.libraryscan
 
 import android.app.AlarmManager
 import android.content.Context
@@ -26,7 +26,7 @@ class ReminderRescheduleReceiverTest {
   @Test
   fun ignoresMissingUnknownAndLookalikeActions() {
     for (action in listOf(null, "", "BOOT_COMPLETED", "android.intent.action.TIME_TICK",
-      "android.intent.action.BOOT_COMPLETED.extra", "work.fundamentals.theorem.RESCHEDULE")) {
+      "android.intent.action.BOOT_COMPLETED.extra", "io.github.jeonhae.modu.RESCHEDULE")) {
       reset(context)
       deliver(action)
       verifyNoInteractions(context)

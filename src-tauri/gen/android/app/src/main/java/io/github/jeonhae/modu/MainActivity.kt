@@ -1,4 +1,4 @@
-package work.fundamentals.theorem
+package io.github.jeonhae.modu
 
 import android.os.Bundle
 import androidx.activity.enableEdgeToEdge

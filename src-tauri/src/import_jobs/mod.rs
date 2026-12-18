@@ -600,7 +600,7 @@ fn sweep_abandoned_import_temp_files(app: &AppHandle) {
     .into_iter()
     .flatten()
     {
-        sweep_temp_dir(&base.join("theorem_import"));
+        sweep_temp_dir(&base.join("modu_import"));
     }
 }
 
@@ -665,7 +665,7 @@ mod tests {
             format: "pdf".into(),
             source_folder: None,
         };
-        let materialized = std::path::Path::new("/app/theorem_import/123-Author_-_Book.pdf");
+        let materialized = std::path::Path::new("/app/modu_import/123-Author_-_Book.pdf");
         let (title, author) = crate::batch_ingest::parse_title_author_from_filename(materialized);
         let mut book: crate::batch_ingest::NativeBookRecord = serde_json::from_value(serde_json::json!({ "id": "id", "title": title, "author": author, "filePath": "temporary", "format": "pdf", "fileSize":1, "addedAt":"2026-11-10T00:00:00Z", "progress":0, "isFavorite":false, "tags":[], "coverExtractionDone":false })).unwrap();
         restore_display_name(&mut book, materialized, &request);
@@ -693,7 +693,7 @@ mod tests {
     #[test]
     fn sweep_temp_dir_removes_abandoned_files() {
         let directory = tempfile::tempdir().unwrap();
-        let temp_dir = directory.path().join("theorem_import");
+        let temp_dir = directory.path().join("modu_import");
         std::fs::create_dir_all(&temp_dir).unwrap();
         let orphaned = temp_dir.join("uuid-abandoned.epub");
         let nested = temp_dir.join("sub");

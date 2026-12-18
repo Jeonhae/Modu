@@ -1,4 +1,4 @@
-package work.fundamentals.theorem.libraryscan
+package io.github.jeonhae.modu.libraryscan
 
 import android.Manifest
 import android.app.AlarmManager
@@ -17,7 +17,7 @@ import java.util.Calendar
 import java.util.Locale
 
 /**
- * The daily reading reminder, kept by Android itself so it fires while Theorem is closed.
+ * The daily reading reminder, kept by Android itself so it fires while Modu is closed.
  *
  * Only the next reminder is ever scheduled. When it fires it posts the notification and
  * schedules the following day; [ReminderRescheduleReceiver] schedules it again after a reboot,
@@ -26,7 +26,7 @@ import java.util.Locale
  * [configure]; everything else happens here.
  */
 object ReadingReminder {
-  private const val PREFS = "theorem_reading_reminder"
+  private const val PREFS = "modu_reading_reminder"
   const val CHANNEL_ID = "reading-reminders"
   const val NOTIFICATION_ID = 7_000_001
   private const val REQUEST_CODE = 7_000_001
@@ -189,7 +189,7 @@ object ReadingReminder {
       PendingIntent.getActivity(context, REQUEST_CODE, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
     val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-      .setSmallIcon(R.drawable.ic_stat_theorem)
+      .setSmallIcon(R.drawable.ic_stat_modu)
       .setContentTitle(config.title)
       .setContentText(config.body)
       .setCategory(NotificationCompat.CATEGORY_REMINDER)

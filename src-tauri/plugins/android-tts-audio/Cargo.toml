@@ -1,9 +1,11 @@
 [package]
 name = "tauri-plugin-android-tts-audio"
 version = "0.1.0"
-description = "Native AudioTrack playback for TTS on Android."
+description = "Native AudioTrack playback for TTS on Android, used by Modu."
 authors = ["Fundamentals"]
 license = "MIT"
+homepage = "https://github.com/Jeonhae/Modu"
+repository = "https://github.com/Jeonhae/Modu"
 edition = "2021"
 links = "tauri-plugin-android-tts-audio"
 build = "build.rs"

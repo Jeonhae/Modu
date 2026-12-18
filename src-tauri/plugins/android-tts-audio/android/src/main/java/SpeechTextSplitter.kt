@@ -1,4 +1,4 @@
-package work.fundamentals.theorem.ttsaudio
+package io.github.jeonhae.modu.ttsaudio
 
 /**
  * Splits page text longer than the engine's input limit

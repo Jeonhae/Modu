@@ -161,7 +161,7 @@ pub(crate) async fn set_android_fingerprint(app: tauri::AppHandle) -> Result<(),
 
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "C" fn Java_work_fundamentals_theorem_MainActivity_initNdkContext<'caller>(
+pub extern "C" fn Java_io_github_jeonhae_modu_MainActivity_initNdkContext<'caller>(
     mut unowned_env: jni::EnvUnowned<'caller>,
     _class: jni::objects::JClass<'caller>,
     context: jni::objects::JObject<'caller>,

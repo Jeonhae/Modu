@@ -1,4 +1,4 @@
-package work.fundamentals.theorem.libraryscan
+package io.github.jeonhae.modu.libraryscan
 
 import android.app.Activity
 import android.content.ContentValues
@@ -365,7 +365,7 @@ class FolderScanPlugin(private val activity: Activity) : Plugin(activity) {
           put(MediaStore.Images.Media.DISPLAY_NAME, filename)
           put(MediaStore.Images.Media.MIME_TYPE, "image/png")
           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Theorem")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Modu")
             put(MediaStore.Images.Media.IS_PENDING, 1)
           }
         }
@@ -417,7 +417,7 @@ class FolderScanPlugin(private val activity: Activity) : Plugin(activity) {
           put(MediaStore.Downloads.DISPLAY_NAME, filename)
           put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            put(MediaStore.Downloads.RELATIVE_PATH, "Download/Theorem")
+            put(MediaStore.Downloads.RELATIVE_PATH, "Download/Modu")
             put(MediaStore.Downloads.IS_PENDING, 1)
           }
         }
@@ -450,7 +450,7 @@ class FolderScanPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
-  /** Copy a local file into Downloads/Theorem as a stream (backups can be GBs). */
+  /** Copy a local file into Downloads/Modu as a stream (backups can be GBs). */
   @Command
   fun saveFileFromPath(invoke: Invoke) {
     scanExecutor.execute {
@@ -467,7 +467,7 @@ class FolderScanPlugin(private val activity: Activity) : Plugin(activity) {
           put(MediaStore.Downloads.DISPLAY_NAME, args.filename)
           put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            put(MediaStore.Downloads.RELATIVE_PATH, "Download/Theorem")
+            put(MediaStore.Downloads.RELATIVE_PATH, "Download/Modu")
             put(MediaStore.Downloads.IS_PENDING, 1)
           }
         }
@@ -564,7 +564,7 @@ class FolderScanPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
-  /** Opens the system page where the reader allows exact reminders for Theorem. */
+  /** Opens the system page where the reader allows exact reminders for Modu. */
   @Command
   fun openExactAlarmSettings(invoke: Invoke) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
@@ -583,7 +583,7 @@ class FolderScanPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
-  /** Opens Theorem's notification settings, for a reader who turned notifications off. */
+  /** Opens Modu's notification settings, for a reader who turned notifications off. */
   @Command
   fun openNotificationSettings(invoke: Invoke) {
     try {
@@ -695,7 +695,7 @@ class FolderScanPlugin(private val activity: Activity) : Plugin(activity) {
         if (args.managedImport && ImportService.isStopped()) throw java.io.InterruptedIOException("Import stopped")
         val signal = if (args.managedImport) android.os.CancellationSignal() else null
         if (signal != null && !ImportService.attachCancellation(signal)) throw java.io.InterruptedIOException("Import stopped")
-        val importDir = File(activity.filesDir, "theorem_import")
+        val importDir = File(activity.filesDir, "modu_import")
         val outFile = try {
           copyImportStreamToFile(
             fileName = fileName,

@@ -10,13 +10,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <application>
-        <service android:name="work.fundamentals.theorem.libraryscan.ImportService"
+        <service android:name="io.github.jeonhae.modu.libraryscan.ImportService"
             android:exported="false" android:foregroundServiceType="dataSync" />
         <receiver
-            android:name="work.fundamentals.theorem.libraryscan.ReminderReceiver"
+            android:name="io.github.jeonhae.modu.libraryscan.ReminderReceiver"
             android:exported="false" />
         <receiver
-            android:name="work.fundamentals.theorem.libraryscan.ReminderRescheduleReceiver"
+            android:name="io.github.jeonhae.modu.libraryscan.ReminderRescheduleReceiver"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

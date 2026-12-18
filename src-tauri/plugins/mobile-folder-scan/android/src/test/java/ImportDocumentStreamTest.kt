@@ -1,4 +1,4 @@
-package work.fundamentals.theorem.libraryscan
+package io.github.jeonhae.modu.libraryscan
 
 import android.content.res.AssetFileDescriptor
 import java.io.FileInputStream

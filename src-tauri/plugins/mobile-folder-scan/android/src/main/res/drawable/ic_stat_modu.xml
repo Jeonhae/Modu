@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Modu's open book and ink drop as a status-bar icon: one colour, transparent ground. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M2,5 C5,5.6 8,6.8 10.5,8.5 V20 C8,18.6 5,17.6 2,17 Z M13.5,8.5 C16,6.8 19,5.6 22,5 V17 C19,17.6 16,18.6 13.5,20 Z M17.75,9.5 C19.4,11.6 20.5,13.3 20.5,15 A2.75,2.75 0 0,1 15,15 C15,13.3 16.1,11.6 17.75,9.5 Z" />
+</vector>

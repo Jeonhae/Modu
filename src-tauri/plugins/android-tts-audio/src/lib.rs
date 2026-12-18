@@ -7,7 +7,7 @@ use tauri::{
 use tauri::Manager;
 
 #[cfg(target_os = "android")]
-const PLUGIN_IDENTIFIER: &str = "work.fundamentals.theorem.ttsaudio";
+const PLUGIN_IDENTIFIER: &str = "io.github.jeonhae.modu.ttsaudio";
 
 #[cfg(target_os = "android")]
 struct TtsAudioPluginState<R: Runtime> {
@@ -179,7 +179,7 @@ mod tests {
             voice: String::new(),
             speed: Some(1.5),
             lang: Some("fr".into()),
-            utterance_id: Some("theorem-1".into()),
+            utterance_id: Some("modu-1".into()),
         };
         assert_eq!(
             serde_json::to_value(&request).unwrap(),
@@ -188,7 +188,7 @@ mod tests {
                 "voice": "",
                 "speed": 1.5,
                 "lang": "fr",
-                "utteranceId": "theorem-1",
+                "utteranceId": "modu-1",
             })
         );
         let empty = serde_json::to_value(SpeakRequest::default()).unwrap();

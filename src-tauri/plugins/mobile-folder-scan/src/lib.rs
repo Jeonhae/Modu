@@ -42,7 +42,7 @@ pub struct FolderScan {
 use tauri::{AppHandle, Manager};
 
 #[cfg(target_os = "android")]
-const PLUGIN_IDENTIFIER: &str = "work.fundamentals.theorem.libraryscan";
+const PLUGIN_IDENTIFIER: &str = "io.github.jeonhae.modu.libraryscan";
 
 #[cfg(target_os = "android")]
 struct MobileFolderScan<R: Runtime> {
@@ -191,7 +191,7 @@ struct SaveFileFromPathPayload<'a> {
     filename: &'a str,
 }
 
-/// Stream a local file into Downloads/Theorem through MediaStore without
+/// Stream a local file into Downloads/Modu through MediaStore without
 /// loading it into memory (large backups). Returns the content URI.
 #[cfg(target_os = "android")]
 pub fn save_file_from_path<R: Runtime>(

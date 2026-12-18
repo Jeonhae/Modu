@@ -1,4 +1,4 @@
-package work.fundamentals.theorem.libraryscan
+package io.github.jeonhae.modu.libraryscan
 
 import android.content.ContentResolver
 import android.content.Intent
@@ -59,7 +59,7 @@ class FolderScanPluginTest {
   }
 
   @Test fun copyImportStreamRemovesPartialFileOnMidStreamReadFailure() {
-    val dir = Files.createTempDirectory("theorem-plugin-io-test").toFile()
+    val dir = Files.createTempDirectory("modu-plugin-io-test").toFile()
     try {
       val failingStream = object : InputStream() {
         private var reads = 0
@@ -90,7 +90,7 @@ class FolderScanPluginTest {
   }
 
   @Test fun copyImportStreamRejectsRevokedPermissionWithoutLeavingTempFiles() {
-    val dir = Files.createTempDirectory("theorem-plugin-perm-test").toFile()
+    val dir = Files.createTempDirectory("modu-plugin-perm-test").toFile()
     try {
       val uri = mock(Uri::class.java)
       assertThrows(SecurityException::class.java) {

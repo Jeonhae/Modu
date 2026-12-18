@@ -1,4 +1,4 @@
-package work.fundamentals.theorem.ttsaudio
+package io.github.jeonhae.modu.ttsaudio
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

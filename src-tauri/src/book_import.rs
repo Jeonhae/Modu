@@ -118,7 +118,7 @@ fn place_book_file(source: &Path, destination: &Path, temporary: bool) -> std::i
     std::fs::copy(source, destination)
 }
 
-/// A file `materializeContentUri` wrote into the app's `theorem_import` folder.
+/// A file `materializeContentUri` wrote into the app's `modu_import` folder.
 fn is_owned_materialized_temp(path: &Path, destination: &Path) -> bool {
     if !is_materialized_temp(path) {
         return false;
@@ -146,7 +146,7 @@ fn is_materialized_temp(path: &Path) -> bool {
         .is_some_and(|name| name == MATERIALIZED_IMPORT_DIR)
 }
 
-const MATERIALIZED_IMPORT_DIR: &str = "theorem_import";
+const MATERIALIZED_IMPORT_DIR: &str = "modu_import";
 
 #[cfg(test)]
 mod tests {
@@ -156,9 +156,9 @@ mod tests {
     fn only_the_app_owned_materialization_directory_is_disposable() {
         let directory = tempfile::tempdir().unwrap();
         let app_data = directory.path().join("app");
-        let staging = app_data.join("theorem_import");
+        let staging = app_data.join("modu_import");
         let cache = app_data.join("book-cache");
-        let external = directory.path().join("user/theorem_import");
+        let external = directory.path().join("user/modu_import");
         for path in [&staging, &cache, &external] {
             std::fs::create_dir_all(path).unwrap();
         }
@@ -182,7 +182,7 @@ mod tests {
     #[test]
     fn temporary_copies_are_moved_and_other_files_copied() {
         let dir = tempfile::tempdir().unwrap();
-        let temp = dir.path().join("theorem_import/1-book.epub");
+        let temp = dir.path().join("modu_import/1-book.epub");
         std::fs::create_dir_all(temp.parent().unwrap()).unwrap();
         std::fs::write(&temp, b"book bytes").unwrap();
         let dest = dir.path().join("a.import");
@@ -199,7 +199,7 @@ mod tests {
         assert_eq!(std::fs::read(&dest).unwrap(), b"mine");
 
         // A temporary file that cannot be placed is still removed.
-        let temp = dir.path().join("theorem_import/2-book.epub");
+        let temp = dir.path().join("modu_import/2-book.epub");
         std::fs::write(&temp, b"x").unwrap();
         assert!(place_book_file(&temp, &dir.path().join("missing/dir/c.import"), true).is_err());
         assert!(!temp.exists());
@@ -212,12 +212,12 @@ mod tests {
     #[test]
     fn only_materialized_copies_count_as_temporary() {
         assert!(is_materialized_temp(Path::new(
-            "/data/user/0/app/files/theorem_import/1f-book.epub"
+            "/data/user/0/app/files/modu_import/1f-book.epub"
         )));
         assert!(!is_materialized_temp(Path::new(
             "/storage/emulated/0/Books/book.epub"
         )));
-        assert!(!is_materialized_temp(Path::new("/home/me/theorem_import")));
+        assert!(!is_materialized_temp(Path::new("/home/me/modu_import")));
         assert!(!is_materialized_temp(Path::new("book.epub")));
     }
 }

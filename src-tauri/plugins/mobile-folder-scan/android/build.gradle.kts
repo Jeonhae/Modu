@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "work.fundamentals.theorem.libraryscan"
+    namespace = "io.github.jeonhae.modu.libraryscan"
     compileSdk = 36
 
     defaultConfig {

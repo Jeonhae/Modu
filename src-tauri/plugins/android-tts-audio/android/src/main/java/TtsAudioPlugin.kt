@@ -1,4 +1,4 @@
-package work.fundamentals.theorem.ttsaudio
+package io.github.jeonhae.modu.ttsaudio
 
 import android.app.Activity
 import android.os.Bundle
@@ -213,7 +213,7 @@ class TtsAudioPlugin(private val activity: Activity) : Plugin(activity) {
             "Install $name in your device's text-to-speech settings."
     }
 
-    private fun nextUtteranceId(): String = "theorem-tts-${utteranceCounter.incrementAndGet()}"
+    private fun nextUtteranceId(): String = "modu-tts-${utteranceCounter.incrementAndGet()}"
 
     private class SpeakOutcome(val ok: Boolean, val pieces: Int = 0, val languageWarning: String? = null)
 

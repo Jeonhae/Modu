@@ -1,4 +1,4 @@
-package work.fundamentals.theorem.libraryscan
+package io.github.jeonhae.modu.libraryscan
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -83,10 +83,10 @@ class ImportService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 
   companion object {
-    private const val CHANNEL = "theorem-book-imports"
+    private const val CHANNEL = "modu-book-imports"
     private const val NOTIFICATION = 180
-    private const val STOP = "work.fundamentals.theorem.STOP_IMPORT"
-    private const val EXTRA_GENERATION = "work.fundamentals.theorem.IMPORT_GENERATION"
+    private const val STOP = "io.github.jeonhae.modu.STOP_IMPORT"
+    private const val EXTRA_GENERATION = "io.github.jeonhae.modu.IMPORT_GENERATION"
     private val currentGeneration = AtomicLong(0)
     val completedBytes = AtomicLong(0)
     val totalBytes = AtomicLong(-1)

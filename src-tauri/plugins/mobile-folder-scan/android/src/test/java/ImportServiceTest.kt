@@ -1,4 +1,4 @@
-package work.fundamentals.theorem.libraryscan
+package io.github.jeonhae.modu.libraryscan
 
 import android.app.Service
 import android.content.Intent
@@ -23,7 +23,7 @@ class ImportServiceTest {
 
   @Test fun stopActionCancelsWithoutRequestingAnAutomaticRestart() {
     val intent = mock(Intent::class.java)
-    `when`(intent.action).thenReturn("work.fundamentals.theorem.STOP_IMPORT")
+    `when`(intent.action).thenReturn("io.github.jeonhae.modu.STOP_IMPORT")
     doCallRealMethod().`when`(service).onStartCommand(intent, 0, 1)
     assertEquals(Service.START_NOT_STICKY, service.onStartCommand(intent, 0, 1))
     assertTrue(ImportService.isStopped())
@@ -32,7 +32,7 @@ class ImportServiceTest {
 
   @Test fun nullAndUnknownIntentsDoNotCancelOrRestartWork() {
     val intent = mock(Intent::class.java)
-    `when`(intent.action).thenReturn("work.fundamentals.theorem.STOP_IMPORT.extra")
+    `when`(intent.action).thenReturn("io.github.jeonhae.modu.STOP_IMPORT.extra")
     doCallRealMethod().`when`(service).onStartCommand(intent, 0, 1)
     doCallRealMethod().`when`(service).onStartCommand(null, 0, 2)
     assertEquals(Service.START_NOT_STICKY, service.onStartCommand(intent, 0, 1))

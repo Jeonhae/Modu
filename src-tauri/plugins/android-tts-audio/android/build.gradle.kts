@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "work.fundamentals.theorem.ttsaudio"
+    namespace = "io.github.jeonhae.modu.ttsaudio"
     compileSdk = 36
 
     defaultConfig {

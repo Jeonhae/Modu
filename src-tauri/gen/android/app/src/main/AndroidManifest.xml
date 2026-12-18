@@ -19,7 +19,7 @@
     <application
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
-        android:theme="@style/Theme.theorem"
+        android:theme="@style/Theme.modu"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
         <meta-data
             android:name="com.google.mlkit.vision.DEPENDENCIES"
