@@ -11,10 +11,10 @@ iroh-mdns-address-lookup = { path = "vendor/iroh-mdns-address-lookup" }
 name = "theorem"
 version = "1.6.2"
 description = "Local-first desktop reader for PDFs, EPUBs, MOBI, and RSS."
-authors = ["Fundamentals"]
+authors = ["Jeonhae"]
 license = "MIT"
-homepage = "https://github.com/fundaments-work/Theorem"
-repository = "https://github.com/fundaments-work/Theorem"
+homepage = "https://github.com/Jeonhae/Modu"
+repository = "https://github.com/Jeonhae/Modu"
 edition = "2021"
 default-run = "theorem"
 

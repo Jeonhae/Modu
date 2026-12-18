@@ -64,7 +64,7 @@ describe("Statistics progress bar does not use transition-all", () => {
 describe("Startup: loader HTML", () => {
     it("index.html has app title", () => {
         const html = readFileSync(resolve("index.html"), "utf-8");
-        expect(html).toContain("Theorem");
+        expect(html).toContain("Modu");
     });
     it("src/index.css has spinner and root:empty", () => {
         const css = readFileSync(resolve("src/index.css"), "utf-8");

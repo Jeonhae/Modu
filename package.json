@@ -4,15 +4,15 @@
     "description": "Local-first desktop reader for PDFs, EPUBs, MOBI, and RSS with neural TTS, highlights, vocabulary building, and Markdown export.",
     "private": true,
     "type": "module",
-    "author": "Fundamentals",
+    "author": "Jeonhae",
     "license": "MIT",
-    "homepage": "https://github.com/fundaments-work/theorem",
+    "homepage": "https://github.com/Jeonhae/Modu",
     "repository": {
         "type": "git",
-        "url": "https://github.com/fundaments-work/theorem.git"
+        "url": "https://github.com/Jeonhae/Modu.git"
     },
     "bugs": {
-        "url": "https://github.com/fundaments-work/theorem/issues"
+        "url": "https://github.com/Jeonhae/Modu/issues"
     },
     "keywords": [
         "reader",

@@ -150,9 +150,9 @@ failed-section and error states keep stage footprint, focal math, pan/scroll off
 finite through `finitePositive`/`normalizeViewScale` guards and recover when a valid section
 loads. Synthetic RSS EPUBs use the same reflow engine, forced Scroll flow and 50-200% Zoom range.
 
-## Theorem Lens (Footnote & Citation Peek Portals)
+## Modu Lens (Footnote & Citation Peek Portals)
 
-When reading reflowable EPUBs or academic documents, tapping a footnote reference (e.g. `[1]`, `[Note 4]`, `<aside epub:type="footnote">`, `role="doc-noteref"`) activates **Theorem Lens** (`FootnotePopover.tsx`):
+When reading reflowable EPUBs or academic documents, tapping a footnote reference (e.g. `[1]`, `[Note 4]`, `<aside epub:type="footnote">`, `role="doc-noteref"`) activates **Modu Lens** (`FootnotePopover.tsx`):
 * **In-Place Popover**: Instead of jumping to the back of the book, a floating lens balloon anchors directly above or below the tapped reference.
 * **Rich HTML & Media Rendering**: Displays formatted citation text, author commentary, and embedded diagram images.
 * **Quick Actions**: Copy text, jump directly to the notes section (`[Jump ↗]`), or dismiss effortlessly by scrolling or tapping away.
@@ -295,7 +295,7 @@ ANGLE/Intel Iris Xe D3D11, DPR 1). The installed WebView2 Runtime is also
 138.0.3351.95 (same Chromium build), **but the Tauri/WebView2 app was NOT launched**:
 this worktree had no prebuilt Rust target, Windows WebDriver/`msedgedriver` is not
 wired in this repo, and building the Rust workspace was outside this spike.
-Measurements used the real Theorem Vite dev app (`pnpm dev`, browser mode) in Edge
+Measurements used the real Modu Vite dev app (`pnpm dev`, browser mode) in Edge
 via CDP, importing a real fixture EPUB through the UI (3 chapters, 30
 paragraphs/chapter, marker paragraph, image figure; exact fixture recipe in
 `docs/testing-e2e.md`). Scale was applied as `transform: scale(s); transform-origin:

@@ -12,10 +12,10 @@ We currently provide security updates for the latest stable release only.
 
 ## Reporting a Vulnerability
 
-If you discover a security vulnerability in Theorem, please report it
+If you discover a security vulnerability in Modu, please report it
 privately by opening a draft security advisory on GitHub:
 
-https://github.com/fundaments-work/Theorem/security/advisories/new
+https://github.com/Jeonhae/Modu/security/advisories/new
 
 **Do not report security vulnerabilities via public GitHub issues** —
 they are visible to everyone.
@@ -26,9 +26,9 @@ a security advisory and release a patched version.
 
 ## Scope
 
-- Tauri desktop app (Linux, macOS, Windows)
-- Android app
+- Modu Windows desktop app (current supported platform)
 - P2P sync (iroh stack)
 - SQLite database
 
-Out of scope: browser/web version (development only, not production).
+Out of scope: browser/web version (development only, not production). Other
+upstream platforms (Linux, macOS, and Android) are out of scope for this fork.

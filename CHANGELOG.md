@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Rebrand the Windows fork as Modu (墨读): new `io.github.jeonhae.modu` identity/data namespace, Modu icon set, Modu-visible UI/CLI/docs, no upstream updater/support/announcements, and Modu vault/backup naming with old Theorem data untouched.
+
 ### Features & Enhancements
 
 - **Geometric reflow Zoom and ink** — Layout Zoom now magnifies the reflow reading stage (text, ink, highlights, selection and overlays) geometrically without changing line breaks, pagination, typography or stored v2 ink anchors. Font size alone drives reflow typography, measure cap and base ink width (`fontSize / 18`); settings/preset Zoom preserves the viewport-center content point, scrolled logical navigation/progress and 50% centering stay in base units, layout reflow resets paged pan, and Zoom-only changes, cross-axis scroll and paged page pan are view-only for reading location, progress and TTS and leave resolved ink caches untouched. Zoomed reading adds paged pan with scrollbars and `Shift+Arrow` panning, two-axis scroll extents, focal pinch/double-tap zoom, base-coordinate drawing and erasing with constant screen eraser tolerance, scaled popovers and navigation targets, persistent stage lifecycle across section transitions, and safe finite states for invalid/empty sections. Fixed-layout PDF/CBZ/CBR zoom stays independent; pre-paginated EPUB keeps its documented limitation and synthetic RSS EPUBs follow the reflow contract.

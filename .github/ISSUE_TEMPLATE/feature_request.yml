@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for helping make Theorem better.
+        Thanks for helping make Modu better.
 
   - type: textarea
     id: problem
@@ -34,7 +34,7 @@ body:
     id: scope
     attributes:
       label: Scope
-      description: Which part of Theorem does this affect?
+      description: Which part of Modu does this affect?
       options:
         - Reader (EPUB/PDF)
         - Library / Shelves

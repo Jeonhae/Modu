@@ -1,7 +1,7 @@
 
-# Contributing to Theorem
+# Contributing to Modu
 
-Thanks for your interest in contributing! Theorem is a Tauri-first desktop reader built with React 19, TypeScript, and Rust.
+Thanks for your interest in contributing! Modu is a Tauri-first Windows desktop reader built with React 19, TypeScript, and Rust.
 
 ## Getting Started
 
@@ -9,14 +9,15 @@ Thanks for your interest in contributing! Theorem is a Tauri-first desktop reade
 
 - **Node.js 22+** and **pnpm 10+**
 - **Rust** (stable, via [rustup](https://rustup.rs))
-- **Tauri system dependencies**: `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev` (see [Tauri docs](https://tauri.app/start/prerequisites/))
-- **Linux audio & Opus build dependencies**: `libasound2-dev`, `libunwind-dev`, `libgstreamer1.0-dev`, `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good`, `gstreamer1.0-libav`, `autoconf`, `automake`, `libtool` (on Fedora/Arch/openSUSE install the matching GStreamer, libunwind, ALSA, and autotools development packages). Run `pnpm build` once in a fresh checkout before `cargo clippy --all-features` so `dist/` exists for the `e2e` feature.
+- **Tauri system dependencies for Windows**: MSVC build tools and WebView2 (see [Tauri docs](https://tauri.app/start/prerequisites/)).
+
+Upstream Linux, macOS, and Android build/packaging prerequisites are out of scope for this fork. Run `pnpm build` once in a fresh checkout before `cargo clippy --all-features` so `dist/` exists for the `e2e` feature.
 
 ### Setup
 
 ```bash
-git clone --recurse-submodules https://github.com/fundaments-work/theorem.git
-cd theorem
+git clone --recurse-submodules https://github.com/Jeonhae/Modu.git
+cd Modu
 pnpm install
 ```
 
@@ -107,7 +108,7 @@ pnpm test                                                  # the whole suite
 pnpm build                                                 # includes the startup bundle budget
 ```
 
-Also, when they apply: `pnpm foliate:check` (reader runtime), `pnpm e2e` (user-visible flows, Linux, see `docs/testing-e2e.md`), and the sync scenarios `cargo test --lib scenarios::` for sync changes. A bug fix comes with a test that failed before it. See "How we work" in [AGENTS.md](./AGENTS.md) for the full standard.
+Also, when they apply: `pnpm foliate:check` (reader runtime), `pnpm e2e` (user-visible flows, see `docs/testing-e2e.md`), and the sync scenarios `cargo test --lib scenarios::` for sync changes. A bug fix comes with a test that failed before it. See "How we work" in [AGENTS.md](./AGENTS.md) for the full standard.
 
 ### Pull Request Lifecycle
 
@@ -124,10 +125,10 @@ Also, when they apply: `pnpm foliate:check` (reader runtime), `pnpm e2e` (user-v
 
 We welcome contributions in these areas:
 
-- **Bug fixes** — check the [issues](https://github.com/fundaments-work/theorem/issues) for `bug` and `good first issue` labels
+- **Bug fixes** — check the [issues](https://github.com/Jeonhae/Modu/issues) for `bug` and `good first issue` labels
 - **Reader improvements** — rendering, pagination, annotation performance
 - **Sync reliability** — edge cases in P2P sync, conflict resolution
-- **Mobile polish** — Android-specific UX, gesture handling, performance
+- **Windows desktop polish** — Windows-specific UX, packaging, and performance (upstream Linux, macOS, and Android targets are out of scope for this fork)
 - **Dictionary support** — additional languages and dictionary formats
 - **Tests** — coverage is always welcome
 - **Docs** — README, screenshots, onboarding
@@ -145,11 +146,9 @@ Release repair and replacement need a separately reviewed procedure.
 The text-to-speech system has two narration paths:
 
 - **Platform TTS (always available)** — no external models or cloud APIs:
-  - **Android**: Custom `tauri-plugin-android-tts-audio` plugin using Android's built-in `TextToSpeech` engine
-  - **Linux**: `spd-say` via speech-dispatcher (`tts_linux.rs`)
-  - **macOS**: `say` shell command
   - **Windows**: PowerShell `System.Speech` API
-- **Neural Voice (optional, desktop)** — Supertonic 3 fp32 ONNX models downloaded on demand and SHA-256-verified (`tts_model.rs`, `supertonic.rs`), played natively in Rust (`audio_player.rs`). On Android, neural narration comes from the installable Theorem Neural Voice companion TTS engine.
+  - **Upstream platforms (inherited upstream/out-of-scope)**: Android `tauri-plugin-android-tts-audio`, Linux `spd-say` via speech-dispatcher (`tts_linux.rs`), macOS `say` shell command
+- **Neural Voice (optional, desktop)** — Supertonic 3 fp32 ONNX models downloaded on demand and SHA-256-verified (`tts_model.rs`, `supertonic.rs`), played natively in Rust (`audio_player.rs`). On Android (inherited upstream/out-of-scope), neural narration comes from the installable Theorem Neural Voice companion TTS engine.
 - **Frontend** (`src/features/reader/audio/ImmersionPlayer.ts`) — orchestration and voice selection.
 - **UI** — the reader navbar's immersion row (`src/features/reader/components/progress/ReaderNavbar.tsx`); there is no separate `ImmersionBar` component.
 
@@ -171,9 +170,9 @@ Read [docs/design-system.md](docs/design-system.md) before a UI change. In short
 
 ## Getting Help
 
-- Open a [GitHub Discussion](https://github.com/fundaments-work/theorem/discussions) for questions and ideas
-- Open a [GitHub Issue](https://github.com/fundaments-work/theorem/issues) for bugs and feature requests
-- Security vulnerabilities: report via [GitHub Security Advisories](https://github.com/fundaments-work/theorem/security/advisories/new)
+- Open a [GitHub Discussion](https://github.com/Jeonhae/Modu/discussions) for questions and ideas
+- Open a [GitHub Issue](https://github.com/Jeonhae/Modu/issues) for bugs and feature requests
+- Security vulnerabilities: report via [GitHub Security Advisories](https://github.com/Jeonhae/Modu/security/advisories/new)
 
 ## Code of Conduct
 

@@ -19,16 +19,16 @@ The `AppSettings` type is also used as the Zod schema (`AppSettingsSchema`) for 
 
 The Settings page (`Settings.tsx`) shows General, Dictionary, Devices & Export,
 Data & Storage, About and Help. Desktop also shows Shortcuts; phones use a
-three-column, two-row grid with every tab visible.
+three-column, two-row grid with every tab visible (inherited upstream/out-of-scope).
 
 ### General
 - Theme: Light, Dark, System
 - Accent color: 8 preset colors
 - Reading goals: Daily minutes, yearly books
-- Navigation: independent **Show Discover** and **Show Feeds** controls (both on by default). These device-local preferences filter the phone bottom bar and desktop sidebar immediately; the remaining phone tabs share the available space. Hidden destinations retain their catalogs, subscriptions and data, and can be restored here. Existing keyboard shortcut numbers remain stable and can still open hidden destinations. Hiding a currently open destination does not interrupt it. Reset settings shows both again.
+- Navigation: independent **Show Discover** and **Show Feeds** controls (both on by default). These device-local preferences filter the phone bottom bar and desktop sidebar immediately; the remaining phone tabs share the available space (inherited upstream/out-of-scope). Hidden destinations retain their catalogs, subscriptions and data, and can be restored here. Existing keyboard shortcut numbers remain stable and can still open hidden destinations. Hiding a currently open destination does not interrupt it. Reset settings shows both again.
 - Text-to-Speech toggle
 - Neural Voice (desktop): Supertonic install status, one-click download of the ~400MB model/runtime/voice bundle with per-file progress, installed size/path, removal — see [tts.md](tts.md)
-- Text-to-Speech Engine (Android): pick the engine Theorem narrates through; recommends the Theorem Neural Voice companion app
+- Text-to-Speech Engine (Android, inherited upstream/out-of-scope): pick the engine Modu narrates through; recommends the Theorem Neural Voice companion app
 
 ### Dictionary
 - Installed StarDict dictionaries
@@ -36,13 +36,13 @@ three-column, two-row grid with every tab visible.
 - Dictionary size and import status
 
 ### Devices & Export (id: `integrations`)
-- **Vault sync**: Path to Obsidian/Logseq vault, auto-export toggle, filenames. Rendered only when `isTauriDesktop()`; on mobile and web the section is hidden and the tab is labelled "Devices"
+- **Vault sync**: Path to Obsidian/Logseq vault, auto-export toggle, filenames. Rendered only when `isTauriDesktop()`; on mobile and web (inherited upstream/out-of-scope) the section is hidden and the tab is labelled "Devices"
 - **Device sync**: Device identity, QR pair, paired devices list, unpair, auto-sync toggle
-- **CLI Setup**: enable/disable the headless `theorem` CLI with auto-heal. Hidden inside Flatpak, where the symlink would never work — see [plans/done/2026-09-01-headless-cli-architecture.md](plans/done/2026-09-01-headless-cli-architecture.md)
+- **CLI Setup**: enable/disable the headless `theorem` CLI with auto-heal. Hidden inside Flatpak (inherited upstream/out-of-scope), where the symlink would never work — see [plans/done/2026-09-01-headless-cli-architecture.md](plans/done/2026-09-01-headless-cli-architecture.md)
 
 ### Data & Storage (id: `storage`)
 - Storage statistics (Books, Highlights & Notes, RSS Articles, Offline Dictionaries)
-- Library Folders (`LibraryFoldersSection.tsx`): Connect external directory trees on desktop or mobile, view connected folder book counts, rescan folders for new/modified books, and safely disconnect folders.
+- Library Folders (`LibraryFoldersSection.tsx`): Connect external directory trees on desktop or mobile (inherited upstream/out-of-scope), view connected folder book counts, rescan folders for new/modified books, and safely disconnect folders.
 - Backup & Restore (`BackupSection.tsx`): Create Backup File (`.theorem-backup`, optional dictionaries), Restore from Backup (inspect, confirm, replace, reload), and the automatic database copies with Restore and Delete buttons. Deletion asks for confirmation showing the date, app version and size. It removes only that automatic copy, leaving the live library and other backups in place. Exported `.theorem-backup` files are managed through the device's file manager. See [persistence.md](persistence.md#backups-snapshots-and-startup-safety)
 - Clear all data (with warning dialog)
 
@@ -50,8 +50,7 @@ three-column, two-row grid with every tab visible.
 - Reference list of all keyboard shortcuts (read-only)
 
 ### About
-- Version info, repository link, license
-- **Support Theorem (Buy Me Momo)**: Link to Buy Me Momo (`https://buymemomo.com/usefundaments`), the Nepali creator-funding platform supporting domestic (Connect IPS, eSewa, Khalti) and international card rails. Always accessible from Settings regardless of the 30-day cadence nudge in the shell.
+- Version info, build stamp, license, "Made by Jeonhae · Based on Theorem by Fundamentals", and a GitHub repository link
 - **Build stamp** (`<git hash> · <commit date>`), baked into the binary by
   `src-tauri/build.rs` (`THEOREM_GIT_HASH` / `THEOREM_BUILD_DATE`, exposed via
   the `app_build_info` command). Desktop release binaries embed the web UI at
@@ -60,21 +59,20 @@ three-column, two-row grid with every tab visible.
 
 ### Help (id: `help`)
 
-- **Check for Updates** appears only in the desktop app. Android and browser
-  users get a release-download link, including prereleases, without a control
-  that ends in a desktop-only error. Release and issue links open externally
-  through the shared URL-safety path. Inside Flatpak both update controls are
-  replaced by a line pointing to the software centre.
+- Update checks and upstream announcements are disabled in Modu. The Help tab
+  links to the latest release and issue tracker instead of an in-app update
+  control; links open externally through the shared URL-safety path. Flatpak
+  behavior is inherited upstream/out-of-scope.
 - **Report an Issue** opens the project's issue page.
-- **Export Logs** (desktop and Android): saves `theorem-logs-<date>.zip` with
+- **Export Logs** (desktop; Android inherited upstream/out-of-scope): saves
+  `modu-logs-<date>.zip` with
   the log files and a `diagnostics.txt` (app version, OS, architecture,
   webview version). Built by `export_logs_bundle` in
   `src-tauri/src/diagnostics.rs`; the home folder is written as `~`, and
   nothing else about the device or the library is added. The logs live in the
-  platform log folder (`theorem.log`, rotated at 2 MB, four old files kept;
-  Linux `~/.local/share/work.fundamentals.theorem/logs`, macOS
-  `~/Library/Logs/work.fundamentals.theorem`, Windows
-  `%LOCALAPPDATA%\work.fundamentals.theorem\logs`). They hold Rust log output
+  platform log folder (`modu.log`, rotated at 2 MB, four old files kept;
+  Windows `%LOCALAPPDATA%\io.github.jeonhae.modu\logs`; Linux and macOS paths
+  are inherited upstream/out-of-scope). They hold Rust log output
   at info and above (debug under `tauri dev`), every Rust panic, and errors
   caught by the React error boundaries. Never log book text, notes, keys or
   device identifiers: users attach these files to public issues.
@@ -135,10 +133,10 @@ The underlying `sqlite_get_storage_stats()` also returns `covers` and `blob_stor
 
 ## Backup & Restore
 
-`src/features/settings/BackupSection.tsx`, backed by `src/core/lib/db-backup.ts` and the Rust module `db_backup.rs`. Only in the desktop and Android apps; the browser build shows a note instead.
+`src/features/settings/BackupSection.tsx`, backed by `src/core/lib/db-backup.ts` and the Rust module `db_backup.rs`. In the desktop app; Android and browser behavior is inherited upstream/out-of-scope.
 
-- **Create Backup File** flushes pending store writes, then calls `db_backup_create`. Desktop passes the path from a save dialog (`theorem-YYYY-MM-DD.theorem-backup`); Android passes none and the file is streamed into Downloads/Theorem (`saveFileFromPath` in the folder-scan plugin). The on/off switch beside it adds the `dictionaries/` folder. Progress arrives as `db-backup-progress` events.
-- **Restore from Backup** picks a file (Android content URIs are copied to a local file first), calls `db_backup_inspect` and shows the manifest in a confirmation dialog. Confirming flushes writes to the current database, suspends persistence (`suspendPersistence`), calls `db_backup_restore`, clears the `theorem-unload:` snapshots and reloads the webview. A failure resumes persistence and shows the error.
+- **Create Backup File** flushes pending store writes, then calls `db_backup_create`. Desktop passes the path from a save dialog (`modu-YYYY-MM-DD.theorem-backup`); Android (inherited upstream/out-of-scope) passes none and the file is streamed into Downloads/Theorem (`saveFileFromPath` in the folder-scan plugin). The on/off switch beside it adds the `dictionaries/` folder. Progress arrives as `db-backup-progress` events.
+- **Restore from Backup** picks a file (Android content URIs are copied to a local file first, inherited upstream/out-of-scope), calls `db_backup_inspect` and shows the manifest in a confirmation dialog. Confirming flushes writes to the current database, suspends persistence (`suspendPersistence`), calls `db_backup_restore`, clears the `theorem-unload:` snapshots and reloads the webview. A failure resumes persistence and shows the error.
 - **Automatic copies** lists `db_list_snapshots`; Restore goes through the same confirmation and `db_restore_snapshot`.
 
 The old "Create Backup File" wrote a JSON sync bundle with every book and dictionary base64-encoded in memory, ran out of memory on large libraries, and could not be restored. It is gone (`sync-bundle.ts` removed).
@@ -159,4 +157,4 @@ The "Clear All Data" button:
 `tests/settings-migration.test.ts` cover visibility combinations, the Settings
 controls, upgrade defaults, reset and rehydration. The real-app scenario
 `e2e/specs/navigation-visibility.test.mjs` exercises the same controls at desktop
-and phone widths and verifies the hidden destinations stay hidden after restart.
+and phone widths (inherited upstream/out-of-scope) and verifies the hidden destinations stay hidden after restart.
