@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use iroh::endpoint::{AfterHandshakeOutcome, Connection, EndpointHooks};
 use iroh::PublicKey;
-use modu_sync_core::sync_protocol::PairedDevice;
+use modu_sync_core::sync_protocol::{protocol_is_compatible, PairedDevice};
 
 /// The largest pairing message either side accepts. Real ones are under 2 KiB.
 pub const MAX_PAIRING_FRAME: usize = 64 * 1024;
@@ -48,9 +48,13 @@ impl PeerAllowlist {
     }
 
     /// Replaces the paired set; called whenever the paired devices change.
+    /// Only pairings on this build's exact sync protocol may connect: stale
+    /// records from protocol 5/0 or future versions stay out of the allowlist
+    /// and must be removed and paired again.
     pub fn set_paired(&self, devices: &HashMap<String, PairedDevice>) {
         let keys = devices
             .values()
+            .filter(|d| protocol_is_compatible(d.protocol))
             .filter_map(|d| d.iroh_node_id.parse::<PublicKey>().ok())
             .collect();
         *self.paired.write().unwrap_or_else(|e| e.into_inner()) = keys;
@@ -462,8 +466,32 @@ mod tests {
             peer_relay_url: String::new(),
             sync_doc_id: String::new(),
             sync_doc_ticket: String::new(),
-            protocol: 0,
+            protocol: modu_sync_core::sync_protocol::SYNC_PROTOCOL,
         }
+    }
+
+    #[test]
+    fn only_protocol_six_pairings_are_allowlisted() {
+        let (old, zero, future, current) = (key(4), key(5), key(6), key(7));
+        let mut devices = HashMap::new();
+        let mut add = |id: &str, node: &PublicKey, protocol: u8| {
+            let mut d = device(id, node);
+            d.protocol = protocol;
+            devices.insert(id.to_string(), d);
+        };
+        add("old", &old, 5);
+        add("zero", &zero, 0);
+        add("future", &future, 7);
+        add(
+            "current",
+            &current,
+            modu_sync_core::sync_protocol::SYNC_PROTOCOL,
+        );
+        let list = PeerAllowlist::from_devices(&devices);
+        assert!(!list.is_allowed(&old));
+        assert!(!list.is_allowed(&zero));
+        assert!(!list.is_allowed(&future));
+        assert!(list.is_allowed(&current));
     }
 
     #[test]

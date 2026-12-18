@@ -68,6 +68,7 @@ pub(super) async fn sync_doc_targets(
     let devices = sync_state.transport_state.paired_devices.lock().await;
     Ok(devices
         .values()
+        .filter(|d| modu_sync_core::sync_protocol::protocol_is_compatible(d.protocol))
         .filter_map(|d| {
             d.sync_doc_id
                 .parse::<iroh_docs::NamespaceId>()

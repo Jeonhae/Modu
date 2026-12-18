@@ -460,70 +460,75 @@ async fn get_docs_api_or_init(app: &tauri::AppHandle) -> Result<iroh_docs::api::
 
 #[tauri::command]
 pub async fn docs_sync_now(app: tauri::AppHandle, peer_device_id: String) -> Result<(), String> {
-    let api = get_docs_api_or_init(&app).await?;
     let sync_state = get_sync_state(&app)?;
-    let (doc_id, peer_pk, relay_url, ip, port) = {
+    let (protocol, sync_doc_id, sync_doc_ticket, iroh_node_id, peer_relay_url, last_ip, last_port) = {
         let devices = sync_state.transport_state.paired_devices.lock().await;
         let device = devices
             .get(&peer_device_id)
             .ok_or_else(|| "Peer not paired".to_string())?;
-        let sync_doc_id = device.sync_doc_id.clone();
-        let sync_doc_ticket = device.sync_doc_ticket.clone();
-        let iroh_node_id = device.iroh_node_id.clone();
-        let peer_relay_url = device.peer_relay_url.clone();
-        let last_ip = device.last_ip.clone();
-        let last_port = device.last_port;
-        drop(devices);
+        (
+            device.protocol,
+            device.sync_doc_id.clone(),
+            device.sync_doc_ticket.clone(),
+            device.iroh_node_id.clone(),
+            device.peer_relay_url.clone(),
+            device.last_ip.clone(),
+            device.last_port,
+        )
+    };
+    // A stale pairing from an incompatible protocol must not open or sync its
+    // doc; reject it with a re-pair error before touching the docs engine.
+    crate::sync_state::ensure_compatible_stored_protocol(protocol)?;
 
-        let doc_id: iroh_docs::NamespaceId = if sync_doc_id.is_empty() {
-            if !sync_doc_ticket.is_empty() {
-                log::warn!(
-                    "[iroh-sync] sync_doc_id empty for {peer_device_id} — \
-                     attempting recovery from stored ticket"
-                );
-                if let Ok(ticket) = sync_doc_ticket.parse::<iroh_docs::DocTicket>() {
-                    match api.import(ticket).await {
-                        Ok(doc) => {
-                            let new_doc_id_str = doc.id().to_string();
-                            {
-                                let mut devices =
-                                    sync_state.transport_state.paired_devices.lock().await;
-                                if let Some(d) = devices.get_mut(&peer_device_id) {
-                                    d.sync_doc_id = new_doc_id_str.clone();
-                                    let _ = sync_state.transport_state.persist_paired(&devices);
-                                }
+    let api = get_docs_api_or_init(&app).await?;
+    let doc_id: iroh_docs::NamespaceId = if sync_doc_id.is_empty() {
+        if !sync_doc_ticket.is_empty() {
+            log::warn!(
+                "[iroh-sync] sync_doc_id empty for {peer_device_id} — \
+                 attempting recovery from stored ticket"
+            );
+            if let Ok(ticket) = sync_doc_ticket.parse::<iroh_docs::DocTicket>() {
+                match api.import(ticket).await {
+                    Ok(doc) => {
+                        let new_doc_id_str = doc.id().to_string();
+                        {
+                            let mut devices =
+                                sync_state.transport_state.paired_devices.lock().await;
+                            if let Some(d) = devices.get_mut(&peer_device_id) {
+                                d.sync_doc_id = new_doc_id_str.clone();
+                                let _ = sync_state.transport_state.persist_paired(&devices);
                             }
-                            // The paired_devices guard is released above before
-                            // get_blobs_store (which awaits the docs_api lock); holding
-                            // both would invert the docs_api -> paired_devices lock order
-                            // and deadlock against docs_get_all_entries.
-                            if let Ok(blobs) = get_blobs_store(&app).await {
-                                iroh_sync::subscribe_doc_events(app.clone(), doc.clone(), blobs);
-                            }
-                            new_doc_id_str
-                                .parse()
-                                .map_err(|e| format!("parse recovered doc id: {e}"))?
                         }
-                        Err(e) => {
-                            return Err(format!("Sync doc recovery from ticket failed: {e}"));
+                        // The paired_devices guard is released above before
+                        // get_blobs_store (which awaits the docs_api lock); holding
+                        // both would invert the docs_api -> paired_devices lock order
+                        // and deadlock against docs_get_all_entries.
+                        if let Ok(blobs) = get_blobs_store(&app).await {
+                            iroh_sync::subscribe_doc_events(app.clone(), doc.clone(), blobs);
                         }
+                        new_doc_id_str
+                            .parse()
+                            .map_err(|e| format!("parse recovered doc id: {e}"))?
                     }
-                } else {
-                    return Err("No sync doc for this peer — re-pair required".to_string());
+                    Err(e) => {
+                        return Err(format!("Sync doc recovery from ticket failed: {e}"));
+                    }
                 }
             } else {
                 return Err("No sync doc for this peer — re-pair required".to_string());
             }
         } else {
-            sync_doc_id
-                .parse()
-                .map_err(|e| format!("parse doc id: {e}"))?
-        };
-        let pk: iroh::PublicKey = iroh_node_id
+            return Err("No sync doc for this peer — re-pair required".to_string());
+        }
+    } else {
+        sync_doc_id
             .parse()
-            .map_err(|e| format!("parse peer key: {e}"))?;
-        (doc_id, pk, peer_relay_url, last_ip, last_port)
+            .map_err(|e| format!("parse doc id: {e}"))?
     };
+    let peer_pk: iroh::PublicKey = iroh_node_id
+        .parse()
+        .map_err(|e| format!("parse peer key: {e}"))?;
+    let (relay_url, ip, port) = (peer_relay_url, last_ip, last_port);
 
     let doc = match api.open(doc_id).await {
         Ok(Some(d)) => d,

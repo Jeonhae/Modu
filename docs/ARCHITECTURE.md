@@ -215,7 +215,7 @@ Protocols, one per concern:
 | modu-sync/v1 | QUIC ALPN for pairing and peer probing | `sync_state.rs`, `iroh_sync.rs` |
 | modu-file/v1 | Custom QUIC protocol for book file transfer (not iroh-blobs) | `file_transfer.rs` |
 
-`SYNC_PROTOCOL` is **6**. The Modu clean-cut rename changed synced KV keys, the pairing-code salt (`modu-pair-code-v1`), cover identifiers (`modu-cover://`) and the wire ALPNs (`modu-sync/v1`, `modu-file/v1`). Protocol 6 is incompatible with protocol 5: old peers cannot pair or sync with this version.
+`SYNC_PROTOCOL` is **6**. The Modu clean-cut rename changed synced KV keys, the pairing-code salt (`modu-pair-code-v1`), cover identifiers (`modu-cover://`) and the wire ALPNs (`modu-sync/v1`, `modu-file/v1`). Protocol 6 is incompatible with protocol 5: pairing requests/responses, peer hellos and stored pairings require an exact protocol 6 match, rejecting protocol 0/5 or newer values with an update-and-re-pair error, and old peers on the pre-rename ALPNs cannot connect at all.
 
 Sync lifecycle (full rules and measurements in [sync.md](sync.md)):
 1. **Start**: `iroh_start` initializes iroh endpoint, attaches to docs+gossip+blobs

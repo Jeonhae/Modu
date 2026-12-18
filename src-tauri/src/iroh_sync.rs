@@ -10,7 +10,9 @@ use tauri::Emitter;
 
 use modu_sync_core::sync_crypto;
 use modu_sync_core::sync_persistence;
-use modu_sync_core::sync_protocol::{PairedDevice, PairingRequest, PairingResponse};
+use modu_sync_core::sync_protocol::{
+    protocol_is_compatible, PairedDevice, PairingRequest, PairingResponse, SYNC_PROTOCOL,
+};
 
 #[cfg(test)]
 use crate::sync_access::PeerGate;
@@ -524,7 +526,7 @@ async fn record_last_sync<R: tauri::Runtime>(app: &tauri::AppHandle<R>, peer: &P
     let mut devices = state.paired_devices.lock().await;
     let mut changed = false;
     for device in devices.values_mut() {
-        if device.iroh_node_id == peer {
+        if device.iroh_node_id == peer && protocol_is_compatible(device.protocol) {
             device.last_sync_at = Some(sync_crypto::now_iso8601());
             changed = true;
         }
@@ -767,7 +769,7 @@ pub fn start_accept_loop(
             let paired = state_clone.paired_devices.lock().await;
             let docs: Vec<(String, String, String, String, String, u16)> = paired
                 .values()
-                .filter(|d| !d.sync_doc_id.is_empty())
+                .filter(|d| protocol_is_compatible(d.protocol) && !d.sync_doc_id.is_empty())
                 .map(|d| {
                     (
                         d.sync_doc_id.clone(),
@@ -857,7 +859,7 @@ pub fn start_accept_loop(
             let paired = state_clone.paired_devices.lock().await;
             let broken: Vec<(String, String, String)> = paired
                 .values()
-                .filter(|d| d.sync_doc_id.is_empty())
+                .filter(|d| protocol_is_compatible(d.protocol) && d.sync_doc_id.is_empty())
                 .map(|d| {
                     (
                         d.device_id.clone(),
@@ -967,6 +969,14 @@ async fn handle_pair_req<R: tauri::Runtime>(
         Err(_) => return pair_error("The pairing request could not be read."),
     };
 
+    // Protocol 6 is a clean cut: reject other advertised protocols before
+    // redeeming the one-time secret or showing an approval prompt.
+    if !protocol_is_compatible(pairing_req.protocol) {
+        return pair_error(&crate::sync_state::rejected_pairing_protocol_error(
+            pairing_req.protocol,
+        ));
+    }
+
     match state.pairing.redeem(&pairing_req.secret) {
         PairingCheck::Accepted => {}
         PairingCheck::NoSession => {
@@ -1033,7 +1043,7 @@ async fn handle_pair_req<R: tauri::Runtime>(
         peer_relay_url: pairing_req.relay_url.clone(),
         sync_doc_id: String::new(),
         sync_doc_ticket: String::new(),
-        protocol: pairing_req.protocol,
+        protocol: SYNC_PROTOCOL,
     };
 
     let mut devices = state.paired_devices.lock().await;
@@ -1113,7 +1123,7 @@ async fn handle_pair_req<R: tauri::Runtime>(
             .unwrap_or_else(|| state.fingerprint.clone()),
         sync_doc_ticket,
         relay_url: crate::sync_state::get_iroh_relay_url(),
-        protocol: modu_sync_core::sync_protocol::SYNC_PROTOCOL,
+        protocol: SYNC_PROTOCOL,
     };
 
     serde_json::to_value(response)
@@ -1266,6 +1276,23 @@ mod pairing_tests {
         secret: &str,
         claimed_node_id: &str,
     ) -> Result<PairingResponse, String> {
+        pair_at_with_protocol(
+            joiner,
+            host,
+            secret,
+            claimed_node_id,
+            modu_sync_core::sync_protocol::SYNC_PROTOCOL,
+        )
+        .await
+    }
+
+    async fn pair_at_with_protocol(
+        joiner: &iroh::Endpoint,
+        host: iroh::EndpointAddr,
+        secret: &str,
+        claimed_node_id: &str,
+        protocol: u8,
+    ) -> Result<PairingResponse, String> {
         let conn = joiner
             .connect(host, ALPN)
             .await
@@ -1277,7 +1304,7 @@ mod pairing_tests {
             node_id: claimed_node_id.into(),
             relay_url: String::new(),
             secret: secret.into(),
-            protocol: modu_sync_core::sync_protocol::SYNC_PROTOCOL,
+            protocol,
         };
         send_pair_request(&conn, &request).await
     }
@@ -1305,6 +1332,43 @@ mod pairing_tests {
         ] {
             assert!(!sync_outcome(Err(failure)).0, "{failure}");
         }
+    }
+
+    #[tokio::test]
+    async fn protocol_five_pairing_request_is_rejected_without_pairing() {
+        let host = host().await;
+        let shown = answer_prompts(&host, true);
+        let joiner = iroh::Endpoint::bind(presets::Minimal).await.unwrap();
+        let secret = host.state.pairing.open();
+
+        let err = pair_at_with_protocol(&joiner, host.router.endpoint().addr(), &secret, "", 5)
+            .await
+            .unwrap_err();
+        assert!(err.contains("older version of Modu"), "{err}");
+        assert!(err.contains("pair again"), "{err}");
+        assert!(
+            shown.lock().unwrap().is_empty(),
+            "incompatible pairing request must not prompt the user"
+        );
+        assert!(paired_node_ids(&host).await.is_empty());
+        assert!(!host.state.allowlist.is_allowed(&joiner.id()));
+
+        // The rejected request did not consume the one-time secret.
+        let response = pair_at(&joiner, host.router.endpoint().addr(), &secret, "")
+            .await
+            .unwrap();
+        assert_eq!(
+            response.protocol,
+            modu_sync_core::sync_protocol::SYNC_PROTOCOL
+        );
+        let stored = host.state.paired_devices.lock().await;
+        let device = stored.get("joiner-device").unwrap();
+        assert_eq!(
+            device.protocol,
+            modu_sync_core::sync_protocol::SYNC_PROTOCOL
+        );
+        drop(stored);
+        host.router.shutdown().await.unwrap();
     }
 
     #[tokio::test]

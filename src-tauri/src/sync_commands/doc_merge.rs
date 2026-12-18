@@ -135,12 +135,16 @@ pub(super) async fn read_doc_entries(
         let devices = sync_state.transport_state.paired_devices.lock().await;
         let doc_ids = devices
             .values()
-            .filter(|d| !d.sync_doc_id.is_empty())
+            .filter(|d| {
+                modu_sync_core::sync_protocol::protocol_is_compatible(d.protocol)
+                    && !d.sync_doc_id.is_empty()
+            })
             .map(|d| d.sync_doc_id.parse())
             .collect::<Result<_, _>>()
             .map_err(|e| format!("parse doc id: {e}"))?;
         let peers = devices
             .values()
+            .filter(|d| modu_sync_core::sync_protocol::protocol_is_compatible(d.protocol))
             .filter_map(|d| d.iroh_node_id.parse().ok())
             .collect();
         (doc_ids, peers)
@@ -580,6 +584,7 @@ pub(super) async fn docs_purge_entities(
         let devices = sync_state.transport_state.paired_devices.lock().await;
         devices
             .values()
+            .filter(|d| modu_sync_core::sync_protocol::protocol_is_compatible(d.protocol))
             .filter_map(|d| d.sync_doc_id.parse().ok())
             .collect()
     };

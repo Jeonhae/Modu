@@ -11,8 +11,17 @@ use serde::{Deserialize, Serialize};
 /// their image data URL for older peers (a fallback image for removals).
 /// 6: renamed synced KV keys, pairing-code salt, and cover identifiers to
 /// Modu. Incompatible with protocol 5 in a clean cut: old peers cannot pair
-/// or sync with this version.
+/// or sync with this version. Pairing requests/responses and peer hellos must
+/// report this exact value; 0 (peers that never reported a protocol), 5 and
+/// newer/other values are rejected.
 pub const SYNC_PROTOCOL: u8 = 6;
+
+/// Whether a peer that reported `protocol` can pair or sync with this build.
+/// Protocol 6 is a clean cut: only an exact match is accepted, including for
+/// legacy 0 (never reported) and protocol 5 peers.
+pub fn protocol_is_compatible(protocol: u8) -> bool {
+    protocol == SYNC_PROTOCOL
+}
 
 /// The longest device name shown or sent.
 pub const MAX_DEVICE_NAME_CHARS: usize = 64;
@@ -153,6 +162,7 @@ pub struct PairedDevice {
     pub sync_doc_ticket: String,
 
     /// The [`SYNC_PROTOCOL`] the device last reported; 0 if it never did.
+    /// Only [`SYNC_PROTOCOL`] is compatible with this build.
     #[serde(default)]
     pub protocol: u8,
 }
@@ -232,6 +242,14 @@ mod tests {
     #[test]
     fn sync_protocol_is_modu_protocol_six() {
         assert_eq!(SYNC_PROTOCOL, 6);
+    }
+
+    #[test]
+    fn only_the_current_protocol_is_compatible() {
+        assert!(protocol_is_compatible(SYNC_PROTOCOL));
+        for protocol in [0, 1, 2, 3, 4, 5, 7, 255] {
+            assert!(!protocol_is_compatible(protocol), "{protocol}");
+        }
     }
 
     #[test]

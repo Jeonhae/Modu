@@ -21,63 +21,71 @@ struct DownloadProgress {
     total: u64,
 }
 
-/// A connection to a paired device, and which device it is.
-struct PeerConnection {
-    conn: endpoint::Connection,
+/// A paired device resolved from local pairing metadata.
+struct PeerTarget {
+    pk: iroh::PublicKey,
+    relay_url: String,
+    last_ip: String,
+    last_port: u16,
     device_id: String,
+    protocol: u8,
 }
 
-/// Opens a book-transfer connection to a paired device.
+/// Finds a paired device by ID (or its node ID / the only pairing).
+async fn resolve_peer(app: &tauri::AppHandle, peer_device_id: &str) -> Result<PeerTarget, String> {
+    use crate::sync_state::get_sync_state;
+
+    let sync_state = get_sync_state(app)?;
+    let devices = sync_state.transport_state.paired_devices.lock().await;
+    let peer = devices
+        .get(peer_device_id)
+        .or_else(|| {
+            devices
+                .values()
+                .find(|d| d.device_id == peer_device_id || d.iroh_node_id == peer_device_id)
+        })
+        .or_else(|| {
+            if devices.len() == 1 {
+                devices.values().next()
+            } else {
+                None
+            }
+        })
+        .ok_or_else(|| format!("peer '{peer_device_id}' not found among paired devices"))?;
+    let pk: iroh::PublicKey = peer
+        .iroh_node_id
+        .parse()
+        .map_err(|e| format!("parse peer key: {e}"))?;
+    Ok(PeerTarget {
+        pk,
+        relay_url: peer.peer_relay_url.clone(),
+        last_ip: peer.last_ip.clone(),
+        last_port: peer.last_port,
+        device_id: peer.device_id.clone(),
+        protocol: peer.protocol,
+    })
+}
+
+/// Opens a book-transfer connection to a resolved paired device.
 async fn connect_peer(
     app: &tauri::AppHandle,
-    peer_device_id: &str,
+    peer: &PeerTarget,
     timeout: std::time::Duration,
-) -> Result<PeerConnection, String> {
+) -> Result<endpoint::Connection, String> {
     use crate::sync_state::{get_or_init_iroh, get_sync_state};
 
     let ep = get_or_init_iroh(app).await?;
-    let sync_state = get_sync_state(app)?;
 
-    let (peer_pk, relay_url, last_ip, last_port, canonical_device_id) = {
-        let devices = sync_state.transport_state.paired_devices.lock().await;
-        let peer = devices
-            .get(peer_device_id)
-            .or_else(|| {
-                devices
-                    .values()
-                    .find(|d| d.device_id == peer_device_id || d.iroh_node_id == peer_device_id)
-            })
-            .or_else(|| {
-                if devices.len() == 1 {
-                    devices.values().next()
-                } else {
-                    None
-                }
-            })
-            .ok_or_else(|| format!("peer '{peer_device_id}' not found among paired devices"))?;
-        let pk: iroh::PublicKey = peer
-            .iroh_node_id
-            .parse()
-            .map_err(|e| format!("parse peer key: {e}"))?;
-        (
-            pk,
-            peer.peer_relay_url.clone(),
-            peer.last_ip.clone(),
-            peer.last_port,
-            peer.device_id.clone(),
-        )
-    };
+    let mut peer_addr = iroh::EndpointAddr::new(peer.pk);
 
-    let mut peer_addr = iroh::EndpointAddr::new(peer_pk);
-
-    if !last_ip.is_empty() && last_port > 0 {
-        if let Ok(ip) = last_ip.parse::<std::net::IpAddr>() {
-            peer_addr = peer_addr.with_ip_addr(std::net::SocketAddr::new(ip, last_port));
+    if !peer.last_ip.is_empty() && peer.last_port > 0 {
+        if let Ok(ip) = peer.last_ip.parse::<std::net::IpAddr>() {
+            peer_addr = peer_addr.with_ip_addr(std::net::SocketAddr::new(ip, peer.last_port));
         }
     }
 
-    if !relay_url.is_empty() {
-        if let Ok(url) = relay_url.parse::<iroh::RelayUrl>() {
+    if !peer.relay_url.is_empty() {
+        if let Ok(url) = peer.relay_url.parse::<iroh::RelayUrl>() {
             peer_addr = peer_addr.with_relay_url(url);
         }
     }
@@ -86,11 +94,12 @@ async fn connect_peer(
         .await
         .map_err(|_| {
             format!(
-                "connect to peer '{canonical_device_id}' timed out after {}s",
+                "connect to peer '{}' timed out after {}s",
+                peer.device_id,
                 timeout.as_secs()
             )
         })?
-        .map_err(|e| format!("connect to peer '{canonical_device_id}': {e}"))?;
+        .map_err(|e| format!("connect to peer '{}': {e}", peer.device_id))?;
 
     // Refresh last known IP/port from active connection paths
     let (connected_ip, connected_port) = {
@@ -106,9 +115,10 @@ async fn connect_peer(
     };
 
     if !connected_ip.is_empty() && connected_port > 0 {
+        let sync_state = get_sync_state(app)?;
         let mut devices = sync_state.transport_state.paired_devices.lock().await;
         if let Some(peer_entry) = devices
-            .get_mut(&canonical_device_id)
+            .get_mut(&peer.device_id)
             .filter(|d| d.last_ip != connected_ip || d.last_port != connected_port)
         {
             peer_entry.last_ip = connected_ip;
@@ -117,10 +127,7 @@ async fn connect_peer(
         }
     }
 
-    Ok(PeerConnection {
-        conn,
-        device_id: canonical_device_id,
-    })
+    Ok(conn)
 }
 
 /// Whether `conn` was closed by the other device because it does not accept us.
@@ -178,17 +185,42 @@ fn emit_presence(app: &tauri::AppHandle, peer: &endpoint::Connection, online: bo
     );
 }
 
+/// Parses a `HELLO {...}` probe answer, requiring the peer's protocol to be
+/// exactly this build's [`SYNC_PROTOCOL`]. An error line or another protocol
+/// (including legacy 0 and protocol 5) is rejected, never treated as allowed.
+fn parse_peer_hello_answer(answer: &str) -> Result<PeerHello, String> {
+    let theirs = answer
+        .trim()
+        .strip_prefix(HELLO_ANSWER)
+        .and_then(|json| serde_json::from_str::<PeerHello>(json).ok())
+        .ok_or_else(|| crate::sync_state::incompatible_protocol_error(0))?;
+    crate::sync_state::ensure_compatible_peer_protocol(theirs.protocol)?;
+    Ok(theirs)
+}
+
 /// Checks that a paired device is reachable and still accepts this one, before
 /// a sync round. (iroh-docs cannot say: a refused sync and a completed one
 /// both end with "Failed to close connection" when the other side hangs up.)
 /// The two devices also swap names and protocols ([`PeerHello`]), so a rename
-/// on one shows on the other. Any answer means "allowed" (versions before the
-/// hello answer with an error line); a refusal means this device was removed
-/// there, and it is forgotten here too; silence means offline.
+/// on one shows on the other. Only an answer carrying this build's exact sync
+/// protocol is compatible; a different protocol or an error line is rejected
+/// with an update/re-pair error and never saved. A refusal means this device
+/// was removed there, and it is forgotten here too; silence means offline.
 pub async fn probe_peer(app: &tauri::AppHandle, peer_device_id: &str) -> Result<(), String> {
     let deadline = tokio::time::Instant::now() + PROBE_TIMEOUT;
-    let peer = match connect_peer(app, peer_device_id, PROBE_TIMEOUT).await {
-        Ok(peer) => peer,
+    let target = match resolve_peer(app, peer_device_id).await {
+        Ok(target) => target,
+        Err(e) => {
+            emit_presence_by_id(app, peer_device_id, false).await;
+            return Err(format!("Peer is offline or unreachable ({e})"));
+        }
+    };
+    if let Err(e) = crate::sync_state::ensure_compatible_stored_protocol(target.protocol) {
+        emit_presence_by_id(app, peer_device_id, false).await;
+        return Err(e);
+    }
+    let conn = match connect_peer(app, &target, PROBE_TIMEOUT).await {
+        Ok(conn) => conn,
         Err(e) => {
             emit_presence_by_id(app, peer_device_id, false).await;
             return Err(format!("Peer is offline or unreachable ({e})"));
@@ -198,7 +230,7 @@ pub async fn probe_peer(app: &tauri::AppHandle, peer_device_id: &str) -> Result<
         .and_then(|h| serde_json::to_string(&h).ok())
         .unwrap_or_default();
     let answered = async {
-        let (mut send, recv) = peer.conn.open_bi().await.ok()?;
+        let (mut send, recv) = conn.open_bi().await.ok()?;
         send.write_all(format!("{HELLO_REQUEST} {hello}\n").as_bytes())
             .await
             .ok()?;
@@ -218,21 +250,25 @@ pub async fn probe_peer(app: &tauri::AppHandle, peer_device_id: &str) -> Result<
         .ok()
         .flatten();
     if let Some(answer) = answer {
-        emit_presence(app, &peer.conn, true);
-        if let Some(theirs) = answer
-            .trim()
-            .strip_prefix(HELLO_ANSWER)
-            .and_then(|json| serde_json::from_str::<PeerHello>(json).ok())
-        {
-            crate::sync_state::note_peer_hello(app, &peer.device_id, &theirs).await;
+        let theirs = match parse_peer_hello_answer(&answer) {
+            Ok(theirs) => theirs,
+            Err(e) => {
+                emit_presence(app, &conn, false);
+                return Err(e);
+            }
+        };
+        if let Err(e) = crate::sync_state::note_peer_hello(app, &target.device_id, &theirs).await {
+            emit_presence(app, &conn, false);
+            return Err(e);
         }
+        emit_presence(app, &conn, true);
         return Ok(());
     }
-    if refused_by_peer(&peer.conn) {
-        forget_device_that_removed_us(app, &peer.device_id);
+    if refused_by_peer(&conn) {
+        forget_device_that_removed_us(app, &target.device_id);
         return Err(PEER_REMOVED_THIS_DEVICE.to_string());
     }
-    emit_presence(app, &peer.conn, false);
+    emit_presence(app, &conn, false);
     Err("Peer is offline or unreachable".to_string())
 }
 
@@ -260,10 +296,11 @@ async fn emit_presence_by_id(app: &tauri::AppHandle, peer_device_id: &str, onlin
 /// attempt (it is refused, see [`probe_peer`]).
 pub async fn notify_unpaired(app: &tauri::AppHandle, peer_device_id: &str) -> bool {
     let told = async {
-        let peer = connect_peer(app, peer_device_id, UNPAIR_NOTICE_TIMEOUT)
+        let target = resolve_peer(app, peer_device_id).await.ok()?;
+        let conn = connect_peer(app, &target, UNPAIR_NOTICE_TIMEOUT)
             .await
             .ok()?;
-        let (mut send, recv) = peer.conn.open_bi().await.ok()?;
+        let (mut send, recv) = conn.open_bi().await.ok()?;
         send.write_all(format!("{UNPAIRED_REQUEST}\n").as_bytes())
             .await
             .ok()?;
@@ -287,8 +324,10 @@ async fn connect_and_request(
     peer_device_id: &str,
     book_id: &str,
 ) -> Result<(tokio::io::BufReader<iroh::endpoint::RecvStream>, u64), String> {
-    let peer = connect_peer(app, peer_device_id, CONNECT_TIMEOUT).await?;
-    let conn = &peer.conn;
+    let target = resolve_peer(app, peer_device_id).await?;
+    crate::sync_state::ensure_compatible_stored_protocol(target.protocol)?;
+    let conn = connect_peer(app, &target, CONNECT_TIMEOUT).await?;
+    let conn = &conn;
     let (mut send, recv) = tokio::time::timeout(CONNECT_TIMEOUT, conn.open_bi())
         .await
         .map_err(|_| "open bi timed out".to_string())?
@@ -308,7 +347,7 @@ async fn connect_and_request(
         .await
         .map_err(|_| "read status timed out".to_string())?;
     if read.is_err() && refused_by_peer(conn) {
-        forget_device_that_removed_us(app, &peer.device_id);
+        forget_device_that_removed_us(app, &target.device_id);
         return Err(PEER_REMOVED_THIS_DEVICE.to_string());
     }
     read.map_err(|e| format!("read status: {e}"))?;
@@ -622,22 +661,43 @@ impl FileTransferHandler {
     }
 }
 
+async fn paired_for_node<R: tauri::Runtime>(
+    state: &crate::sync_state::SyncTransportState<R>,
+    node: &iroh::PublicKey,
+) -> Option<(String, u8)> {
+    let node = node.to_string();
+    state
+        .paired_devices
+        .lock()
+        .await
+        .values()
+        .find(|d| d.iroh_node_id == node)
+        .map(|d| (d.device_id.clone(), d.protocol))
+}
+
+/// Handles an incoming peer hello: rejects a stored pairing or advertised
+/// protocol that is not [`SYNC_PROTOCOL`] before saving anything, and only
+/// then returns this device's hello.
+async fn answer_hello<R: tauri::Runtime>(
+    state: &crate::sync_state::SyncTransportState<R>,
+    node: &iroh::PublicKey,
+    hello: &PeerHello,
+) -> Result<PeerHello, String> {
+    if let Some((device_id, protocol)) = paired_for_node(state, node).await {
+        crate::sync_state::ensure_compatible_stored_protocol(protocol)?;
+        crate::sync_state::note_peer_hello_in_state(state, &device_id, hello).await?;
+    } else {
+        crate::sync_state::ensure_compatible_peer_protocol(hello.protocol)?;
+    }
+    Ok(PeerHello {
+        name: state.device_name(),
+        protocol: SYNC_PROTOCOL,
+    })
+}
+
 impl FileTransferHandler {
     async fn device_id_of(&self, node: &iroh::PublicKey) -> Option<String> {
-        let node = node.to_string();
-        self.state
-            .paired_devices
-            .lock()
-            .await
-            .values()
-            .find(|d| d.iroh_node_id == node)
-            .map(|d| d.device_id.clone())
-    }
-
-    async fn note_hello(&self, node: &iroh::PublicKey, hello: &PeerHello) {
-        if let Some(device_id) = self.device_id_of(node).await {
-            crate::sync_state::note_peer_hello(&self.state.app_handle, &device_id, hello).await;
-        }
+        paired_for_node(&self.state, node).await.map(|(id, _)| id)
     }
 
     /// The other device unpaired this one: forget it here too.
@@ -669,25 +729,6 @@ impl ProtocolHandler for FileTransferHandler {
                     Ok(Ok(_)) => line.trim().to_string(),
                 };
 
-            if request == LEGACY_PROBE_REQUEST || request.starts_with(HELLO_REQUEST) {
-                if let Some(theirs) = request
-                    .strip_prefix(HELLO_REQUEST)
-                    .and_then(|json| serde_json::from_str::<PeerHello>(json.trim()).ok())
-                {
-                    self.note_hello(&conn.remote_id(), &theirs).await;
-                }
-                let ours = PeerHello {
-                    name: self.state.device_name(),
-                    protocol: SYNC_PROTOCOL,
-                };
-                let answer = format!(
-                    "{HELLO_ANSWER}{}\n",
-                    serde_json::to_string(&ours).unwrap_or_default()
-                );
-                let _ = tokio::io::AsyncWriteExt::write_all(&mut send, answer.as_bytes()).await;
-                let _ = send.finish();
-                continue;
-            }
             if request == UNPAIRED_REQUEST {
                 let _ = tokio::io::AsyncWriteExt::write_all(&mut send, b"OK\n").await;
                 let _ = send.finish();
@@ -696,6 +737,55 @@ impl ProtocolHandler for FileTransferHandler {
                     tokio::time::timeout(std::time::Duration::from_secs(2), send.stopped()).await;
                 self.forget_remote(&conn.remote_id()).await;
                 break;
+            }
+            if let Some((_, protocol)) = paired_for_node(&self.state, &conn.remote_id()).await {
+                if let Err(e) = crate::sync_state::ensure_compatible_stored_protocol(protocol) {
+                    let msg = format!("ERR {e}\n");
+                    let _ = tokio::io::AsyncWriteExt::write_all(&mut send, msg.as_bytes()).await;
+                    let _ = send.finish();
+                    break;
+                }
+            }
+            if request == LEGACY_PROBE_REQUEST {
+                let msg = format!(
+                    "ERR {}\n",
+                    crate::sync_state::incompatible_protocol_error(0)
+                );
+                let _ = tokio::io::AsyncWriteExt::write_all(&mut send, msg.as_bytes()).await;
+                let _ = send.finish();
+                break;
+            }
+            if let Some(json) = request.strip_prefix(HELLO_REQUEST) {
+                let theirs = match serde_json::from_str::<PeerHello>(json.trim()) {
+                    Ok(theirs) => theirs,
+                    Err(_) => {
+                        let msg = format!(
+                            "ERR {}\n",
+                            crate::sync_state::incompatible_protocol_error(0)
+                        );
+                        let _ =
+                            tokio::io::AsyncWriteExt::write_all(&mut send, msg.as_bytes()).await;
+                        let _ = send.finish();
+                        break;
+                    }
+                };
+                let ours = match answer_hello(&self.state, &conn.remote_id(), &theirs).await {
+                    Ok(ours) => ours,
+                    Err(e) => {
+                        let msg = format!("ERR {e}\n");
+                        let _ =
+                            tokio::io::AsyncWriteExt::write_all(&mut send, msg.as_bytes()).await;
+                        let _ = send.finish();
+                        break;
+                    }
+                };
+                let answer = format!(
+                    "{HELLO_ANSWER}{}\n",
+                    serde_json::to_string(&ours).unwrap_or_default()
+                );
+                let _ = tokio::io::AsyncWriteExt::write_all(&mut send, answer.as_bytes()).await;
+                let _ = send.finish();
+                continue;
             }
 
             log::debug!("[file-transfer] Incoming request for book '{request}'");
@@ -853,11 +943,155 @@ pub async fn download_book_file(
 mod tests {
     use super::*;
     use crate::database::{sqlite_set_kv_inner, DataStore};
+    use modu_sync_core::sync_protocol::PairedDevice;
+    use std::collections::HashMap;
+    use std::sync::atomic::AtomicU64;
+    use std::sync::Arc;
+    use tokio::sync::Mutex;
 
     #[test]
     fn file_transfer_alpn_names_modu_transfer() {
         assert_eq!(FILE_TRANSFER_ALPN, b"modu-file/v1");
         assert_eq!(ALPN_BYTES, FILE_TRANSFER_ALPN);
+    }
+
+    #[test]
+    fn probe_hello_requires_current_protocol() {
+        let ok = parse_peer_hello_answer(r#"HELLO {"name":"Phone","protocol":6}"#).unwrap();
+        assert_eq!(ok.name, "Phone");
+        assert_eq!(ok.protocol, SYNC_PROTOCOL);
+        for (answer, expected) in [
+            (
+                r#"HELLO {"name":"Old","protocol":5}"#,
+                "older version of Modu",
+            ),
+            (r#"HELLO {"name":"Legacy"}"#, "older version of Modu"),
+            (
+                r#"HELLO {"name":"Future","protocol":7}"#,
+                "newer version of Modu",
+            ),
+            ("ERR incompatible", "older version of Modu"),
+        ] {
+            let err = parse_peer_hello_answer(answer).unwrap_err();
+            assert!(err.contains(expected), "{answer}: {err}");
+        }
+    }
+
+    fn hello_state(
+        protocol: u8,
+        node: &iroh::PublicKey,
+    ) -> (
+        tauri::App<tauri::test::MockRuntime>,
+        tempfile::TempDir,
+        Arc<crate::sync_state::SyncTransportState<tauri::test::MockRuntime>>,
+    ) {
+        let app = tauri::test::mock_app();
+        let dir = tempfile::tempdir().unwrap();
+        let mut devices = HashMap::new();
+        devices.insert(
+            "peer".to_string(),
+            PairedDevice {
+                device_id: "peer".into(),
+                device_name: "Peer".into(),
+                iroh_node_id: node.to_string(),
+                last_ip: String::new(),
+                last_port: 0,
+                paired_at: "0Z".into(),
+                last_sync_at: None,
+                fingerprint: String::new(),
+                peer_relay_url: String::new(),
+                sync_doc_id: String::new(),
+                sync_doc_ticket: String::new(),
+                protocol,
+            },
+        );
+        let state = Arc::new(crate::sync_state::SyncTransportState {
+            app_handle: app.handle().clone(),
+            device_id: "this-device".into(),
+            fingerprint: String::new(),
+            device_name: std::sync::RwLock::new("Here".into()),
+            app_data_dir: dir.path().to_path_buf(),
+            paired_devices: Mutex::new(devices),
+            docs_api: Mutex::new(None),
+            docs_generation: AtomicU64::new(0),
+            allowlist: Arc::new(crate::sync_access::PeerAllowlist::default()),
+            pairing: Default::default(),
+            pairing_confirms: Default::default(),
+        });
+        (app, dir, state)
+    }
+
+    #[tokio::test]
+    async fn incompatible_hello_is_rejected_and_not_saved() {
+        let peer_key = iroh::SecretKey::from_bytes(&[3; 32]).public();
+
+        // A protocol-5 hello against a protocol-6 pairing is refused.
+        let (_app, dir, state) = hello_state(SYNC_PROTOCOL, &peer_key);
+        let err = answer_hello(
+            &state,
+            &peer_key,
+            &PeerHello {
+                name: "Old".into(),
+                protocol: 5,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("older version of Modu"), "{err}");
+        {
+            let devices = state.paired_devices.lock().await;
+            let stored = devices.get("peer").unwrap();
+            assert_eq!(stored.protocol, SYNC_PROTOCOL);
+            assert_eq!(stored.device_name, "Peer");
+        }
+        assert!(!dir.path().join("sync-paired-devices.json").exists());
+
+        // A stale paired record with an older protocol is never upgraded.
+        let (_app2, dir2, stale) = hello_state(5, &peer_key);
+        let err = answer_hello(
+            &stale,
+            &peer_key,
+            &PeerHello {
+                name: "New".into(),
+                protocol: SYNC_PROTOCOL,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("incompatible version of Modu"), "{err}");
+        assert_eq!(
+            stale
+                .paired_devices
+                .lock()
+                .await
+                .get("peer")
+                .unwrap()
+                .protocol,
+            5
+        );
+        assert!(!dir2.path().join("sync-paired-devices.json").exists());
+
+        // Protocol 6 still works and saves the rename.
+        let (_app3, dir3, current) = hello_state(SYNC_PROTOCOL, &peer_key);
+        let ours = answer_hello(
+            &current,
+            &peer_key,
+            &PeerHello {
+                name: "Renamed".into(),
+                protocol: SYNC_PROTOCOL,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(ours.protocol, SYNC_PROTOCOL);
+        assert_eq!(ours.name, "Here");
+        {
+            let devices = current.paired_devices.lock().await;
+            let stored = devices.get("peer").unwrap();
+            assert_eq!(stored.device_name, "Renamed");
+            assert_eq!(stored.protocol, SYNC_PROTOCOL);
+        }
+        assert!(dir3.path().join("sync-paired-devices.json").exists());
     }
 
     #[test]

@@ -13,7 +13,9 @@ use iroh::{PublicKey, SecretKey};
 use iroh_mdns_address_lookup::MdnsAddressLookup;
 use modu_sync_core::sync_crypto;
 use modu_sync_core::sync_persistence;
-use modu_sync_core::sync_protocol::PairedDevice;
+use modu_sync_core::sync_protocol::{
+    clean_device_name, protocol_is_compatible, PairedDevice, PeerHello, SYNC_PROTOCOL,
+};
 use tauri::{Emitter, Manager};
 use tokio::sync::Mutex;
 
@@ -47,6 +49,46 @@ pub(crate) fn is_legacy_list_key(key: &str) -> bool {
 /// Whether a device on `protocol` still reads whole-list entries.
 pub(crate) fn reads_legacy_lists(protocol: u8) -> bool {
     protocol < 2
+}
+
+/// User-facing error for a peer that advertised `protocol`.
+pub(crate) fn incompatible_protocol_error(protocol: u8) -> String {
+    if protocol < SYNC_PROTOCOL {
+        "The other device is running an older version of Modu that cannot sync with this version. Update Modu on the other device and pair again.".to_string()
+    } else {
+        "The other device is running a newer version of Modu that cannot sync with this version. Update Modu on this device and pair again.".to_string()
+    }
+}
+
+/// User-facing error returned to a pairing requester rejected by this host
+/// because it advertised `protocol`.
+pub(crate) fn rejected_pairing_protocol_error(protocol: u8) -> String {
+    if protocol < SYNC_PROTOCOL {
+        "This device is running an older version of Modu that cannot sync with this version. Update Modu on this device and pair again.".to_string()
+    } else {
+        "The other device is running an older version of Modu that cannot sync with this version. Update Modu on the other device and pair again.".to_string()
+    }
+}
+
+/// Rejects a peer's advertised protocol unless it is exactly [`SYNC_PROTOCOL`].
+/// Protocol 6 is a clean cut: 0 (never reported), 5 (pre-rename) and newer or
+/// other values are all incompatible.
+pub(crate) fn ensure_compatible_peer_protocol(protocol: u8) -> Result<(), String> {
+    if protocol_is_compatible(protocol) {
+        Ok(())
+    } else {
+        Err(incompatible_protocol_error(protocol))
+    }
+}
+
+/// Rejects a stored pairing whose protocol is not [`SYNC_PROTOCOL`]: it must
+/// be removed and paired again.
+pub(crate) fn ensure_compatible_stored_protocol(protocol: u8) -> Result<(), String> {
+    if protocol_is_compatible(protocol) {
+        Ok(())
+    } else {
+        Err("This paired device uses an incompatible version of Modu. Remove the device and pair again.".to_string())
+    }
 }
 
 pub(crate) fn transport_config() -> iroh::endpoint::QuicTransportConfig {
@@ -418,60 +460,6 @@ pub(crate) async fn get_blobs_store(
     Ok(get_docs_snapshot(app).await?.blobs)
 }
 
-/// Removes this device's whole-list entries from the doc shared with a device
-/// that no longer reads them (it reported `SYNC_PROTOCOL` 2 or later).
-pub(crate) async fn drop_legacy_lists(app: &tauri::AppHandle, device_id: &str) {
-    let doc_id = {
-        let Ok(sync_state) = get_sync_state(app) else {
-            return;
-        };
-        let devices = sync_state.transport_state.paired_devices.lock().await;
-        match devices
-            .get(device_id)
-            .and_then(|d| d.sync_doc_id.parse::<iroh_docs::NamespaceId>().ok())
-        {
-            Some(id) => id,
-            None => return,
-        }
-    };
-    let Ok(snapshot) = get_docs_snapshot(app).await else {
-        return;
-    };
-    let Ok(Some(doc)) = snapshot.api.open(doc_id).await else {
-        return;
-    };
-    for key in LEGACY_LIST_KEYS {
-        if !matches!(
-            doc.get_exact(snapshot.author, key.as_bytes(), false).await,
-            Ok(Some(_))
-        ) {
-            continue;
-        }
-        if *key == "vocabulary" {
-            let mut longer = false;
-            if let Ok(stream) = doc
-                .get_many(
-                    iroh_docs::store::Query::author(snapshot.author)
-                        .key_prefix(b"vocabulary:")
-                        .limit(1)
-                        .build(),
-                )
-                .await
-            {
-                use futures::StreamExt;
-                futures::pin_mut!(stream);
-                longer = stream.next().await.is_some();
-            }
-            if longer {
-                continue;
-            }
-        }
-        if let Err(e) = doc.del(snapshot.author, key.as_bytes().to_vec()).await {
-            log::warn!("[iroh-sync] could not remove the old {key} list: {e}");
-        }
-    }
-}
-
 /// Removes a paired device locally and returns whether the accept loop was running.
 pub(crate) async fn forget_device_local(
     app: &tauri::AppHandle,
@@ -530,43 +518,45 @@ pub(crate) async fn forget_device_from_peer(
 }
 
 /// What a paired device said about itself in a hello: its current name and
-/// protocol. Saved when they changed.
+/// protocol. Rejects a peer whose protocol is not [`SYNC_PROTOCOL`] and a
+/// stale pairing stored with another protocol; only a compatible name change
+/// is saved.
 pub(crate) async fn note_peer_hello(
     app: &tauri::AppHandle,
     device_id: &str,
-    hello: &modu_sync_core::sync_protocol::PeerHello,
-) {
-    let Ok(sync_state) = get_sync_state(app) else {
-        return;
-    };
-    let name = modu_sync_core::sync_protocol::clean_device_name(&hello.name);
-    let mut upgraded = false;
+    hello: &PeerHello,
+) -> Result<(), String> {
+    let sync_state = get_sync_state(app)?;
+    note_peer_hello_in_state(&sync_state.transport_state, device_id, hello).await
+}
+
+pub(crate) async fn note_peer_hello_in_state<R: tauri::Runtime>(
+    state: &SyncTransportState<R>,
+    device_id: &str,
+    hello: &PeerHello,
+) -> Result<(), String> {
+    ensure_compatible_peer_protocol(hello.protocol)?;
+    let name = clean_device_name(&hello.name);
     let changed = {
-        let mut devices = sync_state.transport_state.paired_devices.lock().await;
+        let mut devices = state.paired_devices.lock().await;
         let Some(device) = devices.get_mut(device_id) else {
-            return;
+            return Ok(());
         };
+        ensure_compatible_stored_protocol(device.protocol)?;
         let mut changed = false;
         if let Some(name) = name.filter(|n| *n != device.device_name) {
             device.device_name = name;
             changed = true;
         }
-        if hello.protocol != device.protocol {
-            upgraded = reads_legacy_lists(device.protocol) && !reads_legacy_lists(hello.protocol);
-            device.protocol = hello.protocol;
-            changed = true;
-        }
         if changed {
-            let _ = sync_state.transport_state.persist_paired(&devices);
+            let _ = state.persist_paired(&devices);
         }
         changed
     };
-    if upgraded {
-        drop_legacy_lists(app, device_id).await;
-    }
     if changed {
-        let _ = app.emit("paired-devices-changed", ());
+        let _ = state.app_handle.emit("paired-devices-changed", ());
     }
+    Ok(())
 }
 
 /// An item whose newest doc entry is a deletion, and when it was deleted
@@ -652,9 +642,113 @@ pub(crate) fn record_meta(value: &str) -> Option<(Option<String>, Option<i64>)> 
 mod tests {
     use super::*;
 
+    fn hello_state(
+        protocol: u8,
+    ) -> (
+        tauri::App<tauri::test::MockRuntime>,
+        tempfile::TempDir,
+        Arc<SyncTransportState<tauri::test::MockRuntime>>,
+    ) {
+        let app = tauri::test::mock_app();
+        let dir = tempfile::tempdir().unwrap();
+        let state = Arc::new(SyncTransportState {
+            app_handle: app.handle().clone(),
+            device_id: "this-device".into(),
+            fingerprint: String::new(),
+            device_name: std::sync::RwLock::new("This".into()),
+            app_data_dir: dir.path().to_path_buf(),
+            paired_devices: tokio::sync::Mutex::new(HashMap::from([(
+                "peer".to_string(),
+                PairedDevice {
+                    device_id: "peer".into(),
+                    device_name: "Peer".into(),
+                    iroh_node_id: String::new(),
+                    last_ip: String::new(),
+                    last_port: 0,
+                    paired_at: "0Z".into(),
+                    last_sync_at: None,
+                    fingerprint: String::new(),
+                    peer_relay_url: String::new(),
+                    sync_doc_id: String::new(),
+                    sync_doc_ticket: String::new(),
+                    protocol,
+                },
+            )])),
+            docs_api: tokio::sync::Mutex::new(None),
+            docs_generation: std::sync::atomic::AtomicU64::new(0),
+            allowlist: Arc::new(crate::sync_access::PeerAllowlist::default()),
+            pairing: Default::default(),
+            pairing_confirms: Default::default(),
+        });
+        (app, dir, state)
+    }
+
     #[test]
     fn sync_alpn_names_modu_transport() {
         assert_eq!(ALPN, b"modu-sync/v1");
         assert_eq!(ALPN_BYTES, ALPN);
+    }
+
+    #[tokio::test]
+    async fn incompatible_peer_hellos_are_rejected_and_not_saved() {
+        for (protocol, expected) in [
+            (0u8, "older version of Modu"),
+            (5, "older version of Modu"),
+            (7, "newer version of Modu"),
+        ] {
+            let (_app, dir, state) = hello_state(SYNC_PROTOCOL);
+            let hello = PeerHello {
+                name: "Other".into(),
+                protocol,
+            };
+            let err = note_peer_hello_in_state(&state, "peer", &hello)
+                .await
+                .unwrap_err();
+            assert!(err.contains(expected), "{protocol}: {err}");
+            {
+                let devices = state.paired_devices.lock().await;
+                let device = devices.get("peer").unwrap();
+                assert_eq!(device.protocol, SYNC_PROTOCOL);
+                assert_eq!(device.device_name, "Peer");
+            }
+            assert!(!dir.path().join("sync-paired-devices.json").exists());
+        }
+    }
+
+    #[tokio::test]
+    async fn stale_stored_protocol_is_not_upgraded_by_a_current_hello() {
+        let (_app, dir, state) = hello_state(5);
+        let hello = PeerHello {
+            name: "Renamed".into(),
+            protocol: SYNC_PROTOCOL,
+        };
+        let err = note_peer_hello_in_state(&state, "peer", &hello)
+            .await
+            .unwrap_err();
+        assert!(err.contains("incompatible version of Modu"), "{err}");
+        let devices = state.paired_devices.lock().await;
+        let device = devices.get("peer").unwrap();
+        assert_eq!(device.protocol, 5);
+        assert_eq!(device.device_name, "Peer");
+        drop(devices);
+        assert!(!dir.path().join("sync-paired-devices.json").exists());
+    }
+
+    #[tokio::test]
+    async fn compatible_peer_hello_saves_the_name() {
+        let (_app, dir, state) = hello_state(SYNC_PROTOCOL);
+        let hello = PeerHello {
+            name: "Renamed".into(),
+            protocol: SYNC_PROTOCOL,
+        };
+        note_peer_hello_in_state(&state, "peer", &hello)
+            .await
+            .unwrap();
+        let devices = state.paired_devices.lock().await;
+        let device = devices.get("peer").unwrap();
+        assert_eq!(device.protocol, SYNC_PROTOCOL);
+        assert_eq!(device.device_name, "Renamed");
+        drop(devices);
+        assert!(dir.path().join("sync-paired-devices.json").exists());
     }
 }

@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Rebrand the Windows fork as Modu (墨读) with a full clean-cut rename: new `io.github.jeonhae.modu` identity/data namespace (`modu.db`, `modu-app.lock`), `modu-cover://` and `modu://open-files`, Modu icon set, Modu-visible UI/CLI/docs (`modu`), `MODU_*` environment variables, `modu-core`/`modu-sync-core` crates and `modu_core` WASM bridge, no upstream updater/signing/support/announcements or notification hooks, Modu vault folder/export types, and `.modu-backup`/`modu-backup` naming.
-- **Clean-cut upgrade actions** — Delete existing `io.github.jeonhae.modu` development data before upgrading and re-pair devices: sync identity and pairing are lost, and sync protocol 6 (`modu-sync/v1`/`modu-file/v1` ALPNs, `modu-pair-code-v1` salt) is incompatible with protocol 5 peers. The old `work.fundamentals.theorem` data directory and `<vault>/Theorem` folders are left untouched and are not migrated.
+- **Clean-cut upgrade actions** — Delete existing `io.github.jeonhae.modu` development data before upgrading and re-pair devices: sync identity and pairing are lost, and sync protocol 6 (`modu-sync/v1`/`modu-file/v1` ALPNs, `modu-pair-code-v1` salt) is incompatible with protocol 5 peers. Sync pairing requests/responses, peer hellos and stored pairings now require an exact protocol 6 match and reject protocol 0/5 or other versions with an update-and-re-pair error instead of saving or syncing them. The old `work.fundamentals.theorem` data directory and `<vault>/Theorem` folders are left untouched and are not migrated.
 
 ### Features & Enhancements
 

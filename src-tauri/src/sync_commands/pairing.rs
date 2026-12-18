@@ -3,6 +3,7 @@ use crate::sync_state::*;
 use modu_sync_core::sync_crypto;
 use modu_sync_core::sync_protocol::{
     PairedDevice, PairedDeviceInfo, PairingQrData, PairingQrPayload, PairingRequest,
+    PairingResponse, SYNC_PROTOCOL,
 };
 use std::sync::Arc;
 use tauri::Emitter;
@@ -11,6 +12,47 @@ use tauri::Emitter;
 const PAIRING_VERSION: u8 = 2;
 
 const PAIRING_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Validates the host's pairing response and, only then, saves the paired
+/// device. An incompatible protocol response is rejected before any pairing
+/// or allowlist state is written.
+async fn save_pairing_response<R: tauri::Runtime>(
+    transport: &crate::sync_state::SyncTransportState<R>,
+    response: &PairingResponse,
+    host_node_id: &str,
+    last_ip: String,
+    last_port: u16,
+    host_relay: String,
+) -> Result<PairedDeviceInfo, String> {
+    crate::sync_state::ensure_compatible_peer_protocol(response.protocol)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let paired_device = PairedDevice {
+        device_id: response.device_id.clone(),
+        device_name: response.device_name.clone(),
+        iroh_node_id: host_node_id.to_string(),
+        last_ip,
+        last_port,
+        paired_at: format!("{}Z", now),
+        last_sync_at: None,
+        fingerprint: response.fingerprint.clone(),
+        peer_relay_url: host_relay,
+        sync_doc_id: String::new(),
+        sync_doc_ticket: response.sync_doc_ticket.clone(),
+        protocol: response.protocol,
+    };
+    let paired_info = PairedDeviceInfo::from(&paired_device);
+    {
+        let mut devices = transport.paired_devices.lock().await;
+        transport.upsert_paired_device(&mut devices, paired_device);
+        transport
+            .persist_paired(&devices)
+            .unwrap_or_else(|e| log::warn!("[sync] Failed to save paired devices: {e}"));
+    }
+    Ok(paired_info)
+}
 
 pub(super) async fn generate_pairing_qr(app: tauri::AppHandle) -> Result<PairingQrData, String> {
     let _pair_lock = IROH_START_LOCK.lock().await;
@@ -159,15 +201,10 @@ pub(super) async fn submit_pairing_code(
             .map(|u| u.to_string())
             .unwrap_or_default(),
         secret: qr_payload.secret.clone(),
-        protocol: modu_sync_core::sync_protocol::SYNC_PROTOCOL,
+        protocol: SYNC_PROTOCOL,
     };
 
     let pairing_response = iroh_sync::send_pair_request(&conn, &pairing_request).await?;
-
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
 
     let (connected_ip, connected_port, connected_relay) = {
         let paths = conn.paths();
@@ -198,34 +235,15 @@ pub(super) async fn submit_pairing_code(
         qr_payload.relay_url.clone()
     };
 
-    let paired_device = PairedDevice {
-        device_id: pairing_response.device_id.clone(),
-        device_name: pairing_response.device_name.clone(),
-        iroh_node_id: qr_payload.node_id.clone(),
-
-        last_ip: connected_ip,
-        last_port: connected_port,
-        paired_at: format!("{}Z", now),
-        last_sync_at: None,
-        fingerprint: pairing_response.fingerprint.clone(),
-        peer_relay_url: host_relay,
-        sync_doc_id: String::new(),
-        sync_doc_ticket: pairing_response.sync_doc_ticket.clone(),
-        protocol: pairing_response.protocol,
-    };
-
-    let paired_info = PairedDeviceInfo::from(&paired_device);
-
-    {
-        let mut devices = sync_state.transport_state.paired_devices.lock().await;
-        sync_state
-            .transport_state
-            .upsert_paired_device(&mut devices, paired_device);
-        sync_state
-            .transport_state
-            .persist_paired(&devices)
-            .unwrap_or_else(|e| log::warn!("[sync] Failed to save paired devices: {e}"));
-    }
+    let paired_info = save_pairing_response(
+        &sync_state.transport_state,
+        &pairing_response,
+        &qr_payload.node_id,
+        connected_ip,
+        connected_port,
+        host_relay,
+    )
+    .await?;
 
     {
         // Serialize the check-and-spawn with iroh_start / iroh_stop so two
@@ -317,4 +335,99 @@ pub(super) async fn submit_pairing_code(
     );
 
     Ok(paired_info)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::sync::atomic::AtomicU64;
+    use std::sync::Arc;
+    use tokio::sync::Mutex;
+
+    fn test_state() -> (
+        tauri::App<tauri::test::MockRuntime>,
+        tempfile::TempDir,
+        Arc<crate::sync_state::SyncTransportState<tauri::test::MockRuntime>>,
+    ) {
+        let app = tauri::test::mock_app();
+        let dir = tempfile::tempdir().unwrap();
+        let state = Arc::new(crate::sync_state::SyncTransportState {
+            app_handle: app.handle().clone(),
+            device_id: "joiner-device".into(),
+            fingerprint: String::new(),
+            device_name: std::sync::RwLock::new("Joiner".into()),
+            app_data_dir: dir.path().to_path_buf(),
+            paired_devices: Mutex::new(HashMap::new()),
+            docs_api: Mutex::new(None),
+            docs_generation: AtomicU64::new(0),
+            allowlist: Arc::new(crate::sync_access::PeerAllowlist::default()),
+            pairing: Default::default(),
+            pairing_confirms: Default::default(),
+        });
+        (app, dir, state)
+    }
+
+    fn response(protocol: u8) -> PairingResponse {
+        PairingResponse {
+            device_id: "host-device".into(),
+            device_name: "Host".into(),
+            fingerprint: String::new(),
+            sync_doc_ticket: String::new(),
+            relay_url: String::new(),
+            protocol,
+        }
+    }
+
+    #[tokio::test]
+    async fn incompatible_pairing_responses_are_rejected_and_not_stored() {
+        let host_node_id = iroh::SecretKey::from_bytes(&[7; 32]).public().to_string();
+        let host_node: iroh::PublicKey = host_node_id.parse().unwrap();
+        for (protocol, expected) in [
+            (0u8, "older version of Modu"),
+            (5, "older version of Modu"),
+            (7, "newer version of Modu"),
+        ] {
+            let (_app, dir, state) = test_state();
+            let err = save_pairing_response(
+                &state,
+                &response(protocol),
+                &host_node_id,
+                String::new(),
+                0,
+                String::new(),
+            )
+            .await
+            .unwrap_err();
+            assert!(err.contains(expected), "{protocol}: {err}");
+            assert!(err.contains("pair again"), "{protocol}: {err}");
+            assert!(state.paired_devices.lock().await.is_empty());
+            assert!(!dir.path().join("sync-paired-devices.json").exists());
+            assert!(!state.allowlist.is_allowed(&host_node));
+        }
+    }
+
+    #[tokio::test]
+    async fn protocol_six_pairing_response_is_stored() {
+        let host_node_id = iroh::SecretKey::from_bytes(&[7; 32]).public().to_string();
+        let host_node: iroh::PublicKey = host_node_id.parse().unwrap();
+        let (_app, dir, state) = test_state();
+        let info = save_pairing_response(
+            &state,
+            &response(SYNC_PROTOCOL),
+            &host_node_id,
+            "127.0.0.1".into(),
+            1234,
+            String::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(info.protocol, SYNC_PROTOCOL);
+        let devices = state.paired_devices.lock().await;
+        let stored = devices.get("host-device").unwrap();
+        assert_eq!(stored.protocol, SYNC_PROTOCOL);
+        assert_eq!(stored.iroh_node_id, host_node_id);
+        assert!(state.allowlist.is_allowed(&host_node));
+        assert!(dir.path().join("sync-paired-devices.json").exists());
+    }
 }
