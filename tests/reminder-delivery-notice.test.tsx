@@ -21,7 +21,7 @@ const requestNotificationPermission = vi.fn();
 vi.mock("../src/core/lib/notifications", () => ({ requestNotificationPermission: () => requestNotificationPermission() }));
 const refreshScheduledReminders = vi.fn();
 vi.mock("../src/features/reader/hooks/useDailyGoalReminder", () => ({
-    REMINDER_CONFIGURED_EVENT: "theorem:reminder-configured",
+    REMINDER_CONFIGURED_EVENT: "modu:reminder-configured",
     refreshScheduledReminders: () => refreshScheduledReminders(),
 }));
 
@@ -110,7 +110,7 @@ describe("reminder delivery notice", () => {
         expect(button()).toBeNull();
         status = { ...ok, nextReminderAt: new Date(2026, 9, 22, 6, 30) };
         await act(async () => {
-            window.dispatchEvent(new Event("theorem:reminder-configured"));
+            window.dispatchEvent(new Event("modu:reminder-configured"));
             await new Promise((r) => setTimeout(r, 0));
         });
         expect(host.textContent).toContain(formatNextReminder(new Date(2026, 9, 22, 6, 30)));

@@ -838,7 +838,7 @@ export const useRssStore = create<RssStore>()(
             },
         }),
         {
-            name: 'theorem-rss',
+            name: 'modu-rss',
             version: 1,
             storage: deferredJsonStorage,
             onRehydrateStorage: () => () => {
@@ -934,7 +934,7 @@ export const useRssStore = create<RssStore>()(
 
                 if (isTauri()) {
                     // On Tauri, full content resides in SQLite (rss_articles + rss_article_content).
-                    // We only serialize feeds and lightweight metadata so theorem-rss KV store is under 15KB.
+                    // We only serialize feeds and lightweight metadata so modu-rss KV store is under 15KB.
                     const priorityArticles = state.articles.filter(
                         (a) => a.isFavorite || a.isSaved || annotatedArticleIds.has(a.id),
                     );
@@ -965,7 +965,7 @@ export const useRssStore = create<RssStore>()(
 
                 const filteredArticles = selectPersistedRssArticles(state.articles, Date.now(), annotatedArticleIds);
 
-                // Decouple full HTML to keep theorem-rss KV store under 50KB instead of 25MB+
+                // Decouple full HTML to keep modu-rss KV store under 50KB instead of 25MB+
                 const truncatedArticles = filteredArticles.map(article => ({
                     ...article,
                     fullContent: undefined,

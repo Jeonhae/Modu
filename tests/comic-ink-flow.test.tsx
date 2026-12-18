@@ -480,7 +480,7 @@ describe("comic fixed-layout page ink rendering", () => {
         const doc0 = contents[0].doc;
         dispatchPointer(doc0, "pointerdown", { clientX: 60, clientY: 170, pointerId: 1, button: 0 });
         dispatchPointer(doc0, "pointermove", { clientX: 110, clientY: 170, pointerId: 1, button: 0 });
-        expect(doc0.querySelector('[data-ink-id="__theorem_ink_preview__"]')).not.toBeNull();
+        expect(doc0.querySelector('[data-ink-id="__modu_ink_preview__"]')).not.toBeNull();
         dispatchPointer(doc0, "pointermove", { clientX: 160, clientY: 170, pointerId: 1, button: 0 });
         dispatchPointer(doc0, "pointerup", { clientX: 160, clientY: 170, pointerId: 1, button: 0 });
 
@@ -507,17 +507,17 @@ describe("comic fixed-layout page ink rendering", () => {
         expect(ink.points[0].y).toBeCloseTo(0.5, 5);
         expect(ink.points[1].x).toBeCloseTo(0.75, 5);
         expect(ink.points[1].y).toBeCloseTo(0.5, 5);
-        expect(doc0.querySelector('[data-ink-id="__theorem_ink_preview__"]')).toBeNull();
+        expect(doc0.querySelector('[data-ink-id="__modu_ink_preview__"]')).toBeNull();
         expect(doc0.querySelector('[data-ink-id]')).not.toBeNull();
 
         // Cancelled pen strokes never commit and clear their preview.
         const beforeCancel = onAdd.mock.calls.length;
         dispatchPointer(doc0, "pointerdown", { clientX: 60, clientY: 170, pointerId: 2, button: 0 });
         dispatchPointer(doc0, "pointermove", { clientX: 120, clientY: 220, pointerId: 2, button: 0 });
-        expect(doc0.querySelector('[data-ink-id="__theorem_ink_preview__"]')).not.toBeNull();
+        expect(doc0.querySelector('[data-ink-id="__modu_ink_preview__"]')).not.toBeNull();
         dispatchPointer(doc0, "pointercancel", { clientX: 120, clientY: 220, pointerId: 2, button: 0 });
         expect(onAdd).toHaveBeenCalledTimes(beforeCancel);
-        expect(doc0.querySelector('[data-ink-id="__theorem_ink_preview__"]')).toBeNull();
+        expect(doc0.querySelector('[data-ink-id="__modu_ink_preview__"]')).toBeNull();
 
         // Page 2 has its own stroke; erasing page 1 removes only the page 1 stroke.
         const page2 = makePageInk("page-2-ink", 2);
@@ -593,7 +593,7 @@ describe("comic continuous scroll page ink", () => {
             })),
         };
         // Importing the engine module registers the custom element.
-        strip = document.createElement("theorem-comic-strip") as typeof strip;
+        strip = document.createElement("modu-comic-strip") as typeof strip;
         document.body.append(strip);
     });
 
@@ -727,10 +727,10 @@ describe("comic continuous scroll page ink", () => {
         // Cancel discards an unfinished stroke and removes the preview.
         dispatchPointer(images[0], "pointerdown", { clientX: 75, clientY: 210, pointerId: 2, button: 0 });
         dispatchPointer(images[0], "pointermove", { clientX: 220, clientY: 210, pointerId: 2, button: 0 });
-        expect(pages[0].querySelector('[data-ink-id="__theorem_ink_preview__"]')).not.toBeNull();
+        expect(pages[0].querySelector('[data-ink-id="__modu_ink_preview__"]')).not.toBeNull();
         dispatchPointer(images[0], "pointercancel", { clientX: 220, clientY: 210, pointerId: 2, button: 0 });
         expect(onAdd).toHaveBeenCalledTimes(1);
-        expect(pages[0].querySelector('[data-ink-id="__theorem_ink_preview__"]')).toBeNull();
+        expect(pages[0].querySelector('[data-ink-id="__modu_ink_preview__"]')).toBeNull();
 
         // Eraser drags hit-test the display polyline and remove the whole stroke.
         engine.setInkDrawing({ tool: "eraser", bookId: "book-1", onAdd, onRemove });
@@ -937,23 +937,23 @@ describe("comic continuous scroll page ink", () => {
         dispatchPointer(images[0], "pointermove", { clientX: 225, clientY: 500, pointerId: 1, button: 0 });
         dispatchPointer(images[0], "pointerup", { clientX: 225, clientY: 500, pointerId: 1, button: 0 });
         expect(onAdd).not.toHaveBeenCalled();
-        expect(pages[0].querySelector('[data-ink-id="__theorem_ink_preview__"]')).toBeNull();
+        expect(pages[0].querySelector('[data-ink-id="__modu_ink_preview__"]')).toBeNull();
 
         // Losing pointer capture discards the unfinished stroke.
         dispatchPointer(images[0], "pointerdown", { clientX: 75, clientY: 210, pointerId: 2, button: 0 });
         dispatchPointer(images[0], "pointermove", { clientX: 200, clientY: 210, pointerId: 2, button: 0 });
-        expect(pages[0].querySelector('[data-ink-id="__theorem_ink_preview__"]')).not.toBeNull();
+        expect(pages[0].querySelector('[data-ink-id="__modu_ink_preview__"]')).not.toBeNull();
         const lost = new Event("lostpointercapture", { bubbles: true, composed: true });
         Object.defineProperty(lost, "pointerId", { value: 2 });
         images[0].dispatchEvent(lost);
         expect(onAdd).not.toHaveBeenCalled();
-        expect(pages[0].querySelector('[data-ink-id="__theorem_ink_preview__"]')).toBeNull();
+        expect(pages[0].querySelector('[data-ink-id="__modu_ink_preview__"]')).toBeNull();
 
         // A non-primary (palm) pointer cancels the active primary pen stroke
         // and is not stopped so the paginator can own the following gesture.
         dispatchPointer(images[0], "pointerdown", { clientX: 75, clientY: 210, pointerId: 3, button: 0 });
         dispatchPointer(images[0], "pointermove", { clientX: 180, clientY: 210, pointerId: 3, button: 0 });
-        expect(pages[0].querySelector('[data-ink-id="__theorem_ink_preview__"]')).not.toBeNull();
+        expect(pages[0].querySelector('[data-ink-id="__modu_ink_preview__"]')).not.toBeNull();
         const palm = dispatchPointer(images[0], "pointerdown", {
             clientX: 280,
             clientY: 300,
@@ -962,7 +962,7 @@ describe("comic continuous scroll page ink", () => {
             isPrimary: false,
         });
         expect(palm.defaultPrevented).toBe(false);
-        expect(pages[0].querySelector('[data-ink-id="__theorem_ink_preview__"]')).toBeNull();
+        expect(pages[0].querySelector('[data-ink-id="__modu_ink_preview__"]')).toBeNull();
         expect(onAdd).not.toHaveBeenCalled();
         dispatchPointer(images[0], "pointermove", { clientX: 220, clientY: 210, pointerId: 3, button: 0 });
         dispatchPointer(images[0], "pointerup", { clientX: 220, clientY: 210, pointerId: 3, button: 0 });
@@ -978,7 +978,7 @@ describe("comic continuous scroll page ink", () => {
         const freshStroke = onAdd.mock.calls[0][0] as Annotation;
         expect((freshStroke.ink as InkPagePayload).points[0].x).toBeCloseTo(0.25, 5);
         expect((freshStroke.ink as InkPagePayload).points.at(-1)!.x).toBeCloseTo(220 / 300, 5);
-        expect(pages[0].querySelector('[data-ink-id="__theorem_ink_preview__"]')).toBeNull();
+        expect(pages[0].querySelector('[data-ink-id="__modu_ink_preview__"]')).toBeNull();
         expect(pages[0].querySelector(`[data-ink-id="${freshStroke.id}"]`)).not.toBeNull();
 
         // Eraser drag beginning on page 1 cannot remove page 2's stroke even if

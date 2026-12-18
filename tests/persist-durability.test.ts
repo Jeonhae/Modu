@@ -28,7 +28,7 @@ async function launch(): Promise<PersistModule> {
     return import("../src/core/lib/persist-storage");
 }
 
-const SNAPSHOT = (name: string) => `theorem-unload:${name}`;
+const SNAPSHOT = (name: string) => `modu-unload:${name}`;
 const SQLITE = (name: string) => `zustand:${name}`;
 
 function setTauri(on: boolean): void {
@@ -56,7 +56,7 @@ describe("persist durability (Tauri)", () => {
         localStorage.setItem(SNAPSHOT("lib"), '{"v":"new"}');
 
         const m = await launch();
-        const value = await m.theoremPersistStorage.getItem("lib");
+        const value = await m.moduPersistStorage.getItem("lib");
 
         expect(value).toBe('{"v":"new"}');
         expect(sqliteTable.get(SQLITE("lib"))).toBe('{"v":"new"}');
@@ -69,7 +69,7 @@ describe("persist durability (Tauri)", () => {
         failSqliteWrites = true;
 
         const m = await launch();
-        expect(await m.theoremPersistStorage.getItem("lib")).toBe('{"v":"new"}');
+        expect(await m.moduPersistStorage.getItem("lib")).toBe('{"v":"new"}');
         expect(localStorage.getItem(SNAPSHOT("lib"))).toBe('{"v":"new"}');
         expect(sqliteTable.get(SQLITE("lib"))).toBe('{"v":"old"}');
     });
@@ -79,20 +79,20 @@ describe("persist durability (Tauri)", () => {
         localStorage.setItem("lib", '{"v":"ancient-legacy"}');
 
         const m = await launch();
-        expect(await m.theoremPersistStorage.getItem("lib")).toBe('{"v":"sqlite"}');
+        expect(await m.moduPersistStorage.getItem("lib")).toBe('{"v":"sqlite"}');
     });
 
     it("still migrates a legacy value when SQLite has none", async () => {
         localStorage.setItem("lib", '{"v":"legacy"}');
         const m = await launch();
-        expect(await m.theoremPersistStorage.getItem("lib")).toBe('{"v":"legacy"}');
+        expect(await m.moduPersistStorage.getItem("lib")).toBe('{"v":"legacy"}');
         expect(sqliteTable.get(SQLITE("lib"))).toBe('{"v":"legacy"}');
     });
 
     it("beforeunload saves pending writes as snapshots and the next launch restores them", async () => {
         const m = await launch();
-        await m.theoremPersistStorage.getItem("lib");
-        await m.theoremPersistStorage.setItem("lib", '{"v":"unsaved"}');
+        await m.moduPersistStorage.getItem("lib");
+        await m.moduPersistStorage.setItem("lib", '{"v":"unsaved"}');
         // Quit before the 350ms debounce elapses.
         window.dispatchEvent(new Event("beforeunload"));
 
@@ -100,7 +100,7 @@ describe("persist durability (Tauri)", () => {
         expect(localStorage.getItem("lib")).toBeNull();
 
         const relaunched = await launch();
-        expect(await relaunched.theoremPersistStorage.getItem("lib")).toBe('{"v":"unsaved"}');
+        expect(await relaunched.moduPersistStorage.getItem("lib")).toBe('{"v":"unsaved"}');
         expect(sqliteTable.get(SQLITE("lib"))).toBe('{"v":"unsaved"}');
     });
 
@@ -119,7 +119,7 @@ describe("persist durability (Tauri)", () => {
         try {
             const m = await launch();
             await m.deferredJsonStorage.setItem("lib", { state: { n: 1 }, version: 6 });
-            await m.theoremPersistStorage.setItem("settings", '{"s":1}');
+            await m.moduPersistStorage.setItem("settings", '{"s":1}');
 
             await m.flushAllPersistence();
 
@@ -156,7 +156,7 @@ describe("persist durability (Tauri)", () => {
             throw new Error("boom");
         });
         const good = vi.fn(() => {
-            void m.theoremPersistStorage.setItem("x", "1");
+            void m.moduPersistStorage.setItem("x", "1");
         });
         m.registerPrePersistFlush(good);
 
@@ -168,9 +168,9 @@ describe("persist durability (Tauri)", () => {
     it("pre-flush hooks also run on beforeunload", async () => {
         const m = await launch();
         m.registerPrePersistFlush(() => {
-            void m.theoremPersistStorage.setItem("progress", '{"p":0.9}');
+            void m.moduPersistStorage.setItem("progress", '{"p":0.9}');
         });
-        await m.theoremPersistStorage.getItem("progress");
+        await m.moduPersistStorage.getItem("progress");
         window.dispatchEvent(new Event("beforeunload"));
         expect(localStorage.getItem(SNAPSHOT("progress"))).toBe('{"p":0.9}');
     });
@@ -178,13 +178,13 @@ describe("persist durability (Tauri)", () => {
     it("a failed SQLite write falls back to a snapshot that the next launch recovers", async () => {
         const m = await launch();
         failSqliteWrites = true;
-        await m.theoremPersistStorage.setItem("lib", '{"v":"offline"}');
+        await m.moduPersistStorage.setItem("lib", '{"v":"offline"}');
         await m.flushAllPersistence();
         expect(localStorage.getItem(SNAPSHOT("lib"))).toBe('{"v":"offline"}');
 
         failSqliteWrites = false;
         const relaunched = await launch();
-        expect(await relaunched.theoremPersistStorage.getItem("lib")).toBe('{"v":"offline"}');
+        expect(await relaunched.moduPersistStorage.getItem("lib")).toBe('{"v":"offline"}');
         expect(sqliteTable.get(SQLITE("lib"))).toBe('{"v":"offline"}');
         expect(localStorage.getItem(SNAPSHOT("lib"))).toBeNull();
     });
@@ -192,22 +192,22 @@ describe("persist durability (Tauri)", () => {
     it("a later successful write supersedes and clears an older snapshot", async () => {
         localStorage.setItem(SNAPSHOT("lib"), '{"v":"older"}');
         const m = await launch();
-        await m.theoremPersistStorage.setItem("lib", '{"v":"newest"}');
+        await m.moduPersistStorage.setItem("lib", '{"v":"newest"}');
         await m.flushAllPersistence();
 
         expect(localStorage.getItem(SNAPSHOT("lib"))).toBeNull();
         const relaunched = await launch();
-        expect(await relaunched.theoremPersistStorage.getItem("lib")).toBe('{"v":"newest"}');
+        expect(await relaunched.moduPersistStorage.getItem("lib")).toBe('{"v":"newest"}');
     });
 
     it("removeItem clears the snapshot too, so deleted state cannot resurrect", async () => {
         sqliteTable.set(SQLITE("lib"), "1");
         localStorage.setItem(SNAPSHOT("lib"), "2");
         const m = await launch();
-        await m.theoremPersistStorage.removeItem("lib");
+        await m.moduPersistStorage.removeItem("lib");
 
         const relaunched = await launch();
-        expect(await relaunched.theoremPersistStorage.getItem("lib")).toBeNull();
+        expect(await relaunched.moduPersistStorage.getItem("lib")).toBeNull();
     });
 
     it("an empty flush is a no-op", async () => {
@@ -225,12 +225,12 @@ describe("persist durability (browser)", () => {
 
     it("beforeunload keeps writing the plain key, which is the real browser storage", async () => {
         const m = await launch();
-        await m.theoremPersistStorage.setItem("lib", '{"v":1}');
+        await m.moduPersistStorage.setItem("lib", '{"v":1}');
         window.dispatchEvent(new Event("beforeunload"));
         expect(localStorage.getItem("lib")).toBe('{"v":1}');
         expect(localStorage.getItem(SNAPSHOT("lib"))).toBeNull();
 
         const relaunched = await launch();
-        expect(await relaunched.theoremPersistStorage.getItem("lib")).toBe('{"v":1}');
+        expect(await relaunched.moduPersistStorage.getItem("lib")).toBe('{"v":1}');
     });
 });

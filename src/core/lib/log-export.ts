@@ -1,7 +1,7 @@
 /**
  * "Export logs": the native side zips the app's log files plus the app
  * version and platform (`export_logs_bundle`); this saves the zip the way
- * book export saves files (desktop save dialog, Android Downloads/Theorem).
+ * book export saves files (desktop save dialog, Android Downloads/Modu).
  */
 
 import { invoke } from "@tauri-apps/api/core";

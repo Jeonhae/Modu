@@ -15,10 +15,10 @@ import {
     sqliteGetStorageStats,
 } from './sqlite-storage';
 
-const STORE_NAME = 'theorem-books';
-const COVERS_STORE = 'theorem-covers';
-const METADATA_STORE = 'theorem-metadata';
-const STARDICT_PREFIX = 'theorem-stardict';
+const STORE_NAME = 'modu-books';
+const COVERS_STORE = 'modu-covers';
+const METADATA_STORE = 'modu-metadata';
+const STARDICT_PREFIX = 'modu-stardict';
 
 function hasIndexedDbSupport(): boolean {
     return typeof indexedDB !== 'undefined';
@@ -129,7 +129,7 @@ export async function getRssStorageStats(): Promise<{
     totalSize: number;
 }> {
     if (isTauri()) {
-        const serialized = await sqliteGetKv('zustand:theorem-rss');
+        const serialized = await sqliteGetKv('zustand:modu-rss');
         if (!serialized) {
             return {
                 articleCount: 0,
@@ -155,7 +155,7 @@ export async function getRssStorageStats(): Promise<{
         };
     }
 
-    const rssKeys = await getIndexedDBKeysByPrefix('theorem-rss-');
+    const rssKeys = await getIndexedDBKeysByPrefix('modu-rss-');
     const sizes = await Promise.all(rssKeys.map((key) => getIndexedDBKeySize(key)));
     const totalSize = sizes.reduce((sum, s) => sum + s, 0);
 
@@ -226,11 +226,11 @@ export async function clearAllCovers(): Promise<void> {
 
 export async function clearAllRssStorage(): Promise<void> {
     if (isTauri()) {
-        await sqliteDeleteKv('zustand:theorem-rss');
+        await sqliteDeleteKv('zustand:modu-rss');
         return;
     }
 
-    const rssKeys = await getIndexedDBKeysByPrefix('theorem-rss-');
+    const rssKeys = await getIndexedDBKeysByPrefix('modu-rss-');
     await Promise.all(rssKeys.map((key) => del(key)));
 }
 
@@ -327,7 +327,7 @@ export async function clearAllApplicationStorage(): Promise<void> {
     const keysToRemove: string[] = [];
     for (let i = 0; i < localStorage.length; i += 1) {
         const key = localStorage.key(i);
-        if (key && key.startsWith('theorem-')) {
+        if (key && key.startsWith('modu-')) {
             keysToRemove.push(key);
         }
     }
@@ -336,7 +336,7 @@ export async function clearAllApplicationStorage(): Promise<void> {
     const sessionKeysToRemove: string[] = [];
     for (let i = 0; i < sessionStorage.length; i += 1) {
         const key = sessionStorage.key(i);
-        if (key && key.startsWith('theorem-')) {
+        if (key && key.startsWith('modu-')) {
             sessionKeysToRemove.push(key);
         }
     }

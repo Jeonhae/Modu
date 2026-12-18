@@ -3,7 +3,7 @@ import { cn } from "../core/lib/utils";
 import { isSafeImageUrl } from "../core/lib/url-safety";
 import moduIcon from "../../src-tauri/app-icon.png";
 
-export interface TheoremBookCoverProps {
+export interface ModuBookCoverProps {
     title: string;
     author?: string;
     coverUrl?: string | null;
@@ -11,13 +11,13 @@ export interface TheoremBookCoverProps {
     badge?: string;
 }
 
-export function TheoremBookCover({
+export function ModuBookCover({
     title,
     author,
     coverUrl,
     className,
     badge,
-}: TheoremBookCoverProps) {
+}: ModuBookCoverProps) {
     const [imageError, setImageError] = useState(false);
 
     // Filter out Gutenberg's tiny 16x16 / 22x22 placeholder base64 icons

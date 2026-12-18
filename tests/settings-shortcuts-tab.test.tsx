@@ -39,7 +39,7 @@ afterEach(() => {
 
 describe("Settings → Shortcuts tab", () => {
     it("is offered on desktop, and opens from a remembered session", () => {
-        window.sessionStorage.setItem("theorem-settings:active-tab", "shortcuts");
+        window.sessionStorage.setItem("modu-settings:active-tab", "shortcuts");
         render(DESKTOP);
         expect(tabLabels()).toContain("Shortcuts");
         expect(container.textContent).toContain("Keyboard Shortcuts");
@@ -52,7 +52,7 @@ describe("Settings → Shortcuts tab", () => {
     });
 
     it("falls back to General on a phone when the session remembered Shortcuts", () => {
-        window.sessionStorage.setItem("theorem-settings:active-tab", "shortcuts");
+        window.sessionStorage.setItem("modu-settings:active-tab", "shortcuts");
         render(ANDROID);
         expect(container.textContent).not.toContain("Keyboard Shortcuts");
         expect(container.textContent).not.toContain("Available shortcuts throughout the app");

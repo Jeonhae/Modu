@@ -196,8 +196,8 @@ describe("Settings backup section", () => {
             expect(args).toEqual({ path: "/home/me/old.modu-backup" });
             return { manifest, filesRestored: 11, migrationError: null };
         };
-        localStorage.setItem("theorem-unload:theorem-library", "{}");
-        localStorage.setItem("theorem-settings:active-tab", "storage");
+        localStorage.setItem("modu-unload:modu-library", "{}");
+        localStorage.setItem("modu-settings:active-tab", "storage");
         render(<BackupSection />);
         await flush();
 
@@ -215,8 +215,8 @@ describe("Settings backup section", () => {
         expect(calls("db_backup_restore")).toHaveLength(1);
         expect(suspendedDuringRestore).toBe(true);
         expect(isPersistenceSuspended()).toBe(true);
-        expect(localStorage.getItem("theorem-unload:theorem-library")).toBeNull();
-        expect(localStorage.getItem("theorem-settings:active-tab")).toBe("storage");
+        expect(localStorage.getItem("modu-unload:modu-library")).toBeNull();
+        expect(localStorage.getItem("modu-settings:active-tab")).toBe("storage");
         expect(h.reload).toHaveBeenCalledTimes(1);
     });
 
@@ -419,13 +419,13 @@ describe("helpers", () => {
 
     it("clearUnloadSnapshots removes only unload snapshots", () => {
         localStorage.clear();
-        localStorage.setItem("theorem-unload:a", "1");
-        localStorage.setItem("theorem-unload:b", "2");
-        localStorage.setItem("theorem-library", "keep");
+        localStorage.setItem("modu-unload:a", "1");
+        localStorage.setItem("modu-unload:b", "2");
+        localStorage.setItem("modu-library", "keep");
         clearUnloadSnapshots();
-        expect(localStorage.getItem("theorem-unload:a")).toBeNull();
-        expect(localStorage.getItem("theorem-unload:b")).toBeNull();
-        expect(localStorage.getItem("theorem-library")).toBe("keep");
+        expect(localStorage.getItem("modu-unload:a")).toBeNull();
+        expect(localStorage.getItem("modu-unload:b")).toBeNull();
+        expect(localStorage.getItem("modu-library")).toBe("keep");
         clearUnloadSnapshots();
     });
 });

@@ -54,8 +54,8 @@ import {
 } from "lucide-react";
 
 type SettingsTab = "general" | "dictionary" | "integrations" | "storage" | "shortcuts" | "about" | "help";
-const SETTINGS_TAB_SESSION_KEY = "theorem-settings:active-tab";
-const SETTINGS_FOCUS_SECTION_SESSION_KEY = "theorem-settings:focus-section";
+const SETTINGS_TAB_SESSION_KEY = "modu-settings:active-tab";
+const SETTINGS_FOCUS_SECTION_SESSION_KEY = "modu-settings:focus-section";
 
 type PersistableStore = {
     persist?: {
@@ -1106,15 +1106,15 @@ export const SettingsPage = memo(function SettingsPage() {
                     {isLinuxDesktop && !isFlatpak && (
                         <Section
                             title="Terminal CLI"
-                            description={<>Expose Modu&apos;s native engines (dictionary, search, library, article extraction, sync) to your terminal, scripts, and AI agents via the <code className="font-mono">theorem</code> command, including an interactive TUI (<code className="font-mono">theorem tui</code>).</>}
+                            description={<>Expose Modu&apos;s native engines (dictionary, search, library, article extraction, sync) to your terminal, scripts, and AI agents via the <code className="font-mono">modu</code> command, including an interactive TUI (<code className="font-mono">modu tui</code>).</>}
                             icon={<Terminal className="w-5 h-5" />}
                         >
                             <SettingRow
                                 label="Enable CLI"
                                 description={
                                     cliEnabled
-                                        ? `Active at ${cliStatus?.linkPath ?? "~/.local/bin/theorem"} — run 'theorem help' in any terminal${cliStatus?.isAppImage ? " (AppImage mode: the symlink tracks the AppImage file)" : ""}`
-                                        : <>Symlink the executable into <code className="font-mono">~/.local/bin</code> so <code className="font-mono">theorem</code> is on your PATH (no sudo required). Re-checked automatically at every startup.</>
+                                        ? `Active at ${cliStatus?.linkPath ?? "~/.local/bin/modu"} — run 'modu help' in any terminal${cliStatus?.isAppImage ? " (AppImage mode: the symlink tracks the AppImage file)" : ""}`
+                                        : <>Symlink the executable into <code className="font-mono">~/.local/bin</code> so <code className="font-mono">modu</code> is on your PATH (no sudo required). Re-checked automatically at every startup.</>
                                 }
                             >
                                 <Toggle

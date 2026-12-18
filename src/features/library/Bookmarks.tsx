@@ -11,7 +11,7 @@ import {
     parseAnnotationSourceId,
     type ResolvedAnnotationSource,
 } from "../../core/lib/annotation-source";
-import { PageHeader, Dropdown, ConfirmDialog, TheoremBookCover, HighlightMatch } from "../../ui";
+import { PageHeader, Dropdown, ConfirmDialog, ModuBookCover, HighlightMatch } from "../../ui";
 import { Bookmark, Layers, List, MoreVertical, ArrowUpRight, Trash2 } from "lucide-react";
 import { ReviewCardStack } from "./components/ReviewCardStack";
 import { bookmarkPositionLabel } from "./components/bookmark-position";
@@ -95,7 +95,7 @@ const BookmarkCard = memo(function BookmarkCard({
 
             {/* Left Cover Preview Thumbnail */}
             <div className="w-10 sm:w-11 h-14 sm:h-15 shrink-0 overflow-hidden border border-[var(--color-border-subtle)] bg-[var(--color-surface-muted)] flex items-center justify-center">
-                <TheoremBookCover
+                <ModuBookCover
                     title={source?.title || "Book"}
                     author={source?.author}
                     coverUrl={source?.coverPath}

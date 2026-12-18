@@ -65,7 +65,7 @@ describe("gallery", () => {
             "Dropdown",
             "Dialogs",
             "Spinner",
-            "TheoremBookCover",
+            "ModuBookCover",
         ]) {
             expect(text, section).toContain(section);
         }

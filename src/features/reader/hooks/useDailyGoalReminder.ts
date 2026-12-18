@@ -50,7 +50,7 @@ function reminderInputs() {
  * arrive in order and the last one wins.
  */
 /** Fired after Android has the new reminder settings, so Settings can show the next one. */
-export const REMINDER_CONFIGURED_EVENT = "theorem:reminder-configured";
+export const REMINDER_CONFIGURED_EVENT = "modu:reminder-configured";
 
 let activeReplan: ((force?: boolean) => void) | null = null;
 

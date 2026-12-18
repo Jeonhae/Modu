@@ -96,7 +96,7 @@ describe("Library Daily Highlights Deck & Refocused Workbench", () => {
                 dismissBtn.click();
             });
 
-            expect(window.localStorage.getItem("theorem-dismiss-daily-deck")).toBeTruthy();
+            expect(window.localStorage.getItem("modu-dismiss-daily-deck")).toBeTruthy();
             expect(document.body.textContent).toBe("");
         });
 

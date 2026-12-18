@@ -4,7 +4,7 @@ import { sanitizeHtml } from "../../../../core/lib/sanitize";
 import type { Book, Collection } from "../../../../core/types";
 import { FORMAT_DISPLAY_NAMES } from "../../../../core/types";
 import { FolderOpen, Star, Check, Pencil } from "lucide-react";
-import { Button, TheoremBookCover } from "../../../../ui";
+import { Button, ModuBookCover } from "../../../../ui";
 import { Modal, ModalHeader, ModalBody, ModalFooter } from "../../../../ui";
 
 export function BookInfoModal({
@@ -26,7 +26,7 @@ export function BookInfoModal({
                 <div className="p-6">
                     <div className="flex items-start gap-4">
                         <div className="w-24 h-36 shrink-0 overflow-hidden">
-                            <TheoremBookCover
+                            <ModuBookCover
                                 title={book.title}
                                 author={book.author}
                                 coverUrl={book.coverPath}

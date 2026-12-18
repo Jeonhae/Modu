@@ -30,7 +30,7 @@ import {
     TabPanel,
     Tabs,
     TextInput,
-    TheoremBookCover,
+    ModuBookCover,
 } from "../ui";
 
 const COLOR_TOKENS = [
@@ -201,9 +201,9 @@ export function Gallery() {
                 <Spinner size="lg" tone="accent" />
             </Section>
 
-            <Section title="TheoremBookCover" note="The deterministic fallback cover for books without artwork.">
-                <TheoremBookCover title="Children of Dune" author="Frank Herbert" className="h-40 w-28" />
-                <TheoremBookCover title="A very long book title that has to truncate somewhere" className="h-40 w-28" />
+            <Section title="ModuBookCover" note="The deterministic fallback cover for books without artwork.">
+                <ModuBookCover title="Children of Dune" author="Frank Herbert" className="h-40 w-28" />
+                <ModuBookCover title="A very long book title that has to truncate somewhere" className="h-40 w-28" />
             </Section>
 
             <Modal isOpen={modal === "modal"} onClose={() => setModal("none")} size="sm">

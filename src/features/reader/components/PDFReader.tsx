@@ -273,7 +273,7 @@ export const PDFReader = memo(forwardRef<PDFJsEngineRef, PDFReaderProps>(
             if (lens?.mode !== "hover") return;
             const onScroll = (event: Event) => {
                 const target = event.target as Node | null;
-                if (target instanceof Element && target.closest("[data-theorem-lens]")) return;
+                if (target instanceof Element && target.closest("[data-modu-lens]")) return;
                 closeLens();
             };
             window.addEventListener("scroll", onScroll, true);

@@ -205,10 +205,10 @@ export class FoliateSelectionController {
                 return;
             }
 
-            if ((doc as any).__theorem_selection_attached) {
+            if ((doc as any).__modu_selection_attached) {
                 return;
             }
-            (doc as any).__theorem_selection_attached = true;
+            (doc as any).__modu_selection_attached = true;
 
             if (doc.documentElement) {
                 doc.documentElement.style.touchAction = "manipulation";

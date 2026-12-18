@@ -134,7 +134,7 @@ export function useDocumentReader(options: UseDocumentReaderOptions = {}): UseDo
         const container = containerRef.current;
         if (!container || engineRef.current) return;
 
-        const containerKey = '__theoremReaderInit';
+        const containerKey = '__moduReaderInit';
         if ((container as any)[containerKey]) return;
         (container as any)[containerKey] = true;
 

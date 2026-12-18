@@ -263,7 +263,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         };
         const handleStageTransformStart = () => {
             setFootnote(null);
-            window.dispatchEvent(new CustomEvent("theorem-reader-stage-transform"));
+            window.dispatchEvent(new CustomEvent("modu-reader-stage-transform"));
         };
         container.addEventListener("view-zoom-request", handleViewZoomRequest);
         container.addEventListener("stage-transform-start", handleStageTransformStart);

@@ -242,10 +242,10 @@ describe("offline copy of the built-in catalog", () => {
     });
 
     it("ignores a corrupted copy instead of showing it", async () => {
-        storage.set(`theorem-opds-offline:${HOME}`, "{not json");
+        storage.set(`modu-opds-offline:${HOME}`, "{not json");
         routes[HOME] = { throws: true };
         await expect(OpdsService.load(HOME, { force: true })).rejects.toBeInstanceOf(OpdsError);
-        storage.set(`theorem-opds-offline:${HOME}`, JSON.stringify({ outcome: { type: "authentication" }, finalUrl: HOME }));
+        storage.set(`modu-opds-offline:${HOME}`, JSON.stringify({ outcome: { type: "authentication" }, finalUrl: HOME }));
         await expect(OpdsService.load(HOME, { force: true })).rejects.toBeInstanceOf(OpdsError);
     });
 

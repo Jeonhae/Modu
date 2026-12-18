@@ -22,7 +22,7 @@ import {
     resolveReaderMeasureCap,
 } from "../lib/reader-typography";
 
-export const SELECTION_OVERLAY_CLASS = "theorem-selection-overlay";
+export const SELECTION_OVERLAY_CLASS = "modu-selection-overlay";
 /** Same look as PDF selection (see .textLayer ::selection). */
 export const SELECTION_FILL = "color-mix(in srgb, var(--color-accent) 35%, transparent)";
 

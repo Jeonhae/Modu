@@ -84,7 +84,7 @@ export const useOpdsStore = create<OpdsState>()(
             },
         }),
         {
-            name: "theorem-opds",
+            name: "modu-opds",
             version: 5,
             storage: deferredJsonStorage,
             partialize: memoizePartialize(

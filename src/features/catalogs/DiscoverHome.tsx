@@ -2,13 +2,13 @@ import { useState, type FormEvent } from "react";
 import { ArrowRight, Check, Download, Library, Loader2, Plus, RefreshCw, Search, X } from "lucide-react";
 import { cn } from "../../core/lib/utils";
 import type { OpdsEntry, OpdsFeed, OpdsGroup, OpdsNavItem } from "../../core/types";
-import { TheoremBookCover } from "../../ui";
+import { ModuBookCover } from "../../ui";
 import { DiscoverCarousel } from "./components/DiscoverCarousel";
 import { entryAction, entryAuthor } from "./opds/opds-ui-utils";
 
 // ── recent searches (this device only) ───────────────────────────────────────
 
-const RECENT_KEY = "theorem-discover-recent-searches";
+const RECENT_KEY = "modu-discover-recent-searches";
 const RECENT_MAX = 8;
 
 export function readRecentSearches(): string[] {
@@ -122,7 +122,7 @@ function HeroCard({
                 className="relative m-4 ml-0 w-20 shrink-0 self-start sm:m-5 sm:ml-0 sm:w-32 sm:self-center md:w-36"
             >
                 <div className="aspect-[2/3] w-full overflow-hidden border border-[var(--color-border)] transition-transform duration-300 ease-out group-hover:-translate-y-1">
-                    <TheoremBookCover title={entry.title} author={author || undefined} coverUrl={entry.thumbnail || entry.cover} />
+                    <ModuBookCover title={entry.title} author={author || undefined} coverUrl={entry.thumbnail || entry.cover} />
                 </div>
             </button>
         </article>

@@ -175,5 +175,5 @@ export function FootnotePopover({ footnote, onClose, onJump }: FootnotePopoverPr
     );
 }
 
-export { FootnotePopover as TheoremLens };
+export { FootnotePopover as ModuLens };
 

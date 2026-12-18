@@ -54,10 +54,10 @@ describe("Web & Edge Performance Parity (W1 - W4)", () => {
         });
 
         it("converts Markdown to HTML via pulldown-cmark in WebAssembly", () => {
-            const md = "## Title\n\nVisit [Theorem](https://fundaments.work).";
+            const md = "## Title\n\nVisit [Modu](https://fundaments.work).";
             const html = wasmMarkdownToHtml(md);
             expect(html).toContain("<h2>Title</h2>");
-            expect(html).toContain('<a href="https://fundaments.work">Theorem</a>');
+            expect(html).toContain('<a href="https://fundaments.work">Modu</a>');
         });
 
         it("integrates into getFilteredAndSortedBooks for browser-mode search", () => {

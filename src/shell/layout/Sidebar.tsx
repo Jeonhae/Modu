@@ -21,7 +21,7 @@ export const Sidebar = memo(function Sidebar() {
         if (currentRoute !== id) {
             setRoute(id);
             if (id !== "library") {
-                sessionStorage.removeItem("theorem-selected-shelf");
+                sessionStorage.removeItem("modu-selected-shelf");
             }
         }
     };

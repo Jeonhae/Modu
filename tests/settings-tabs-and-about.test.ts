@@ -15,7 +15,7 @@ let container: HTMLDivElement;
 let root: Root;
 
 function renderSettings(tab?: string) {
-    if (tab) window.sessionStorage.setItem("theorem-settings:active-tab", tab);
+    if (tab) window.sessionStorage.setItem("modu-settings:active-tab", tab);
     act(() => root.render(createElement(SettingsPage)));
 }
 

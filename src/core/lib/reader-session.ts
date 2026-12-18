@@ -15,7 +15,7 @@
  * before Android may kill the process).
  */
 
-export const READER_SESSION_STORAGE_KEY = "theorem-reader-session";
+export const READER_SESSION_STORAGE_KEY = "modu-reader-session";
 /** A launch later than this after the reader was last on screen starts on the Library. */
 export const READER_RESUME_WINDOW_MS = 6 * 60 * 60 * 1000;
 /** How long a reopened book must stay on screen before a later launch may reopen it again. */

@@ -387,7 +387,7 @@ export const useVocabularyStore = create<VocabularyStore>()(
             },
         }),
         {
-            name: "theorem-vocabulary",
+            name: "modu-vocabulary",
             version: 6,
             storage: deferredJsonStorage,
             migrate: (persistedState, version) => {

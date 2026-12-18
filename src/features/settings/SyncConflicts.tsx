@@ -81,7 +81,7 @@ function restoreReplaced(conflict: SyncConflict): void {
 
 /**
  * The sync conflicts not yet dismissed, kept current as merges find new
- * ones (`theorem:sync-conflicts`).
+ * ones (`modu:sync-conflicts`).
  */
 export function useSyncConflicts(enabled: boolean) {
     const [conflicts, setConflicts] = useState<SyncConflict[]>([]);
@@ -98,8 +98,8 @@ export function useSyncConflicts(enabled: boolean) {
         if (!enabled) return;
         void reload();
         const onFound = () => void reload();
-        window.addEventListener("theorem:sync-conflicts", onFound);
-        return () => window.removeEventListener("theorem:sync-conflicts", onFound);
+        window.addEventListener("modu:sync-conflicts", onFound);
+        return () => window.removeEventListener("modu:sync-conflicts", onFound);
     }, [enabled, reload]);
 
     const dismiss = useCallback(async (ids: string[]) => {

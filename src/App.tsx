@@ -188,7 +188,7 @@ function App() {
     
     const hasCompletedOnboarding =
         typeof localStorage !== "undefined" &&
-        localStorage.getItem("theorem-onboarding-complete") === "true"
+        localStorage.getItem("modu-onboarding-complete") === "true"
             ? true
             : hasCompletedOnboardingStore;
 
@@ -235,7 +235,7 @@ function App() {
         updateSettings({ hasCompletedOnboarding: true });
         setRoute(destination);
         if (typeof localStorage !== "undefined") {
-            localStorage.setItem("theorem-onboarding-complete", "true");
+            localStorage.setItem("modu-onboarding-complete", "true");
         }
     }, [updateSettings, setRoute]);
 

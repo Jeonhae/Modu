@@ -137,7 +137,7 @@ describe("Discover page", () => {
         });
 
         it("lists recent searches as chips that can be run, removed one by one, or cleared", async () => {
-            localStorage.setItem("theorem-discover-recent-searches", JSON.stringify(["tolstoy", "poetry", "muna madan"]));
+            localStorage.setItem("modu-discover-recent-searches", JSON.stringify(["tolstoy", "poetry", "muna madan"]));
             const c = render(<CatalogsPage />);
             await flush();
             const chips = () => Array.from(c.querySelectorAll("[data-discover-recent] li")).map((li) => li.textContent);
@@ -150,13 +150,13 @@ describe("Discover page", () => {
             const clear = Array.from(c.querySelectorAll("button")).find((b) => b.textContent === "Clear all")!;
             act(() => clear.click());
             expect(c.querySelector("[data-discover-recent]")).toBeNull();
-            expect(localStorage.getItem("theorem-discover-recent-searches")).toBeNull();
+            expect(localStorage.getItem("modu-discover-recent-searches")).toBeNull();
         });
 
         it("survives corrupt or missing storage for recent searches", async () => {
-            localStorage.setItem("theorem-discover-recent-searches", "{nope");
+            localStorage.setItem("modu-discover-recent-searches", "{nope");
             expect(readRecentSearches()).toEqual([]);
-            localStorage.setItem("theorem-discover-recent-searches", JSON.stringify([1, null, "", "ok"]));
+            localStorage.setItem("modu-discover-recent-searches", JSON.stringify([1, null, "", "ok"]));
             expect(readRecentSearches()).toEqual(["ok"]);
             vi.stubGlobal("localStorage", undefined);
             expect(readRecentSearches()).toEqual([]);

@@ -5,7 +5,7 @@ import type { Annotation } from "../../core/types";
 import { getShareCardThemePalette } from "../../core/lib/design-tokens";
 import { useSettingsStore } from "../../core/store";
 import { ModuLogo } from "../../shell/ModuLogo";
-import { TheoremBookCover } from "../../ui/TheoremBookCover";
+import { ModuBookCover } from "../../ui/ModuBookCover";
 
 export interface BookInfo {
     title: string;
@@ -414,7 +414,7 @@ export function ShareCard({ kind, annotation, book, statsData, format, theme, sh
                                         background: colors.cardBg,
                                         boxShadow: "0 6px 18px rgba(0, 0, 0, 0.22)",
                                     }}>
-                                        <TheoremBookCover
+                                        <ModuBookCover
                                             title={cleanTitle}
                                             author={book.author}
                                             coverUrl={book.coverUrl}

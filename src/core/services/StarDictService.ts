@@ -28,7 +28,7 @@ interface LoadedStarDict {
     lookup: (term: string) => Promise<Array<{ word: string; data: Array<[string, Uint8Array]> }> | null>;
 }
 
-const STORAGE_PREFIX = "theorem-stardict";
+const STORAGE_PREFIX = "modu-stardict";
 const loadedDictionaries = new Map<string, LoadedStarDict>();
 const textDecoder = new TextDecoder();
 

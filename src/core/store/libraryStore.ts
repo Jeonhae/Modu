@@ -1274,7 +1274,7 @@ export const useLibraryStore = create<LibraryStore>()(
 
         }),
         {
-            name: "theorem-library",
+            name: "modu-library",
             version: 11,
             storage: deferredJsonStorage,
             migrate: (persistedState, version) => migrateLibraryPersistedState(persistedState, version),

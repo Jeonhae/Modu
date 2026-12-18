@@ -339,7 +339,7 @@ describe("transient annotation overlay dismissal", () => {
             latest!.setDictionaryLookupSaved(true);
         });
         act(() => {
-            window.dispatchEvent(new CustomEvent("theorem-reader-stage-transform"));
+            window.dispatchEvent(new CustomEvent("modu-reader-stage-transform"));
         });
 
         expect(latest!.showColorPicker).toBe(false);
@@ -360,11 +360,11 @@ describe("transient annotation overlay dismissal", () => {
         act(() => root.unmount());
         roots = roots.filter((candidate) => candidate !== root);
         expect(removeListener).toHaveBeenCalledWith(
-            "theorem-reader-stage-transform",
+            "modu-reader-stage-transform",
             expect.any(Function),
         );
         expect(() => {
-            window.dispatchEvent(new CustomEvent("theorem-reader-stage-transform"));
+            window.dispatchEvent(new CustomEvent("modu-reader-stage-transform"));
         }).not.toThrow();
     });
 });

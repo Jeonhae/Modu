@@ -312,10 +312,10 @@ describe("Paginator navigation & CFI anchor resolution (Issue #78)", () => {
             let listenerCount = 0;
 
             const attachOnce = (targetDoc: Document) => {
-                if ((targetDoc as any).__theorem_selection_attached) {
+                if ((targetDoc as any).__modu_selection_attached) {
                     return false;
                 }
-                (targetDoc as any).__theorem_selection_attached = true;
+                (targetDoc as any).__modu_selection_attached = true;
                 listenerCount++;
                 return true;
             };

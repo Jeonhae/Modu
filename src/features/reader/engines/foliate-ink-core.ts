@@ -51,7 +51,7 @@ import { normalizeViewScale } from "../lib/reader-view-scale";
 
 /** Default reader body font size; width levels scale relative to this. */
 export const DEFAULT_INK_FONT_SIZE = DEFAULT_READER_FONT_SIZE;
-export const INK_PREVIEW_KEY = "__theorem_ink_preview__";
+export const INK_PREVIEW_KEY = "__modu_ink_preview__";
 export const DEFAULT_ERASER_TOLERANCE = 4;
 
 const INK_COLORS: readonly HighlightColor[] = [

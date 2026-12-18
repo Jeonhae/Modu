@@ -3,7 +3,7 @@ import { ReadingRhythm } from "./ReadingRhythm";
 import { useState, useMemo, memo } from "react";
 import { cn, normalizeAuthor, formatReadingTime } from "../../core/lib/utils";
 import { HIGHLIGHT_SOLID_COLORS } from "../../core/lib/design-tokens";
-import { PageHeader, TheoremBookCover } from "../../ui";
+import { PageHeader, ModuBookCover } from "../../ui";
 import { useLibraryStore, useSettingsStore, useUIStore } from "../../core/store";
 import { countBooksReadThisYear, isBookCompleted } from "../../core/lib/statistics";
 import { isTextAnnotation } from "../../core/lib/ink-annotation";
@@ -109,7 +109,7 @@ const RecentBookCard = memo(function RecentBookCard({ book, onClick }: RecentBoo
             className="flex items-center gap-3 sm:gap-4 p-3 border border-[var(--color-border)] bg-[var(--color-surface)] hover:border-[var(--color-text-muted)] transition-colors text-left w-full min-w-0"
         >
             <div className="w-10 h-14 sm:w-12 sm:h-16 shrink-0 overflow-hidden">
-                <TheoremBookCover
+                <ModuBookCover
                     title={book.title}
                     author={book.author}
                     coverUrl={book.coverPath}
@@ -520,7 +520,7 @@ export function StatisticsPage() {
                                         className="flex items-center gap-3 w-full text-left group min-w-0"
                                     >
                                         <div className="w-10 h-14 shrink-0 overflow-hidden">
-                                            <TheoremBookCover
+                                            <ModuBookCover
                                                 title={book.title}
                                                 author={book.author}
                                                 coverUrl={book.coverPath}

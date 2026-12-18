@@ -13,8 +13,8 @@ import {
 } from './sqlite-storage';
 import { normalizeFilePath } from './utils';
 
-const STORE_NAME = 'theorem-books';
-const COVERS_STORE = 'theorem-covers';
+const STORE_NAME = 'modu-books';
+const COVERS_STORE = 'modu-covers';
 const BLOB_CACHE_LIMIT = 3;
 const STORAGE_READ_TIMEOUT_MS = 30000;
 
@@ -23,7 +23,7 @@ let tauriFs: typeof import('@tauri-apps/plugin-fs') | null = null;
 // Data URLs are only needed for sync/export now (display uses theorem-cover://),
 // so keep this small.
 const COVER_CACHE_MAX = 16;
-/** Data URLs shorter than this stay inline (placeholder icons, see TheoremBookCover). */
+/** Data URLs shorter than this stay inline (placeholder icons, see ModuBookCover). */
 export const INLINE_COVER_MAX_CHARS = 5000;
 
 /**

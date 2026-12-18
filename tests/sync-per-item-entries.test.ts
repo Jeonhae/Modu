@@ -386,7 +386,7 @@ describe("conflicts", () => {
             return { ...emptyReport, conflicts: 1 };
         };
         const listed = vi.fn();
-        window.addEventListener("theorem:sync-conflicts", listed);
+        window.addEventListener("modu:sync-conflicts", listed);
         vi.useFakeTimers();
         await orch.initDocsLiveListener();
         const value = JSON.stringify(book("b1", { title: "Theirs", metadataUpdatedAt: "2026-05-03T00:00:00Z" }));
@@ -396,7 +396,7 @@ describe("conflicts", () => {
         expect(listed).toHaveBeenCalledTimes(1);
         await vi.waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
         expect(toast.mock.calls[0][0]).toBe("A sync conflict to review");
-        window.removeEventListener("theorem:sync-conflicts", listed);
+        window.removeEventListener("modu:sync-conflicts", listed);
     });
 
     it("this device's newer edit is kept, and still goes to the native merge to be noted", async () => {

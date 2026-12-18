@@ -9,8 +9,8 @@ export type SettingsTab = "general" | "dictionary" | "integrations" | "storage" 
  */
 export function openSettingsSection(tab: SettingsTab, section?: string): void {
     try {
-        window.sessionStorage.setItem("theorem-settings:active-tab", tab);
-        if (section) window.sessionStorage.setItem("theorem-settings:focus-section", section);
+        window.sessionStorage.setItem("modu-settings:active-tab", tab);
+        if (section) window.sessionStorage.setItem("modu-settings:focus-section", section);
     } catch {
         // Settings opens on its last tab.
     }

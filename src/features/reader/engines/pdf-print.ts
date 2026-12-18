@@ -2,12 +2,12 @@
  * Print a PDF: the viewer only keeps nearby pages rendered, so printing the DOM
  * would give blank pages. Each page is rendered (pdf.js "print" intent, so form
  * fields print) into a JPEG in a print-only container, then the native dialog
- * opens. Styles live in pdfjs-engine.css (`#theorem-print-root`).
+ * opens. Styles live in pdfjs-engine.css (`#modu-print-root`).
  */
 import type { PDFDocumentProxy } from "pdfjs-dist";
 
-export const PRINT_ROOT_ID = "theorem-print-root";
-const PRINTING_CLASS = "theorem-printing";
+export const PRINT_ROOT_ID = "modu-print-root";
+const PRINTING_CLASS = "modu-printing";
 /** Longest canvas side; huge pages are rendered below the target DPI. */
 const MAX_CANVAS_SIDE = 4096;
 

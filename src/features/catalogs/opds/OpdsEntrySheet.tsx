@@ -6,7 +6,7 @@ import { openExternalUrl } from "../../../core/lib/open-external-url";
 import { OpdsService, describeOpdsError } from "../../../core/services/OpdsService";
 import { getLibraryTitleSet, normalizeLibraryTitle, useLibraryStore, useUIStore } from "../../../core/store";
 import type { OpdsAcquisition, OpdsCredentials, OpdsEntry } from "../../../core/types";
-import { Modal, ModalBody, ModalFooter, ModalHeader, TheoremBookCover } from "../../../ui";
+import { Modal, ModalBody, ModalFooter, ModalHeader, ModuBookCover } from "../../../ui";
 import { cn } from "../../../core/lib/utils";
 import { useCatalogDownload } from "./useCatalogDownload";
 import {
@@ -100,7 +100,7 @@ export function OpdsEntrySheet({ entry, auth, originUrl, onClose, onOpenFeed }: 
             <ModalBody className="space-y-5">
                 <div className="flex flex-col gap-5 sm:flex-row">
                     <div className="aspect-[2/3] w-28 shrink-0 overflow-hidden border border-[var(--color-border)] sm:w-32">
-                        <TheoremBookCover title={shown.title} author={author || undefined} coverUrl={shown.cover || shown.thumbnail} />
+                        <ModuBookCover title={shown.title} author={author || undefined} coverUrl={shown.cover || shown.thumbnail} />
                     </div>
                     <div className="min-w-0 space-y-2 py-0.5">
                         <h3 className="text-base leading-tight text-[color:var(--color-text-primary)]">{shown.title}</h3>

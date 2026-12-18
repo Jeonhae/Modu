@@ -1633,7 +1633,7 @@ describe("foliate engine and viewport gesture integration", () => {
             const container = host!.querySelector(".reader-viewport") as HTMLElement;
             expect(container).not.toBeNull();
             const stageSignal = vi.fn();
-            window.addEventListener("theorem-reader-stage-transform", stageSignal);
+            window.addEventListener("modu-reader-stage-transform", stageSignal);
             act(() => {
                 container.dispatchEvent(new CustomEvent("view-zoom-request", {
                     detail: { zoomPercent: 150, focalX: 120, focalY: 80 },
@@ -1701,7 +1701,7 @@ describe("foliate engine and viewport gesture integration", () => {
             expect(fixedPanBy).not.toHaveBeenCalled();
             expect(hookResult.next).toHaveBeenCalled();
 
-            window.removeEventListener("theorem-reader-stage-transform", stageSignal);
+            window.removeEventListener("modu-reader-stage-transform", stageSignal);
             act(() => root?.unmount());
             root = null;
             engine.setZoomFocalPoint.mockClear();
@@ -1801,7 +1801,7 @@ describe("foliate engine and viewport gesture integration", () => {
             expect(readerOptions?.onFootnote).toBeTypeOf("function");
             const frames = installFrameQueue();
             const stageSignal = vi.fn();
-            window.addEventListener("theorem-reader-stage-transform", stageSignal);
+            window.addEventListener("modu-reader-stage-transform", stageSignal);
             try {
                 act(() => readerOptions?.onFootnote?.({
                     text: "Footnote body",
@@ -1866,7 +1866,7 @@ describe("foliate engine and viewport gesture integration", () => {
                 expect(engine.setZoomFocalPoint).not.toHaveBeenCalled();
                 expect(engine.clearZoomFocalPoint).toHaveBeenCalledTimes(1);
             } finally {
-                window.removeEventListener("theorem-reader-stage-transform", stageSignal);
+                window.removeEventListener("modu-reader-stage-transform", stageSignal);
             }
         } finally {
             if (root) act(() => root?.unmount());
@@ -1979,7 +1979,7 @@ describe("foliate engine and viewport gesture integration", () => {
             const container = host!.querySelector(".reader-viewport") as HTMLElement;
             const frames = installFrameQueue();
             const stageSignal = vi.fn();
-            window.addEventListener("theorem-reader-stage-transform", stageSignal);
+            window.addEventListener("modu-reader-stage-transform", stageSignal);
             try {
                 act(() => {
                     dispatchTouch(container, "touchstart", [touch(100, 100), touch(200, 100)]);
@@ -2014,7 +2014,7 @@ describe("foliate engine and viewport gesture integration", () => {
                 paginator.setAttribute("view-scale", "1.5");
                 expect(paginatorStarts).toHaveLength(1);
             } finally {
-                window.removeEventListener("theorem-reader-stage-transform", stageSignal);
+                window.removeEventListener("modu-reader-stage-transform", stageSignal);
             }
         } finally {
             if (root) act(() => root?.unmount());

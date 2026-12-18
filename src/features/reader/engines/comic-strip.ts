@@ -285,4 +285,4 @@ export class ComicStrip extends HTMLElement {
         this.book = { sections: [] };
     }
 }
-if (!customElements.get('theorem-comic-strip')) customElements.define('theorem-comic-strip', ComicStrip);
+if (!customElements.get('modu-comic-strip')) customElements.define('modu-comic-strip', ComicStrip);

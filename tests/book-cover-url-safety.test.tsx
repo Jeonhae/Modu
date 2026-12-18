@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 /**
- * `TheoremBookCover` renders image URLs that come from catalogs, book
+ * `ModuBookCover` renders image URLs that come from catalogs, book
  * metadata and local file picks. Only known-safe schemes may reach the
  * `<img>`; everything else falls back to the drawn cover.
  */
 import { describe, it, expect } from "vitest";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { TheoremBookCover } from "../src/ui/TheoremBookCover";
+import { ModuBookCover } from "../src/ui/ModuBookCover";
 
 // @ts-expect-error React 19 act environment flag
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -17,7 +17,7 @@ function render(coverUrl: string | null | undefined) {
     document.body.appendChild(container);
     const root = createRoot(container);
     act(() => {
-        root.render(<TheoremBookCover title="A Book" author="An Author" coverUrl={coverUrl} />);
+        root.render(<ModuBookCover title="A Book" author="An Author" coverUrl={coverUrl} />);
     });
     return container;
 }
@@ -26,7 +26,7 @@ afterEach(() => {
     document.body.innerHTML = "";
 });
 
-describe("TheoremBookCover URL safety", () => {
+describe("ModuBookCover URL safety", () => {
     it("renders https, image data, blob and theorem-cover sources", () => {
         const pngCover = "data:image/png;base64," + "A".repeat(6000);
         for (const url of [

@@ -255,7 +255,7 @@ export const useSettingsStore = create<SettingsStore>()(
             },
         }),
         {
-            name: "theorem-settings",
+            name: "modu-settings",
             version: 16,
             storage: deferredJsonStorage,
             partialize: memoizePartialize(

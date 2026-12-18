@@ -50,7 +50,7 @@ describe("printPdfDocument", () => {
         const openDialog = vi.fn(() => {
             // Dialog opens only when every page is in the container.
             expect(root()?.querySelectorAll("img").length).toBe(3);
-            expect(document.documentElement.classList.contains("theorem-printing")).toBe(true);
+            expect(document.documentElement.classList.contains("modu-printing")).toBe(true);
         });
         await printPdfDocument(pdf, { openDialog, onProgress: (d, t) => progress.push(`${d}/${t}`) });
         expect(openDialog).toHaveBeenCalledTimes(1);
@@ -60,7 +60,7 @@ describe("printPdfDocument", () => {
 
         window.dispatchEvent(new Event("afterprint"));
         expect(root()).toBeNull();
-        expect(document.documentElement.classList.contains("theorem-printing")).toBe(false);
+        expect(document.documentElement.classList.contains("modu-printing")).toBe(false);
         expect(revoked).toEqual(["blob:1", "blob:2", "blob:3"]);
     });
 
@@ -87,7 +87,7 @@ describe("printPdfDocument", () => {
         await expect(run).rejects.toThrow("Print cancelled");
         expect(openDialog).not.toHaveBeenCalled();
         expect(root()).toBeNull();
-        expect(document.documentElement.classList.contains("theorem-printing")).toBe(false);
+        expect(document.documentElement.classList.contains("modu-printing")).toBe(false);
     });
 
     it("an empty document still opens the dialog with no pages", async () => {

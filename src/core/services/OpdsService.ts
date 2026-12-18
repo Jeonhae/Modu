@@ -250,7 +250,7 @@ function expectFeed(loaded: OpdsLoaded): LoadedFeed {
 // The last good home feed of each built-in catalog is kept on the device, so Discover still
 // shows something without a connection. Only built-in catalogs: never a private catalog's data.
 
-const OFFLINE_PREFIX = "theorem-opds-offline:";
+const OFFLINE_PREFIX = "modu-opds-offline:";
 const OFFLINE_FALLBACK_KINDS = new Set<OpdsErrorKind>(["network", "timeout", "http", "rateLimited", "cors"]);
 
 function offlineEligible(url: string, auth?: OpdsCredentials): boolean {

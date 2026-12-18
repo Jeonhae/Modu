@@ -337,7 +337,7 @@ export type LibrarySortOrder = "asc" | "desc";
 export type LibraryStatusFilter = "all" | "unread" | "reading" | "completed";
 
 export interface CliSettings {
-    /** The user wants the `theorem` CLI symlink active in ~/.local/bin */
+    /** The user wants the `modu` CLI symlink active in ~/.local/bin */
     enabled: boolean;
 }
 

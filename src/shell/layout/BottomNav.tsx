@@ -24,7 +24,7 @@ export const BottomNav = memo(function BottomNav() {
                                     if (!isActive) {
                                         setRoute(item.id);
                                         if (item.id !== "library") {
-                                            sessionStorage.removeItem("theorem-selected-shelf");
+                                            sessionStorage.removeItem("modu-selected-shelf");
                                         }
                                     }
                                 }}

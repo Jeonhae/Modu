@@ -128,7 +128,7 @@ export function LibraryPage() {
     const onPreservedFolderImported = useCallback((root: string) => {
         setSelectedSourceFolder({ root, path: "" });
         setSelectedShelfId(null);
-        sessionStorage.removeItem("theorem-selected-shelf");
+        sessionStorage.removeItem("modu-selected-shelf");
         setShowFavoritesOnly(false);
         setShowUnshelvedOnly(false);
     }, []);
@@ -156,7 +156,7 @@ export function LibraryPage() {
     });
 
     useEffect(() => {
-        const shelfId = sessionStorage.getItem("theorem-selected-shelf");
+        const shelfId = sessionStorage.getItem("modu-selected-shelf");
         if (shelfId) {
             setSelectedShelfId(shelfId);
         }
@@ -169,7 +169,7 @@ export function LibraryPage() {
         if (collections.some((collection) => collection.id === selectedShelfId)) {
             return;
         }
-        sessionStorage.removeItem("theorem-selected-shelf");
+        sessionStorage.removeItem("modu-selected-shelf");
         setSelectedShelfId(null);
     }, [collections, selectedShelfId]);
 
@@ -841,7 +841,7 @@ export function LibraryPage() {
                 {(selectedShelf || showFavoritesOnly || showUnshelvedOnly) && (
                     <button
                         onClick={() => {
-                            sessionStorage.removeItem("theorem-selected-shelf");
+                            sessionStorage.removeItem("modu-selected-shelf");
                             setSelectedShelfId(null);
                             setShowFavoritesOnly(false);
                             setShowUnshelvedOnly(false);

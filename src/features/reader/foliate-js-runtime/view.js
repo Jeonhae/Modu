@@ -466,7 +466,7 @@ export class View extends HTMLElement {
             await import('./fixed-layout.js')
             this.renderer = document.createElement('foliate-fxl')
         } else if (book.rendition?.comicFlow === 'scroll') {
-            this.renderer = document.createElement('theorem-comic-strip')
+            this.renderer = document.createElement('modu-comic-strip')
         } else {
             await import('./paginator.js')
             this.renderer = document.createElement('foliate-paginator')
@@ -586,7 +586,7 @@ export class View extends HTMLElement {
                 return
             }
 
-            // In-place footnote / citation popover (Theorem Lens)
+            // In-place footnote / citation popover (Modu Lens)
             const epubType = (a.getAttributeNS?.('http://www.idpf.org/2007/ops', 'type') || a.getAttribute('epub:type') || '').toLowerCase()
             const role = (a.getAttribute('role') || '').toLowerCase()
             const isSup = a.matches('sup') || a.closest('sup') || a.classList.contains('footnote-ref') || a.classList.contains('noteref') || a.classList.contains('citation') || a.classList.contains('reference')

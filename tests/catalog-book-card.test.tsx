@@ -3,7 +3,7 @@
  * Catalog book tiles match the rest of the app and survive bad cover data.
  *
  * Public OPDS servers routinely advertise a cover that 404s, or omit one entirely. A bare `<img>`
- * renders a broken-image icon for those; the Library grid routes through `TheoremBookCover`, which
+ * renders a broken-image icon for those; the Library grid routes through `ModuBookCover`, which
  * falls back to the deterministic clothbound cover. Discover and every catalog do the same.
  */
 import { describe, it, expect, afterEach, vi } from "vitest";

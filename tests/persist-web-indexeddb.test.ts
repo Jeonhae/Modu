@@ -18,7 +18,7 @@ async function launch(): Promise<PersistModule> {
 /** Read a value straight from the persist IndexedDB, bypassing the module cache. */
 async function readIdb(name: string): Promise<string | undefined> {
     const { createStore, get } = await import("idb-keyval");
-    return get<string>(name, createStore("theorem-persist", "kv"));
+    return get<string>(name, createStore("modu-persist", "kv"));
 }
 
 function bigLibrary(books: number): string {
@@ -60,70 +60,70 @@ describe("persist storage on the web build (IndexedDB)", () => {
         const first = await launch();
         const failures: string[] = [];
         first.onPersistWriteFailure((name) => failures.push(name));
-        await first.theoremPersistStorage.setItem("theorem-library", value);
+        await first.moduPersistStorage.setItem("modu-library", value);
         await first.flushAllPersistence();
 
         expect(failures).toEqual([]);
-        expect(await readIdb("theorem-library")).toBe(value);
-        expect(localStorage.getItem("theorem-library")).toBeNull();
+        expect(await readIdb("modu-library")).toBe(value);
+        expect(localStorage.getItem("modu-library")).toBeNull();
 
         // "Reload": a fresh module reads it back from IndexedDB.
         const second = await launch();
-        expect(await second.theoremPersistStorage.getItem("theorem-library")).toBe(value);
+        expect(await second.moduPersistStorage.getItem("modu-library")).toBe(value);
     });
 
     it("moves existing localStorage data into IndexedDB once and frees the quota", async () => {
-        localStorage.setItem("theorem-library", '{"state":{"books":[1]},"version":3}');
+        localStorage.setItem("modu-library", '{"state":{"books":[1]},"version":3}');
 
         const first = await launch();
-        expect(await first.theoremPersistStorage.getItem("theorem-library")).toBe(
+        expect(await first.moduPersistStorage.getItem("modu-library")).toBe(
             '{"state":{"books":[1]},"version":3}',
         );
-        expect(await readIdb("theorem-library")).toBe('{"state":{"books":[1]},"version":3}');
-        expect(localStorage.getItem("theorem-library")).toBeNull();
+        expect(await readIdb("modu-library")).toBe('{"state":{"books":[1]},"version":3}');
+        expect(localStorage.getItem("modu-library")).toBeNull();
 
         // A later write lands in IndexedDB and is what the next launch reads.
-        await first.theoremPersistStorage.setItem("theorem-library", '{"state":{"books":[1,2]},"version":3}');
+        await first.moduPersistStorage.setItem("modu-library", '{"state":{"books":[1,2]},"version":3}');
         await first.flushAllPersistence();
         const second = await launch();
-        expect(await second.theoremPersistStorage.getItem("theorem-library")).toBe(
+        expect(await second.moduPersistStorage.getItem("modu-library")).toBe(
             '{"state":{"books":[1,2]},"version":3}',
         );
     });
 
     it("prefers IndexedDB over a stale legacy localStorage copy", async () => {
         const first = await launch();
-        await first.theoremPersistStorage.setItem("theorem-rss", "new");
+        await first.moduPersistStorage.setItem("modu-rss", "new");
         await first.flushAllPersistence();
-        localStorage.setItem("theorem-rss", "stale");
+        localStorage.setItem("modu-rss", "stale");
 
         const second = await launch();
-        expect(await second.theoremPersistStorage.getItem("theorem-rss")).toBe("new");
+        expect(await second.moduPersistStorage.getItem("modu-rss")).toBe("new");
     });
 
     it("recovers an unload snapshot newer than IndexedDB", async () => {
         const first = await launch();
-        await first.theoremPersistStorage.setItem("theorem-library", "old");
+        await first.moduPersistStorage.setItem("modu-library", "old");
         await first.flushAllPersistence();
-        localStorage.setItem("theorem-unload:theorem-library", "newer");
+        localStorage.setItem("modu-unload:modu-library", "newer");
 
         const second = await launch();
-        expect(await second.theoremPersistStorage.getItem("theorem-library")).toBe("newer");
-        expect(await readIdb("theorem-library")).toBe("newer");
-        expect(localStorage.getItem("theorem-unload:theorem-library")).toBeNull();
+        expect(await second.moduPersistStorage.getItem("modu-library")).toBe("newer");
+        expect(await readIdb("modu-library")).toBe("newer");
+        expect(localStorage.getItem("modu-unload:modu-library")).toBeNull();
     });
 
     it("removes a key from IndexedDB and every localStorage copy", async () => {
         const m = await launch();
-        await m.theoremPersistStorage.setItem("theorem-opds", "v");
+        await m.moduPersistStorage.setItem("modu-opds", "v");
         await m.flushAllPersistence();
-        localStorage.setItem("theorem-opds", "legacy");
-        await m.theoremPersistStorage.removeItem("theorem-opds");
+        localStorage.setItem("modu-opds", "legacy");
+        await m.moduPersistStorage.removeItem("modu-opds");
 
-        expect(await readIdb("theorem-opds")).toBeUndefined();
-        expect(localStorage.getItem("theorem-opds")).toBeNull();
+        expect(await readIdb("modu-opds")).toBeUndefined();
+        expect(localStorage.getItem("modu-opds")).toBeNull();
         const relaunched = await launch();
-        expect(await relaunched.theoremPersistStorage.getItem("theorem-opds")).toBeNull();
+        expect(await relaunched.moduPersistStorage.getItem("modu-opds")).toBeNull();
     });
 
     it("reports a failed write (log + listeners) instead of failing silently", async () => {
@@ -141,12 +141,12 @@ describe("persist storage on the web build (IndexedDB)", () => {
             throw new DOMException("quota", "QuotaExceededError");
         });
 
-        await m.theoremPersistStorage.setItem("theorem-library", "value");
+        await m.moduPersistStorage.setItem("modu-library", "value");
         await m.flushAllPersistence();
 
-        expect(failures).toEqual(["theorem-library"]);
+        expect(failures).toEqual(["modu-library"]);
         expect(warn).toHaveBeenCalled();
-        expect(String(warn.mock.calls[0][0])).toContain("theorem-library");
+        expect(String(warn.mock.calls[0][0])).toContain("modu-library");
     });
 
     it("reports a repeated failure once until a write succeeds again", async () => {
@@ -158,31 +158,31 @@ describe("persist storage on the web build (IndexedDB)", () => {
             throw new DOMException("quota", "QuotaExceededError");
         });
 
-        await m.theoremPersistStorage.setItem("theorem-library", "a");
+        await m.moduPersistStorage.setItem("modu-library", "a");
         await m.flushAllPersistence();
-        await m.theoremPersistStorage.setItem("theorem-library", "b");
+        await m.moduPersistStorage.setItem("modu-library", "b");
         await m.flushAllPersistence();
-        expect(failures).toEqual(["theorem-library"]);
+        expect(failures).toEqual(["modu-library"]);
 
         put.mockRestore();
-        await m.theoremPersistStorage.setItem("theorem-library", "c");
+        await m.moduPersistStorage.setItem("modu-library", "c");
         await m.flushAllPersistence();
-        expect(await readIdb("theorem-library")).toBe("c");
+        expect(await readIdb("modu-library")).toBe("c");
 
         vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(() => {
             throw new DOMException("quota", "QuotaExceededError");
         });
-        await m.theoremPersistStorage.setItem("theorem-library", "d");
+        await m.moduPersistStorage.setItem("modu-library", "d");
         await m.flushAllPersistence();
-        expect(failures).toEqual(["theorem-library", "theorem-library"]);
+        expect(failures).toEqual(["modu-library", "modu-library"]);
     });
 
     it("falls back to localStorage where IndexedDB does not exist", async () => {
         // @ts-expect-error simulate a browser without IndexedDB
         delete globalThis.indexedDB;
         const m = await launch();
-        await m.theoremPersistStorage.setItem("theorem-settings", "s");
+        await m.moduPersistStorage.setItem("modu-settings", "s");
         await m.flushAllPersistence();
-        expect(localStorage.getItem("theorem-settings")).toBe("s");
+        expect(localStorage.getItem("modu-settings")).toBe("s");
     });
 });

@@ -59,7 +59,7 @@ export function PDFLensPreview({
         <button
             ref={ref}
             type="button"
-            data-theorem-lens
+            data-modu-lens
             onClick={onJump}
             onPointerEnter={onPointerEnter}
             onPointerLeave={onPointerLeave}

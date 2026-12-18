@@ -446,7 +446,7 @@ class ImmersionPlayer {
         const sid = this.session;
         this.platformSpeed = speed > 0 ? speed : 1;
         this.platformLang = lang;
-        const utteranceId = `theorem-${Date.now().toString(36)}-${++this.utteranceCounter}`;
+        const utteranceId = `modu-${Date.now().toString(36)}-${++this.utteranceCounter}`;
         this.platformUtteranceId = utteranceId;
         this.fullText = text;
         this.fullWords = text.trim().split(/\s+/);

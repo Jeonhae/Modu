@@ -120,7 +120,7 @@ describe("sync conflict list", () => {
         await act(async () => buttons("Keep the one in use")[1].click());
         expect(dismissed).toEqual([["c2"]]);
         listed = [bookConflict, { ...annotationConflict, id: "c3" }];
-        await act(async () => window.dispatchEvent(new CustomEvent("theorem:sync-conflicts")));
+        await act(async () => window.dispatchEvent(new CustomEvent("modu:sync-conflicts")));
         expect(buttons("Keep the one in use")).toHaveLength(2);
         await act(async () => buttons("Keep all as they are")[0].click());
         expect(dismissed.at(-1)).toEqual([]);

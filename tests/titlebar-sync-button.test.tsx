@@ -66,8 +66,8 @@ describe("titlebar sync button", () => {
         await render();
         await clickSync();
         expect(useUIStore.getState().currentRoute).toBe("settings");
-        expect(sessionStorage.getItem("theorem-settings:active-tab")).toBe("integrations");
-        expect(sessionStorage.getItem("theorem-settings:focus-section")).toBe("device-sync");
+        expect(sessionStorage.getItem("modu-settings:active-tab")).toBe("integrations");
+        expect(sessionStorage.getItem("modu-settings:focus-section")).toBe("device-sync");
         expect(syncAll).not.toHaveBeenCalled();
     });
 

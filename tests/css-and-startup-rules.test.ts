@@ -72,7 +72,7 @@ describe("Startup: loader HTML", () => {
     it("src/index.css has spinner and root:empty", () => {
         const css = readFileSync(resolve("src/index.css"), "utf-8");
         expect(css).toContain("root:empty");
-        expect(css).toContain("theorem-loader-spin");
+        expect(css).toContain("modu-loader-spin");
     });
 });
 

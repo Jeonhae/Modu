@@ -616,7 +616,7 @@ function ShelfDetail({ shelf, onBack, onNavigate, onCreateChild }: ShelfDetailPr
 
     const handleGoToLibrary = () => {
         
-        sessionStorage.setItem("theorem-selected-shelf", shelf.id);
+        sessionStorage.setItem("modu-selected-shelf", shelf.id);
         setRoute("library");
     };
 

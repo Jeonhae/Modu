@@ -10,7 +10,7 @@ const SQLITE_PERSIST_KEY_PREFIX = 'zustand:';
 // pre-SQLite legacy storage, so a years-old legacy copy can never shadow SQLite.
 // Every successful SQLite write of a key removes its snapshot, so a snapshot
 // that survives to the next launch is always newer than the SQLite row.
-const UNLOAD_SNAPSHOT_PREFIX = 'theorem-unload:';
+const UNLOAD_SNAPSHOT_PREFIX = 'modu-unload:';
 const PERSIST_WRITE_DEBOUNCE_MS = 350;
 
 const inMemoryPersistCache = new Map<string, string | null>();
@@ -67,7 +67,7 @@ function asSqlitePersistKey(name: string): string {
 // home) has a ~5 MB quota that a dozen books' metadata and covers exceed,
 // and the write then failed without a trace. Values still found in
 // localStorage are moved over on first read.
-const WEB_PERSIST_DB = 'theorem-persist';
+const WEB_PERSIST_DB = 'modu-persist';
 const WEB_PERSIST_STORE = 'kv';
 let webStore: UseStore | null = null;
 
@@ -332,7 +332,7 @@ async function readWebItem(name: string): Promise<string | null> {
     return legacyValue;
 }
 
-export const theoremPersistStorage: StateStorage = {
+export const moduPersistStorage: StateStorage = {
     async getItem(name) {
         installFlushHandlers();
 
@@ -435,7 +435,7 @@ export const theoremPersistStorage: StateStorage = {
 
 // ─── Deferred JSON adapter ──────────────────────────────────────────────
 // zustand v5 persist runs partialize + JSON.stringify synchronously inside
-// every set() — the 350ms debounce in theoremPersistStorage only defers the
+// every set() — the 350ms debounce in moduPersistStorage only defers the
 // storage write, not the main-thread serialization. This adapter receives
 // the partialized { state, version } object, coalesces bursts on a trailing
 // timer, and moves JSON.stringify into an idle callback, so a set() costs
@@ -474,7 +474,7 @@ async function flushDeferredWrite(name: string): Promise<void> {
     if (persistenceSuspended) return;
     try {
         const json = JSON.stringify(pending);
-        await theoremPersistStorage.setItem(name, json);
+        await moduPersistStorage.setItem(name, json);
     } catch {
         // Best-effort background persistence; next flush retries.
     }
@@ -550,7 +550,7 @@ export const deferredJsonStorage = {
         if (pending != null) {
             return pending;
         }
-        const raw = await theoremPersistStorage.getItem(name);
+        const raw = await moduPersistStorage.getItem(name);
         if (raw == null) return null;
         try {
             return JSON.parse(raw) as DeferredPersistValue;
@@ -570,7 +570,7 @@ export const deferredJsonStorage = {
             clearTimeout(timer);
             pendingDeferredTimers.delete(name);
         }
-        await theoremPersistStorage.removeItem(name);
+        await moduPersistStorage.removeItem(name);
     },
 };
 

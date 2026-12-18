@@ -94,8 +94,8 @@ export function useReaderAnnotationsAndDictionary({
             setDictionaryLookupLoading(false);
             setDictionaryLookupSaved(false);
         };
-        window.addEventListener("theorem-reader-stage-transform", closeTransient);
-        return () => window.removeEventListener("theorem-reader-stage-transform", closeTransient);
+        window.addEventListener("modu-reader-stage-transform", closeTransient);
+        return () => window.removeEventListener("modu-reader-stage-transform", closeTransient);
     }, []);
 
     const handleTextSelected = useCallback((cfi: string, text: string, rangeOrEvent?: Range | MouseEvent) => {

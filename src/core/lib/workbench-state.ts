@@ -15,7 +15,7 @@ export interface WorkbenchGroupLike {
     annotations: { id: string }[];
 }
 
-export const WORKBENCH_VIEW_STATE_KEY = "theorem-workbench:view-state";
+export const WORKBENCH_VIEW_STATE_KEY = "modu-workbench:view-state";
 
 export function encodeWorkbenchViewState(state: WorkbenchViewState): string {
     return JSON.stringify(state);

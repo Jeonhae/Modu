@@ -8,7 +8,7 @@ export interface DailyReviewStatus {
     reviewedCardIds: string[];
 }
 
-export const DAILY_REVIEW_STORAGE_KEY = "theorem:daily-review-state";
+export const DAILY_REVIEW_STORAGE_KEY = "modu:daily-review-state";
 export const DAILY_REVIEW_TARGET_COUNT = 5;
 
 /** Format local date as YYYY-MM-DD */
@@ -157,7 +157,7 @@ export function markDailyReviewCompleted(
             reviewedCardIds,
         };
         window.localStorage.setItem(DAILY_REVIEW_STORAGE_KEY, JSON.stringify(status));
-        window.dispatchEvent(new Event("theorem:daily-review-changed"));
+        window.dispatchEvent(new Event("modu:daily-review-changed"));
     } catch {
         // Storage unavailable or quota exceeded
     }
@@ -173,14 +173,14 @@ export function resetDailyReview(dateStr: string = getLocalDateString()): void {
             reviewedCardIds: [],
         };
         window.localStorage.setItem(DAILY_REVIEW_STORAGE_KEY, JSON.stringify(status));
-        window.dispatchEvent(new Event("theorem:daily-review-changed"));
+        window.dispatchEvent(new Event("modu:daily-review-changed"));
     } catch {
         // Storage unavailable
     }
 }
 
-export const DAILY_REVIEW_DISMISSAL_KEY = "theorem-dismiss-daily-deck";
-export const DAILY_REVIEW_CHANGED_EVENT = "theorem:daily-review-changed";
+export const DAILY_REVIEW_DISMISSAL_KEY = "modu-dismiss-daily-deck";
+export const DAILY_REVIEW_CHANGED_EVENT = "modu:daily-review-changed";
 
 export function getDailyReviewDismissal(): string | null {
     try {

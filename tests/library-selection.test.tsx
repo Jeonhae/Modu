@@ -10,7 +10,7 @@ import type { Book, LibraryViewMode } from "../src/core/types";
 
 vi.mock("../src/ui", () => ({
     ContextMenu: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-    TheoremBookCover: () => <span>Cover</span>,
+    ModuBookCover: () => <span>Cover</span>,
     HighlightMatch: ({ text }: { text: string }) => <span>{text}</span>,
 }));
 let host: HTMLDivElement;

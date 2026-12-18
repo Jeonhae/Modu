@@ -34,8 +34,8 @@ export function deduplicateFeedTitle(title: string): string {
     return trimmed;
 }
 
-const FEEDS_SELECTED_FEED_STORAGE_KEY = "theorem-feeds:selected-feed-id";
-const FEEDS_MOBILE_LIST_STORAGE_KEY = "theorem-feeds:show-mobile-list";
+const FEEDS_SELECTED_FEED_STORAGE_KEY = "modu-feeds:selected-feed-id";
+const FEEDS_MOBILE_LIST_STORAGE_KEY = "modu-feeds:show-mobile-list";
 
 function formatArticleDate(date: Date | string | undefined): string {
     if (!date) return "";

@@ -2,7 +2,7 @@ import { memo } from "react";
 import { Check, Download, ExternalLink, Loader2 } from "lucide-react";
 import { cn } from "../../../core/lib/utils";
 import type { OpdsEntry } from "../../../core/types";
-import { TheoremBookCover } from "../../../ui";
+import { ModuBookCover } from "../../../ui";
 import { entryAction, entryAuthor } from "../opds/opds-ui-utils";
 
 export interface CatalogBookCardProps {
@@ -19,7 +19,7 @@ export interface CatalogBookCardProps {
  *
  * Shared by Discover and the catalog browser so every grid of books reads as one app, and
  * `memo` because the browser's virtualized grid mounts and discards these by the thousand.
- * Going through `TheoremBookCover` means an entry with no cover, or a cover URL that 404s (common
+ * Going through `ModuBookCover` means an entry with no cover, or a cover URL that 404s (common
  * on public OPDS servers), gets the drawn clothbound fallback instead of a broken image.
  *
  * The title block uses explicit leading rather than inherited: the grid computes row height from
@@ -48,7 +48,7 @@ export const CatalogBookCard = memo(function CatalogBookCard({
             className={cn("group flex w-full cursor-pointer select-none flex-col text-left", className)}
         >
             <div className="relative aspect-[2/3] w-full overflow-hidden border border-[var(--color-border)] transition-[transform,box-shadow] duration-300 ease-out group-hover:-translate-y-1">
-                <TheoremBookCover title={entry.title} author={author || undefined} coverUrl={coverSrc} />
+                <ModuBookCover title={entry.title} author={author || undefined} coverUrl={coverSrc} />
 
                 {(inLibrary || canGet || action.kind === "website") && (
                     <button

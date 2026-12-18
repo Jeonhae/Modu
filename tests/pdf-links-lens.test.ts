@@ -226,7 +226,7 @@ describe("selectLensRegion", () => {
     });
 });
 
-describe("Theorem Lens on a real hyperref paper", () => {
+describe("Modu Lens on a real hyperref paper", () => {
     async function withFixture<T>(fn: (doc: import("pdfjs-dist").PDFDocumentProxy) => Promise<T>): Promise<T> {
         const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
         const data = new Uint8Array(readFileSync(new URL("./fixtures/pdf/links-paper.pdf", import.meta.url)));
@@ -243,7 +243,7 @@ describe("Theorem Lens on a real hyperref paper", () => {
             const links = extractPdfLinks(await (await doc.getPage(1)).getAnnotations() as never);
             expect(links.filter((l) => l.kind === "internal")).toHaveLength(7);
             expect(links.filter((l) => l.kind === "external")).toEqual([
-                expect.objectContaining({ url: "https://example.org/theorem" }),
+                expect.objectContaining({ url: "https://example.org/modu" }),
             ]);
         });
     });

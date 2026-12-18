@@ -12,9 +12,9 @@
     border: 3px solid var(--color-border, #334155);
     border-top-color: var(--color-accent, #c6f135);
     border-radius: 0;
-    animation: theorem-loader-spin 0.8s linear infinite !important;
+    animation: modu-loader-spin 0.8s linear infinite !important;
 }
-@keyframes theorem-loader-spin {
+@keyframes modu-loader-spin {
     to { transform: translate(-50%, -50%) rotate(360deg); }
 }
 

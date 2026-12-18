@@ -56,6 +56,6 @@ describe("workbench view state", () => {
     });
 
     it("uses the expected session key", () => {
-        expect(WORKBENCH_VIEW_STATE_KEY).toBe("theorem-workbench:view-state");
+        expect(WORKBENCH_VIEW_STATE_KEY).toBe("modu-workbench:view-state");
     });
 });

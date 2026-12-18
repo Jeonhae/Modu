@@ -8,10 +8,10 @@ const SEARCH_PREFIX = 'foliate-search:'
 export class Overlayer {
     #svg = createSVGElement('svg')
     #map = new Map()
-    // Theorem: the live text selection, drawn from text-only rects so it hugs
+    // Modu: the live text selection, drawn from text-only rects so it hugs
     // the glyphs like PDF selection. Kept out of #map so hitTest ignores it.
     #selection = null
-    // Theorem: freehand ink lives in its own group, outside #map so range
+    // Modu: freehand ink lives in its own group, outside #map so range
     // hit-testing and annotation redraws never see or remove it.
     #inkElements = new Map()
     #inkGroup = createSVGElement('g')
@@ -50,7 +50,7 @@ export class Overlayer {
             else this.#svg.append(element)
         } else this.#svg.insertBefore(element, this.#inkGroup)
     }
-    // Theorem: dedicated freehand-ink layer. Points are stored so redrawInk can
+    // Modu: dedicated freehand-ink layer. Points are stored so redrawInk can
     // re-render the same stroke, and an optional resolver can recompute points
     // for a new layout or return null/undefined to drop the stroke.
     addInk(key, points, color = 'currentColor', width = 2) {

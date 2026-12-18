@@ -124,8 +124,8 @@ export function applyRemote(fn: () => void): void {
 /** Opens Settings → Devices at the Device Sync section. */
 export function openDeviceSyncSettings(): void {
     try {
-        window.sessionStorage.setItem("theorem-settings:active-tab", "integrations");
-        window.sessionStorage.setItem("theorem-settings:focus-section", "device-sync");
+        window.sessionStorage.setItem("modu-settings:active-tab", "integrations");
+        window.sessionStorage.setItem("modu-settings:focus-section", "device-sync");
     } catch {
         // Settings opens on its last tab.
     }
@@ -140,7 +140,7 @@ export function reportConflicts(count: number): void {
     if (count <= 0) return;
     syncRuntime.conflictsFound += count;
     syncRuntime.conflictsToAnnounce += count;
-    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("theorem:sync-conflicts"));
+    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("modu:sync-conflicts"));
     if (syncRuntime.conflictToastTimer) clearTimeout(syncRuntime.conflictToastTimer);
     syncRuntime.conflictToastTimer = setTimeout(() => {
         syncRuntime.conflictToastTimer = null;

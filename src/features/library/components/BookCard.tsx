@@ -11,7 +11,7 @@ import { useLibraryStore, useUIStore } from "../../../core/store";
 import type { Book, Collection, LibraryViewMode } from "../../../core/types";
 import { LIBRARY_LIST_ROW_HEIGHT } from "../row-height";
 import { attachAudiobookToBook } from "../audiobook-attach";
-import { ContextMenu, TheoremBookCover, HighlightMatch } from "../../../ui";
+import { ContextMenu, ModuBookCover, HighlightMatch } from "../../../ui";
 import type { ContextMenuItem } from "../../../ui";
 
 /** Empty shelf array shared across unshelved books so selectors stay stable. */
@@ -331,7 +331,7 @@ export const BookCard = memo(function BookCard({
                             "transition-colors duration-300 group-hover:-translate-y-1 cursor-pointer"
                         )}
                     >
-                        <TheoremBookCover
+                        <ModuBookCover
                             title={book.title}
                             author={book.author}
                             coverUrl={book.coverPath}
@@ -423,7 +423,7 @@ export const BookCard = memo(function BookCard({
                             ? "border-[var(--color-accent)] ring-1 ring-[var(--color-accent)]"
                             : "border-[var(--color-border)]"
                     )}>
-                        <TheoremBookCover
+                        <ModuBookCover
                             title={book.title}
                             author={book.author}
                             coverUrl={book.coverPath}
@@ -571,7 +571,7 @@ export const BookCard = memo(function BookCard({
             >
                 {resumeIndicator}
                 {isSelecting && <span className="absolute top-1 left-1 z-20">{selectionIndicator}</span>}
-                <TheoremBookCover
+                <ModuBookCover
                     title={book.title}
                     author={book.author}
                     coverUrl={book.coverPath}

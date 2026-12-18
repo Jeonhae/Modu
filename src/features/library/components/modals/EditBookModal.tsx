@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Modal, ModalHeader, ModalBody, ModalFooter, TheoremBookCover } from "../../../../ui";
+import { Modal, ModalHeader, ModalBody, ModalFooter, ModuBookCover } from "../../../../ui";
 import { downloadCoverImage } from "../../../../core/lib/cover-download";
 import { applyBookEdits } from "../../../../core/lib/book-edit";
 import { cn } from "../../../../core/lib/utils";
@@ -182,7 +182,7 @@ export function EditBookModal({ isOpen, book, onClose }: EditBookModalProps) {
 
                     <div className="flex items-start gap-4 mb-5">
                         <div className="w-20 h-28 shrink-0 overflow-hidden">
-                            <TheoremBookCover
+                            <ModuBookCover
                                 title={title || book?.title || "Untitled"}
                                 author={author || book?.author || "Unknown Author"}
                                 coverUrl={coverPreview}
