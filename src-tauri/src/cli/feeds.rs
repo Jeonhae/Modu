@@ -547,19 +547,7 @@ fn feeds_export(output: &Output, ctx: &Ctx, out: Option<PathBuf>) -> i32 {
         Err(e) => return output.error(&e),
     };
 
-    let mut xml = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<opml version=\"2.0\">\n  <head>\n    <title>Modu Feeds</title>\n  </head>\n  <body>\n");
-    for f in &feeds {
-        let title_esc = xml_escape(&f.title);
-        let url_esc = xml_escape(&f.url);
-        let site_attr = match f.site_url.as_deref() {
-            Some(site) => format!(" htmlUrl=\"{}\"", xml_escape(site)),
-            None => String::new(),
-        };
-        xml.push_str(&format!(
-            "    <outline text=\"{title_esc}\" title=\"{title_esc}\" type=\"rss\" xmlUrl=\"{url_esc}\"{site_attr} />\n"
-        ));
-    }
-    xml.push_str("  </body>\n</opml>\n");
+    let xml = opml_document(&feeds);
 
     match out {
         Some(path) => {
@@ -593,10 +581,72 @@ fn feeds_export(output: &Output, ctx: &Ctx, out: Option<PathBuf>) -> i32 {
     }
 }
 
+fn opml_document(feeds: &[crate::database::RssFeedDto]) -> String {
+    let mut xml = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<opml version=\"2.0\">\n  <head>\n    <title>Modu Feeds</title>\n  </head>\n  <body>\n");
+    for f in feeds {
+        let title_esc = xml_escape(&f.title);
+        let url_esc = xml_escape(&f.url);
+        let site_attr = match f.site_url.as_deref() {
+            Some(site) => format!(" htmlUrl=\"{}\"", xml_escape(site)),
+            None => String::new(),
+        };
+        xml.push_str(&format!(
+            "    <outline text=\"{title_esc}\" title=\"{title_esc}\" type=\"rss\" xmlUrl=\"{url_esc}\"{site_attr} />\n"
+        ));
+    }
+    xml.push_str("  </body>\n</opml>\n");
+    xml
+}
+
 fn xml_escape(val: &str) -> String {
     val.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&apos;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn feed(title: &str, url: &str, site_url: Option<&str>) -> crate::database::RssFeedDto {
+        crate::database::RssFeedDto {
+            id: "f1".into(),
+            title: title.into(),
+            url: url.into(),
+            site_url: site_url.map(Into::into),
+            description: None,
+            icon_url: None,
+            last_fetched: None,
+            added_at: None,
+            error_message: None,
+            unread_count: 0,
+        }
+    }
+
+    #[test]
+    fn opml_export_titles_the_document_modu_feeds() {
+        let xml = opml_document(&[
+            feed(
+                "Example & Feed",
+                "https://example.com/feed.xml",
+                Some("https://example.com"),
+            ),
+            feed("Second", "https://example.org/rss", None),
+        ]);
+        assert!(xml.contains("<title>Modu Feeds</title>"));
+        assert!(!xml.contains("Theorem"));
+        assert!(xml.contains("text=\"Example &amp; Feed\""));
+        assert!(
+            xml.contains("xmlUrl=\"https://example.com/feed.xml\" htmlUrl=\"https://example.com\"")
+        );
+    }
+
+    #[test]
+    fn empty_opml_export_still_has_the_modu_title() {
+        let xml = opml_document(&[]);
+        assert!(xml.contains("<title>Modu Feeds</title>"));
+        assert!(xml.contains("<body>\n  </body>"));
+    }
 }

@@ -160,4 +160,9 @@ mod tests {
         assert!(!name.trim().is_empty());
         assert!(name.chars().count() <= theorem_sync_core::sync_protocol::MAX_DEVICE_NAME_CHARS);
     }
+
+    #[test]
+    fn fallback_device_name_is_modu_device() {
+        assert_eq!(FALLBACK_NAME, "Modu Device");
+    }
 }

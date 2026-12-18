@@ -381,7 +381,12 @@ mod tests {
 
     #[test]
     fn theorem_user_agent_names_the_running_version() {
-        assert!(THEOREM_USER_AGENT.starts_with(&format!("Modu/{} ", env!("CARGO_PKG_VERSION"))));
+        let expected = format!(
+            "Modu/{} (+https://github.com/Jeonhae/Modu)",
+            env!("CARGO_PKG_VERSION")
+        );
+        assert_eq!(THEOREM_USER_AGENT, expected);
+        assert!(!THEOREM_USER_AGENT.contains("theorem.fundaments.work"));
     }
 
     #[tokio::test]

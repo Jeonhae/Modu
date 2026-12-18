@@ -68,7 +68,7 @@ to four decimals). The reader UI/effective settings range is 100-200% paged and 
 `will-change`, and reflow CSS/inline root font-size uses only base `fontSize`.
 Generated reflow CSS never emits `--reader-zoom`; only fixed-layout CSS keeps
 `calc(fontSize * var(--reader-zoom, 1))` and the fixed-layout `zoom` attribute. `Reader.tsx`
-resolves effective settings (article forced scroll, mobile single-column, flow-clamped Zoom) and
+resolves effective settings (article forced scroll, mobile single-column (inherited upstream/out-of-scope), flow-clamped Zoom) and
 passes them through `updateReaderSettings(updates, effectiveSettings)` so `applyReaderStyles` /
 `handleExternalStyleChange` never apply raw persisted flow/layout before the effective overrides;
 the store still persists the raw settings. `handleExternalStyleChange()` compares the base style
@@ -175,7 +175,7 @@ PDF.js is loaded on demand when the first PDF opens (only the reader chunk is pr
 3. **Pure Arithmetic Page Layout**: Continuous page layout is computed analytically without querying DOM node offsets (`offsetTop`/`offsetHeight`), eliminating forced synchronous layout thrashing on documents with hundreds of pages.
 4. **On-Demand Page Streaming**: `disableAutoFetch: true` and `disableStream: true` ensure the worker only fetches byte ranges for visible pages.
 5. **GPU Canvas Backing Store Reclamation**: When a page leaves the viewport window, `freeCanvas` zeroes canvas dimensions (`width = 0; height = 0`), immediately freeing GPU framebuffer memory in Skia/Direct2D/Metal.
-6. **Bounded Offscreen Page Cache**: rendered pages kept for instant scroll-back are capped at 4 pages / 12M canvas pixels (~48 MB) on desktop and 3 pages / 8M pixels (~32 MB) on Android; the cache is cleared on unmount.
+6. **Bounded Offscreen Page Cache**: rendered pages kept for instant scroll-back are capped at 4 pages / 12M canvas pixels (~48 MB) on desktop and 3 pages / 8M pixels (~32 MB) on Android (inherited upstream/out-of-scope); the cache is cleared on unmount.
 7. **Operator List Garbage Collection**: `page.cleanup()` is invoked on non-visible page proxies to release deserialized vector operators and image bitmaps.
 8. **Presentation Modes**:
    - **Continuous (`scroll`)**: Virtualized DOM window with automatic layout measurement and smooth anchor restoration.
@@ -202,7 +202,7 @@ Annotations are persisted both per-book in the `book_annotations` SQLite table a
 
 ### Unified panel and controller
 
-The top-bar **Pen** button is icon-only (`aria-label="Pen"`) and opens `ReaderAnnotationPanel` through `useReaderAnnotationController`. The controller owns `panelOpen`, one `activeTool` (`none | pen | eraser | highlight | text`) and the derived `drawingMode` (`pen` or `eraser`). Only Pen/Eraser enter drawing mode; PDF Highlight/Text keep their selection/click behavior. Ink colour (default blue) and width level (default medium, 1.5/3/5 CSS px at scale 1) persist as `readerSettings.inkColor` / `readerSettings.inkWidth`. The panel exposes Pen, Eraser, six colours, three widths, Undo, Redo and Done; PDFs additionally show Highlight and Text. Pen and PDF Text notes use the persisted ink colour; Highlight keeps its own colour; the width buttons apply to Pen/Eraser and are disabled for Highlight/Text. While the annotation panel is open, the top bar and panel stay pinned visible instead of auto-hiding. Escape, Android back and Done close the annotation controls first; opening another reader panel or entering immersion, speed-read or PDF presentation mode exits drawing mode. Session history (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`, `Ctrl+Y`, ignored inside editable fields) covers drawn, erased and panel-deleted ink until the book or document changes.
+The top-bar **Pen** button is icon-only (`aria-label="Pen"`) and opens `ReaderAnnotationPanel` through `useReaderAnnotationController`. The controller owns `panelOpen`, one `activeTool` (`none | pen | eraser | highlight | text`) and the derived `drawingMode` (`pen` or `eraser`). Only Pen/Eraser enter drawing mode; PDF Highlight/Text keep their selection/click behavior. Ink colour (default blue) and width level (default medium, 1.5/3/5 CSS px at scale 1) persist as `readerSettings.inkColor` / `readerSettings.inkWidth`. The panel exposes Pen, Eraser, six colours, three widths, Undo, Redo and Done; PDFs additionally show Highlight and Text. Pen and PDF Text notes use the persisted ink colour; Highlight keeps its own colour; the width buttons apply to Pen/Eraser and are disabled for Highlight/Text. While the annotation panel is open, the top bar and panel stay pinned visible instead of auto-hiding. Escape, Android back (inherited upstream/out-of-scope) and Done close the annotation controls first; opening another reader panel or entering immersion, speed-read or PDF presentation mode exits drawing mode. Session history (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`, `Ctrl+Y`, ignored inside editable fields) covers drawn, erased and panel-deleted ink until the book or document changes.
 
 ### Reflow anchors, rendering and coordinate space
 
@@ -262,29 +262,31 @@ The ink overlay layer is implemented in the tracked `src/features/reader/foliate
 
 ## TTS / Immersion Reading
 
-Platform-specific TTS commands in Rust:
-- **Linux**: `spd-say` (speech-dispatcher, fed over stdin to avoid `argv` length limits)
-- **macOS**: `say` command
+Platform-specific TTS commands in Rust (Modu currently ships for Windows only; the non-Windows notes below are inherited upstream/out-of-scope behavior):
+- **Linux** (inherited upstream/out-of-scope): `spd-say` (speech-dispatcher, fed over stdin to avoid `argv` length limits)
+- **macOS** (inherited upstream/out-of-scope): `say` command
 - **Windows**: PowerShell `System.Speech`
-- **Android**: Native TTS plugin (`tauri-plugin-android-tts-audio`)
+- **Android** (inherited upstream/out-of-scope): Native TTS plugin (`tauri-plugin-android-tts-audio`)
 
-The frontend (`ImmersionPlayer.ts`) coordinates platform TTS, desktop Supertonic 3 neural voice playback (`audio_player.rs` with `rodio` and WSOLA time-stretching), EPUB 3 Media Overlays (SMIL), and companion audiobook tracks (`.m4b`/`.mp3`/`.opus`, with GStreamer on Linux and Rust `opus_audiobook` fallback when WebView lacks Ogg Opus support).
+The frontend (`ImmersionPlayer.ts`) coordinates platform TTS, desktop Supertonic 3 neural voice playback (`audio_player.rs` with `rodio` and WSOLA time-stretching), EPUB 3 Media Overlays (SMIL), and companion audiobook tracks (`.m4b`/`.mp3`/`.opus`, with GStreamer on Linux (inherited upstream/out-of-scope) and Rust `opus_audiobook` fallback when WebView lacks Ogg Opus support).
 
 ## Speed Reader (`SpeedReader`)
 
 RSVP rapid-serial-visual-reading overlay with optimal-recognition-point highlighting, adjustable WPM, and auto-advance across sections.
 
-## Reflow geometric zoom engine spike (Chromium/Edge browser-mode, 2026-12-16)
+## Reflow geometric zoom engine spike (Chromium/Edge browser-mode, 2026-12-16) — historical evidence
 
-> **Task 0 real-WebView acceptance is NOT complete.** The Windows Tauri WebView2
-> shell spike was not launched and the Linux WebKitGTK spike was not run. Both
-> remain release-blocking follow-ups before locking runtime patches and before
-> release (see "Unverified platform matrix" below). This section records only a
-> Microsoft Edge 138 headless browser-mode probe (same Chromium/Blink build as the
-> installed WebView2 Runtime 138.0.3351.95) and same-engine synthetic CSS probes;
-> it does not claim WebView2, WebKitGTK, or Android were tested.
+> **Historical record, not current Modu acceptance status.** This section records a
+> dated Microsoft Edge 138 headless browser-mode probe (same Chromium/Blink build as
+> the installed WebView2 Runtime 138.0.3351.95) and same-engine synthetic CSS probes
+> from 2026-12-16. At the time of that spike, the Windows Tauri/WebView2 shell was not
+> launched and the Linux WebKitGTK spike was not run; the "Task 0" status notes below
+> describe that historical spike only, not whether Modu currently ships or is
+> accepted on Windows. Modu currently ships for Windows only; Linux, macOS and
+> Android notes are inherited upstream/out-of-scope behavior. This section does not
+> claim WebView2, WebKitGTK, or Android were tested in the spike.
 
-This records the Task 0 engine probe for the geometric Layout Zoom design. The
+This records the historical Task 0 engine probe for the geometric Layout Zoom design. The
 geometry is the contract the paginator, overlays, input, and ink code must obey; the
 platform baseline values live in `docs/testing-e2e.md`, including the exact
 fixture/Edge/CDP reproduction recipe.
@@ -303,17 +305,17 @@ paragraphs/chapter, marker paragraph, image figure; exact fixture recipe in
 loaded iframe was not reparented. CSS scroll/gutter/transform probes ran in the same
 engine on synthetic DOM.
 
-### Unverified platform matrix (Task 0 acceptance gaps)
+### Unverified platform matrix (Task 0 acceptance gaps at 2026-12-16 spike time)
 
 | Target | Status in this spike |
 |---|---|
-| Windows Tauri WebView2 shell | **NOT completed / release-blocking follow-up** — Tauri app not launched; only Edge 138 browser-mode (same Chromium build) and synthetic probes ran |
-| Linux WebKitGTK spike / E2E host | **NOT completed / release-blocking follow-up** — not run on this Windows host; requires the Linux WebKitGTK/WebDriver host |
-| Android hardware/emulator | **NOT run / pre-release gate** — unavailable here; Pen/Eraser two-finger cancel, touch-action, scrollbar width, and long-chapter performance must be checked on device |
-| Touch/pen hardware | Not tested; only CDP synthetic mouse/pen/touch events in headless Chromium |
+| Windows Tauri WebView2 shell | **Not completed in this spike** — Tauri app not launched during the 2026-12-16 browser-mode probe; only Edge 138 browser-mode (same Chromium build) and synthetic probes ran |
+| Linux WebKitGTK spike / E2E host (inherited upstream/out-of-scope) | **Not completed in this spike** — not run on this Windows host; requires the Linux WebKitGTK/WebDriver host |
+| Android hardware/emulator (inherited upstream/out-of-scope) | **Not run in this spike** — unavailable here; Pen/Eraser two-finger cancel, touch-action, scrollbar width, and long-chapter performance must be checked on device |
+| Touch/pen hardware | Not tested in this spike; only CDP synthetic mouse/pen/touch events in headless Chromium |
 | Footnote popover interaction | Not exercised; shared mixed-space path confirmed by code inspection only |
 | In-flight transform/animation crispness | Not measured; screenshots were settled-scale only |
-| Real scrollbar width/gutter in WebView2/WebKitGTK | Not measured; headless Edge reported 10px thin scrollbars and behavior may differ |
+| Real scrollbar width/gutter in WebView2/WebKitGTK (WebKitGTK inherited upstream/out-of-scope) | Not measured; headless Edge reported 10px thin scrollbars and behavior may differ |
 
 ### Two spaces and engine-reported coordinates (verified in Chromium)
 
@@ -426,7 +428,7 @@ inspection; footnote popover interaction was not exercised in this probe.
   100%, 125%, 150%, 175%, and 200% (captured after 550 ms settled, 1× DPR, inspected
   visually) stayed sharp at every scale; no visible 1× raster upscaling blur was seen in
   settled Edge/Chromium render. This does not cover in-flight animation frames or
-  WebKitGTK/Android rasterization.
+  WebKitGTK/Android rasterization (inherited upstream/out-of-scope).
 - **Scroll extents:** a CSS-transformed child contributes its transformed border box to
   an ancestor's scrollable overflow; `scrollWidth`/`scrollHeight` are integer
   ceil-rounded (`1985.71875 → 1986`, `808.75 → 809`, `970.5 → 971`; exact `3000`
@@ -446,7 +448,7 @@ inspection; footnote popover interaction was not exercised in this probe.
   box is `clientWidth` (`390px`); setting `#scaleStage.style.width` to the rect width
   would create a 10 px horizontal overflow at 100% in scrolled mode. Use
   `clientWidth`/`clientHeight` (or subtract the gutter) for logical scrolled bounds
-  and check WebKitGTK's scrollbar width.
+  and check WebKitGTK's scrollbar width (inherited upstream/out-of-scope).
 - **Paged edges:** `#container` uses `overflow: clip`; assigning `scrollTop = 500` was
   inert (`scrollTop 0`) while `scrollHeight` still reported `2000`, so Paged panning
   needs the explicit pan layer and controls. Layered composition matched exactly:
@@ -487,7 +489,7 @@ inspection; footnote popover interaction was not exercised in this probe.
 - **Double-spread:** the 1404×801 Paged layout is a double-spread page: document
   `column-width` was `596px`, document width `1333.81px` (two columns per page), and
   `viewSize 6669.0625 = 5 × size` for `pages 5`. `max-column-count-portrait` stays 1
-  for portrait/mobile single-column. The stage must treat a spread as one page/pan
+  for portrait/mobile single-column (inherited upstream/out-of-scope). The stage must treat a spread as one page/pan
   unit; scaling it must not change the column count.
 
 ### Empty, zero-size, and failed-section outliers (pre-patch baseline)
@@ -532,11 +534,10 @@ current handler and the primary finger's stroke was still committed (overlay pat
 count increased and the Ink tab count rose by one). The design's "second finger
 cancels unfinished gesture with no committed ink" therefore needs explicit
 controller logic; do not rely on WebView-emitted `pointercancel`. Chromium/Android
-WebView and WebKitGTK can differ in `pointercancel`/gesture heuristics around iframe
-`touch-action: none`, and Android hardware/emulator pen/touch verification remains a
-pre-release gate.
+WebView and WebKitGTK (inherited upstream/out-of-scope) can differ in `pointercancel`/gesture heuristics around iframe
+`touch-action: none`, and Android hardware/emulator pen/touch verification (inherited upstream/out-of-scope) remains outside this Windows Modu spike.
 
-### Concrete changes needed before committing runtime patches
+### Concrete changes identified by the spike before committing runtime patches
 
 1. Build the static scale/pan stage in the paginator shadow DOM from construction;
    never reparent a loaded iframe. Update `#createView()` in
@@ -564,4 +565,4 @@ pre-release gate.
 5. Add explicit second-pointer cancellation (no committed ink) to the shared gesture
    controller and suppress double-tap for Pen/Eraser; do not depend on browser
    `pointercancel`. Verify the same two-finger/pen/touch trace on WebKitGTK and Android
-   before release; those platforms and the Tauri WebView2 host were not measured here.
+   (inherited upstream/out-of-scope); those platforms and the Tauri WebView2 host were not measured in this 2026-12-16 spike.

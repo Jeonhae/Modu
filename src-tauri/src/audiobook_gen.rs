@@ -980,6 +980,8 @@ pub mod engine {
             let tags = opus_tags_packet();
             assert_eq!(&tags[..8], b"OpusTags");
             let vendor_len = u32::from_le_bytes(tags[8..12].try_into().unwrap()) as usize;
+            let vendor = std::str::from_utf8(&tags[12..12 + vendor_len]).unwrap();
+            assert_eq!(vendor, "Modu");
             assert_eq!(&tags[12..12 + vendor_len], OPUS_VENDOR.as_bytes());
             // The comment count must follow the vendor string, and the packet must end there.
             assert_eq!(tags.len(), 12 + vendor_len + 4);

@@ -31,6 +31,7 @@ import { HELP_ACTION_CLASS } from "./help-action-styles";
 import { BackupSection } from "./BackupSection";
 import { LibraryFoldersSection } from "./LibraryFoldersSection";
 import { openExternalUrl } from "../../core/lib/open-external-url";
+import { ModuLogo } from "../../shell/ModuLogo";
 import {
     Database,
     RotateCcw,
@@ -66,17 +67,24 @@ interface SectionProps {
     title: string;
     description?: React.ReactNode;
     icon: React.ReactNode;
+    visibleIcon?: boolean;
     children: React.ReactNode;
 }
 
-function Section({ title, description, icon, children }: SectionProps) {
+function Section({ title, description, icon, visibleIcon = false, children }: SectionProps) {
     return (
         <section className="bg-[var(--color-surface)]">
             <div className="border-b border-[var(--color-border-subtle)] px-5 py-3">
-                {icon && <span className="sr-only">{icon}</span>}
-                <h2 className="font-sans text-[12px] text-[color:var(--color-text-primary)]">
-                    {title}
-                </h2>
+                <div className="flex items-center gap-2">
+                    {icon && (
+                        visibleIcon
+                            ? <span className="shrink-0">{icon}</span>
+                            : <span className="sr-only">{icon}</span>
+                    )}
+                    <h2 className="font-sans text-[12px] text-[color:var(--color-text-primary)]">
+                        {title}
+                    </h2>
+                </div>
                 {description && (
                     <p className="mt-1 font-sans text-[11px] text-[color:var(--color-text-secondary)]">
                         {description}
@@ -1343,9 +1351,10 @@ export const SettingsPage = memo(function SettingsPage() {
 
             {(activeTab === "about" || visitedTabs.has("about")) && <div className={activeTab === "about" ? "space-y-8" : "hidden"}>
                     <Section
-                        title="Modu"
+                        title="Modu · 墨读"
                         description="Local-first reader for PDFs, EPUBs, and RSS"
-                        icon={<BookOpen className="w-5 h-5" />}
+                        icon={<ModuLogo size={20} alt="" />}
+                        visibleIcon
                     >
                         <div className="space-y-4">
                             <div className="grid gap-2">
