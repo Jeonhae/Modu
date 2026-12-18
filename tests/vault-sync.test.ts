@@ -211,7 +211,7 @@ describe("Vault Sync — Obsidian Book Highlights & Notes", () => {
         const md = buildBookPageMarkdown(mockSource, mockAnnotations, "2026-09-11T12:00:00.000Z");
         expect(md).not.toContain("<mark");
         expect(md).not.toContain("</mark>");
-        expect(md).not.toContain("theorem://");
+        expect(md).not.toContain("modu://");
     });
 
     it("formats quotes with logseq outline preset", () => {

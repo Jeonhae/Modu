@@ -21,7 +21,7 @@ use std::time::Duration;
 /// (article pages, feeds, dictionary downloads).
 pub(crate) const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36";
 
-/// Theorem's own user agent, for services that should know who is asking
+/// Modu's own user agent, for services that should know who is asking
 /// (catalogs, feeds, the dictionary API, model downloads).
 pub(crate) const MODU_USER_AGENT: &str = concat!(
     "Modu/",
@@ -277,7 +277,7 @@ fn remember<C>(
     .map_err(Clone::clone)
 }
 
-/// Short requests: catalogs, feeds, articles, definitions. Theorem's user
+/// Short requests: catalogs, feeds, articles, definitions. Modu's user
 /// agent and no cookies. There is no whole-request deadline on the client:
 /// every request sets its own (`RequestBuilder::timeout`), because a feed and
 /// a streamed book download need very different ones.
@@ -380,17 +380,17 @@ mod tests {
     }
 
     #[test]
-    fn theorem_user_agent_names_the_running_version() {
+    fn modu_user_agent_names_the_running_version() {
         let expected = format!(
             "Modu/{} (+https://github.com/Jeonhae/Modu)",
             env!("CARGO_PKG_VERSION")
         );
         assert_eq!(MODU_USER_AGENT, expected);
-        assert!(!MODU_USER_AGENT.contains("theorem.fundaments.work"));
+        assert!(!MODU_USER_AGENT.contains("fundaments.work"));
     }
 
     #[tokio::test]
-    async fn the_shared_client_sends_theorem_user_agent_unless_a_request_overrides_it() {
+    async fn the_shared_client_sends_modu_user_agent_unless_a_request_overrides_it() {
         let (url, server) = echo_user_agent_once();
         let response = client().unwrap().get(&url).send().await.unwrap();
         assert!(response.status().is_success());

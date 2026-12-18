@@ -383,7 +383,7 @@ fn native_job_moves_only_sources_explicitly_owned_by_the_materializer() {
     for move_source in [false, true] {
         let source = tempfile::tempdir().unwrap();
         let cache = tempfile::tempdir().unwrap();
-        let folder = source.path().join("theorem_import");
+        let folder = source.path().join("modu_import");
         std::fs::create_dir_all(&folder).unwrap();
         let path = folder.join("book.epub");
         std::fs::write(&path, &bytes).unwrap();

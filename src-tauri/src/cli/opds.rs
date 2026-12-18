@@ -1,4 +1,4 @@
-//! `theorem opds`: browse and download from catalogs.
+//! `modu opds`: browse and download from catalogs.
 
 use super::*;
 

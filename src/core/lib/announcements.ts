@@ -1,5 +1,5 @@
 /**
- * Remote Announcement Engine for Theorem.
+ * Remote Announcement Engine for Modu.
  *
  * Implements client-side fetching, schema validation, active announcement selection,
  * local caching (24h TTL), dismiss tracking, and zero-HTML text linkification.

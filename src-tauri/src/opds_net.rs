@@ -91,7 +91,7 @@ impl std::fmt::Display for OpdsError {
     }
 }
 
-/// The app's shared client (`http::client`: Theorem's user agent, 10 s to
+/// The app's shared client (`http::client`: Modu's user agent, 10 s to
 /// connect, every request sets its own deadline). A client that cannot be
 /// built is reported as a network error instead of panicking.
 fn client() -> Result<&'static Client, OpdsError> {

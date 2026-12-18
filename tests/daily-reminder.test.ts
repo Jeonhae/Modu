@@ -1,6 +1,6 @@
 /**
  * On phones the daily reminder is kept by Android (ReadingReminder.kt), so it fires with
- * Theorem closed. The app's part is to work out what Android should do (on or off, time, text,
+ * Modu closed. The app's part is to work out what Android should do (on or off, time, text,
  * which day to skip) and send it; these tests cover that part.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

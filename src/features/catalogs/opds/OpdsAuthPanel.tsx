@@ -7,7 +7,7 @@ const BASIC = "http://opds-spec.org/auth/basic";
 
 /**
  * Asks for a login when a catalog answers 401. Understands the server's own wording when it sent
- * an OPDS Authentication Document, and says plainly when it only offers a method Theorem lacks.
+ * an OPDS Authentication Document, and says plainly when it only offers a method Modu lacks.
  */
 export function OpdsAuthPanel({
     catalogTitle,

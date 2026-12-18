@@ -52,7 +52,7 @@ mod tests {
         let long = format!("a.b.{}", "c".repeat(255));
         for id in [
             "",
-            "theorem",
+            "modu",
             "a.b",
             "a..b",
             ".a.b.c",

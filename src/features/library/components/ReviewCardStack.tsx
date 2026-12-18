@@ -317,7 +317,7 @@ export function ReviewCardStack({
                 style={{ width: "100%", minHeight: "360px" }}
             >
                 {isFinished ? (
-                    /* Completion Card in Native Theorem Swiss Style */
+                    /* Completion Card in Native Modu Swiss Style */
                     <div
                         className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-8 sm:p-12 w-full min-h-[380px] flex flex-col items-center justify-center text-center"
                     >

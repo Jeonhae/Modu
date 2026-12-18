@@ -20,7 +20,7 @@ describe("announcements library", () => {
 
     describe("isSafeHttpUrl", () => {
         it("accepts valid https URLs", () => {
-            expect(isSafeHttpUrl("https://github.com/fundaments-work/theorem")).toBe(true);
+            expect(isSafeHttpUrl("https://github.com/Jeonhae/Modu")).toBe(true);
             expect(isSafeHttpUrl("https://example.com/path?query=1#hash")).toBe(true);
         });
 
@@ -137,10 +137,10 @@ describe("announcements library", () => {
         });
 
         it("parses bold tokens correctly", () => {
-            const nodes = renderInlineBold("Welcome to **Theorem 1.6.0** today!");
+            const nodes = renderInlineBold("Welcome to **Modu 1.6.0** today!");
             expect(nodes).toEqual([
                 { bold: false, value: "Welcome to " },
-                { bold: true, value: "Theorem 1.6.0" },
+                { bold: true, value: "Modu 1.6.0" },
                 { bold: false, value: " today!" },
             ]);
         });
@@ -175,7 +175,7 @@ describe("announcements library", () => {
                     {
                         id: "release-1.6.0",
                         severity: "info",
-                        title: "Theorem 1.6.0 Released",
+                        title: "Modu 1.6.0 Released",
                         body: "New features available at https://fundaments.work",
                         link: "https://fundaments.work",
                         linkLabel: "Read More",

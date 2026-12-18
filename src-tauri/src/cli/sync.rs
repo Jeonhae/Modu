@@ -1,4 +1,4 @@
-//! `theorem sync`: status, pairing and syncing through a headless app.
+//! `modu sync`: status, pairing and syncing through a headless app.
 
 use super::*;
 

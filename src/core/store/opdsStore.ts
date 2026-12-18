@@ -20,7 +20,7 @@ export interface OpdsState {
 const FORMER_PRESET_IDS = new Set(["project-gutenberg", "standard-ebooks"]);
 
 /** Keys of the client-side Discover storefront's cache, retired in 1.6.0. */
-const RETIRED_STORAGE_KEYS = ["theorem_discover_cache_v3", "theorem_discover_cache_v2", "theorem_discover_cache"];
+const RETIRED_STORAGE_KEYS = ["modu_discover_cache_v3", "modu_discover_cache_v2", "modu_discover_cache"];
 
 function withPresets(catalogs: unknown): OpdsCatalog[] {
     const list = Array.isArray(catalogs) ? (catalogs as OpdsCatalog[]) : [];

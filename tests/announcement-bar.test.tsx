@@ -151,10 +151,10 @@ describe("AnnouncementBar Component", () => {
         });
 
         it("renders bold segments and plain text segments", () => {
-            const container = render(<AnnouncementBody body="Hello **World** from Theorem" />);
+            const container = render(<AnnouncementBody body="Hello **World** from Modu" />);
             const strong = container.querySelector("strong");
             expect(strong?.textContent).toBe("World");
-            expect(container.textContent).toBe("Hello World from Theorem");
+            expect(container.textContent).toBe("Hello World from Modu");
         });
     });
 });

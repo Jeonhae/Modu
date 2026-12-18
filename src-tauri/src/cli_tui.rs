@@ -1,4 +1,4 @@
-//! Interactive terminal UI (`theorem tui`).
+//! Interactive terminal UI (`modu tui`).
 //!
 //! A clean, read-only terminal companion to the GUI: browse the library,
 //! read EPUB/MOBI chapters as plain text, and jump into the full GUI with

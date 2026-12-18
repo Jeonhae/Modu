@@ -1,4 +1,4 @@
-//! Block-aware HTML to plain text, for `theorem read` and the TUI reader.
+//! Block-aware HTML to plain text, for `modu read` and the TUI reader.
 //!
 //! Unlike `book_search::html_to_plain_text` (whose character offsets the
 //! app's in-book search depends on, and which must not change), this is made

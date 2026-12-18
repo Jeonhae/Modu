@@ -92,7 +92,7 @@ tempfile = "3"
 
 # Crypto provider for rustls (reqwest 0.13 is built with rustls-no-provider
 # for iroh and tauri; lib.rs installs ring as the process default so their TLS
-# doesn't panic, and http.rs builds Theorem's own clients on ring explicitly).
+# doesn't panic, and http.rs builds Modu's own clients on ring explicitly).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 # EPUB pre-parser: streaming XML (replaces regex) + percent-encoded path fallback

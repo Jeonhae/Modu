@@ -186,7 +186,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!(
-            "theorem-epub-entries-{tag}-{}-{nanos}.zip",
+            "modu-epub-entries-{tag}-{}-{nanos}.zip",
             std::process::id()
         ))
     }
@@ -242,7 +242,7 @@ mod tests {
 
     #[test]
     fn rejects_missing_and_corrupt_files() {
-        assert!(read_entry(Path::new("/nonexistent/theorem.epub"), "a").is_err());
+        assert!(read_entry(Path::new("/nonexistent/modu.epub"), "a").is_err());
         let path = temp_path("corrupt");
         std::fs::write(&path, b"not a zip at all").unwrap();
         assert!(read_entry(&path, "a").is_err());

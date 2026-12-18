@@ -1,5 +1,5 @@
 /**
- * Theorem Core WebAssembly / Native computational bridge.
+ * Modu Core WebAssembly / Native computational bridge.
  *
  * Provides shared pure-computation utilities:
  * - Markdown rendering via pulldown-cmark

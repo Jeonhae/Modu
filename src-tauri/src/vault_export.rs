@@ -677,9 +677,9 @@ pub fn export_vault_snapshot_impl(
         }
     }
 
-    // Remove notes Theorem wrote last time that no longer correspond to a
+    // Remove notes Modu wrote last time that no longer correspond to a
     // source (book renamed, last highlight deleted), but only if they are still
-    // byte-identical to what Theorem wrote: a note the user edited is kept.
+    // byte-identical to what Modu wrote: a note the user edited is kept.
     let manifest_path = modu_dir.join(EXPORT_MANIFEST_FILE_NAME);
     let previous = read_export_manifest(&manifest_path);
     let mut current: BTreeMap<String, String> = BTreeMap::new();

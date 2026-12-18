@@ -1,4 +1,4 @@
-//! `theorem shelf`.
+//! `modu shelf`.
 
 use super::*;
 

@@ -19,7 +19,7 @@ const MARGIN = 12;
 const GAP = 8;
 
 /**
- * Theorem Lens for PDF: just the destination, rendered as it appears on the
+ * Modu Lens for PDF: just the destination, rendered as it appears on the
  * page. No chrome: click/tap it to jump there, move away / Esc / click
  * outside to dismiss.
  */

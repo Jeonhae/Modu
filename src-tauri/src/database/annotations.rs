@@ -393,8 +393,8 @@ mod tests {
         // webview side (one JSON.parse per row before, one per payload now).
         if let Some(dir) = std::env::var_os("MODU_ANN_BENCH_DIR") {
             let dir = std::path::PathBuf::from(dir);
-            std::fs::write(dir.join("theorem-ann-old.json"), &old_wire).unwrap();
-            std::fs::write(dir.join("theorem-ann-new.json"), &new_wire).unwrap();
+            std::fs::write(dir.join("modu-ann-old.json"), &old_wire).unwrap();
+            std::fs::write(dir.join("modu-ann-new.json"), &new_wire).unwrap();
         }
         println!(
             "50k annotations: old Vec<String> {old_ms:.1} ms ({} bytes), new validated array {new_ms:.1} ms ({} bytes)",

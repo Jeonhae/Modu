@@ -141,9 +141,9 @@ mod tests {
     #[test]
     fn a_missing_library_is_reported_not_fatal() {
         assert!(!any_library_loads(&[]));
-        assert!(!any_library_loads(&[c"libtheorem-no-such-library.so.1"]));
+        assert!(!any_library_loads(&[c"libmodu-no-such-library.so.1"]));
         assert!(any_library_loads(&[
-            c"libtheorem-no-such-library.so.1",
+            c"libmodu-no-such-library.so.1",
             c"libc.so.6"
         ]));
     }

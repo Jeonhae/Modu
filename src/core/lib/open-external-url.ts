@@ -1,5 +1,5 @@
 /**
- * Unified external URL opener for Theorem.
+ * Unified external URL opener for Modu.
  *
  * Uses Tauri's `@tauri-apps/plugin-opener` on native desktop/mobile platforms,
  * falling back to `window.open` in standard browser environments or when

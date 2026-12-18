@@ -1,4 +1,4 @@
-//! `theorem library add|import`: ingesting files the way the app does.
+//! `modu library add|import`: ingesting files the way the app does.
 
 use super::*;
 

@@ -1,4 +1,4 @@
-//! `theorem highlights` and `theorem bookmarks`.
+//! `modu highlights` and `modu bookmarks`.
 
 use super::*;
 

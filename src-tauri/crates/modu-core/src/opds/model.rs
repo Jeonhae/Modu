@@ -105,7 +105,7 @@ pub struct Acquisition {
     pub href: String,
     pub kind: AcquisitionKind,
     pub mime: String,
-    /// File format Theorem can import (`epub`, `pdf`, `cbz`, `cbr`, `mobi`, `fb2`), if recognised.
+    /// File format Modu can import (`epub`, `pdf`, `cbz`, `cbr`, `mobi`, `fb2`), if recognised.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -117,7 +117,7 @@ pub struct Acquisition {
     /// Media types of the indirect acquisition chain (e.g. `text/html` -> `application/epub+zip`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub indirect: Vec<String>,
-    /// The file is protected by DRM Theorem cannot open.
+    /// The file is protected by DRM Modu cannot open.
     pub drm: bool,
     /// Direct, importable, DRM-free download.
     pub downloadable: bool,

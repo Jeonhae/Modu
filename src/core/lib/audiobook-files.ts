@@ -1,7 +1,7 @@
 import { isTauri } from "./env";
 
 /**
- * Removes an audiobook file Theorem generated itself (Save as Audiobook), so
+ * Removes an audiobook file Modu generated itself (Save as Audiobook), so
  * detaching or replacing it, or deleting the book, doesn't leak disk space.
  * The backend only deletes files inside its own `audiobooks` folder; a
  * recording the user attached from elsewhere is never touched.

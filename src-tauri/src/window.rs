@@ -32,7 +32,7 @@ pub(crate) async fn open_book_in_new_window(
 }
 
 /// Open a reader window for a book (shared by `open_book_in_new_window` and
-/// the CLI `theorem open <book-id>` bridge).
+/// the CLI `modu open <book-id>` bridge).
 pub fn open_reader_window(app: &AppHandle, book_id: &str, title: &str) -> Result<(), String> {
     #[cfg(desktop)]
     {

@@ -1,4 +1,4 @@
-//! `theorem storage`, `theorem stats` and `theorem export-snapshot`.
+//! `modu storage`, `modu stats` and `modu export-snapshot`.
 
 use super::*;
 

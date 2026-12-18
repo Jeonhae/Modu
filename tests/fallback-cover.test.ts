@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildFallbackCoverSvg } from "../src/core/lib/cover-extractor";
 
 describe("buildFallbackCoverSvg", () => {
-    it("brands the fallback cover with Modu and drops the old Theorem emblem", () => {
+    it("brands the fallback cover with Modu and drops the legacy emblem", () => {
         const svg = buildFallbackCoverSvg("Dune", "Frank Herbert");
 
         expect(svg).toContain("MODU CLASSICS");

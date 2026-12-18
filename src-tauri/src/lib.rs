@@ -154,7 +154,7 @@ pub fn run() {
 
     let _ = rustls::crypto::ring::default_provider().install_default();
 
-    // Tell `theorem` commands that the app is running, so they do not write
+    // Tell `modu` commands that the app is running, so they do not write
     // to the library behind its back (see `app_lock`).
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if let Ok(dir) = cli::app_data_dir() {

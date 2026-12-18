@@ -47,7 +47,7 @@ pub fn get_card_colors(theme: &str, highlight_color: Option<&str>) -> CardColors
             accent: "#1a1918",
         },
         _ => CardColors {
-            // "dark" default: Theorem signature electric lime
+            // "dark" default: Modu signature electric lime
             bg: "#121316",
             fg: "#f2f0eb",
             subtext: "#a8a59e",

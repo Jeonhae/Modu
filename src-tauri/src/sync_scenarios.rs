@@ -1196,8 +1196,8 @@ async fn paired_devices_sync_on_a_non_default_interface_without_internet() {
     a.edit("book:laptop", "read on laptop").await;
     b.edit("book:phone", "read on phone").await;
 
-    // Isolate this test from other tests and any running Theorem instance.
-    let service = format!("theorem-{}", uuid::Uuid::new_v4().simple());
+    // Isolate this test from other tests and any running Modu instance.
+    let service = format!("modu-{}", uuid::Uuid::new_v4().simple());
     // Receive only multicast sent over loopback. Without IP_MULTICAST_ALL=0,
     // Linux can deliver packets from the default interface here too, hiding
     // exactly the interface-selection bug this scenario needs to observe.

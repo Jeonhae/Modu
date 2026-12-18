@@ -1,8 +1,8 @@
-//! End-to-end tests of the `theorem` command line.
+//! End-to-end tests of the `modu` command line.
 //!
 //! Each test runs the real binary in a throwaway home folder with a cleared
 //! environment: no display (so a Tauri app cannot be built, and nothing can
-//! reach a running Theorem through the single-instance plugin) and no access
+//! reach a running Modu through the single-instance plugin) and no access
 //! to the user's real library.
 #![cfg(target_os = "linux")]
 
@@ -46,7 +46,7 @@ impl Sandbox {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        self.command(args).output().expect("run theorem")
+        self.command(args).output().expect("run modu")
     }
 
     fn db(&self) -> rusqlite::Connection {
@@ -724,7 +724,7 @@ fn read_prints_clean_paragraphs() {
 // ── A10/A12: help, and usage errors never start the app ─────────────────────
 
 #[test]
-fn version_json_reports_theorem_cli_contract() {
+fn version_json_reports_modu_cli_contract() {
     let sb = Sandbox::new();
     let out = sb.run(&["--json", "version"]);
     assert_ok(&out);

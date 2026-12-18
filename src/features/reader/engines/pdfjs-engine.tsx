@@ -135,7 +135,7 @@ export interface PDFJsEngineProps {
     onAnnotationRemove?: (id: string) => void;
     /** Back/forward availability after link, TOC and page jumps. */
     onHistoryChange?: (state: { canGoBack: boolean; canGoForward: boolean }) => void;
-    /** Theorem Lens preview for an internal link; null asks to hide a hover preview. */
+    /** Modu Lens preview for an internal link; null asks to hide a hover preview. */
     onLinkPreview?: (event: PdfLinkPreviewEvent | null) => void;
 }
 
@@ -1852,7 +1852,7 @@ export const PDFJsEngine = memo(forwardRef<PDFJsEngineRef, PDFJsEngineProps>(
             return () => container.removeEventListener("mouseup", onMouseUp);
         }, [goBack, goForward]);
 
-        // ── Links + Theorem Lens ─────────────────────────────────────────────
+        // ── Links + Modu Lens ─────────────────────────────────────────────
         const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
         const linkRequestRef = useRef(0);
 

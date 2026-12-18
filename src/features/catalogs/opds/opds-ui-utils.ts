@@ -16,7 +16,7 @@ export function entryAuthor(entry: Pick<OpdsEntry, "authors">): string {
 
 /** What tapping the main button of a book should do. */
 export type EntryAction =
-    /** A direct, DRM-free file Theorem can import. */
+    /** A direct, DRM-free file Modu can import. */
     | { kind: "download"; acquisition: OpdsAcquisition }
     /** The listing is partial; the downloads are on the detail page and are loaded on demand. */
     | { kind: "partial" }

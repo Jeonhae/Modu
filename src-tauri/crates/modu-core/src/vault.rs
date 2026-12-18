@@ -1,4 +1,4 @@
-//! Vault formatting and export utilities for Theorem PKM notes.
+//! Vault formatting and export utilities for Modu PKM notes.
 
 /// Sanitizes a title for safe cross-platform note filenames (Obsidian, Logseq, etc.).
 pub fn safe_vault_filename(title: &str) -> String {

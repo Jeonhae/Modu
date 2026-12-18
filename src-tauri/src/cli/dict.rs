@@ -1,4 +1,4 @@
-//! `theorem dict`: offline dictionaries first, then the online fallback.
+//! `modu dict`: offline dictionaries first, then the online fallback.
 
 use super::*;
 

@@ -426,7 +426,7 @@ function App() {
     }, []);
 
     // CLI auto-heal: if the user enabled the Terminal CLI and the
-    // ~/.local/bin/theorem symlink went missing (e.g. a fresh AppImage mount),
+    // ~/.local/bin/modu symlink went missing (e.g. a fresh AppImage mount),
     // recreate it silently at startup. Linux desktop only.
     useEffect(() => {
         if (!isTauriDesktop() || !navigator.userAgent.includes("Linux")) return;

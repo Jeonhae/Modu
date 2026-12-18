@@ -3,7 +3,7 @@
 #![allow(clippy::chunks_exact_to_as_chunks)]
 
 fn main() {
-    // Headless CLI fast path: `theorem <subcommand>` runs the native engines
+    // Headless CLI fast path: `modu <subcommand>` runs the native engines
     // and exits without creating windows. Anything else launches the GUI
     // (including bare invocation and desktop file-open paths).
     // (Desktop-only — the CLI module is not compiled on Android.)

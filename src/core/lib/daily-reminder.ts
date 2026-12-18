@@ -1,7 +1,7 @@
 /**
  * Daily reading reminders on phones.
  *
- * A timer in the webview cannot remind anyone: Android pauses the page as soon as Theorem
+ * A timer in the webview cannot remind anyone: Android pauses the page as soon as Modu
  * leaves the screen and kills it when the app is swiped away. So on Android the reminder lives
  * in native code (`ReadingReminder.kt` in the mobile-folder-scan plugin): the system's alarm
  * service holds the next reminder, which posts the notification and schedules the following
@@ -74,7 +74,7 @@ export function configureReminder(config: ReminderConfig): Promise<void> {
 }
 
 export interface ReminderDeliveryStatus {
-    /** False when the reader has turned Theorem's notifications off. */
+    /** False when the reader has turned Modu's notifications off. */
     notificationsAllowed: boolean;
     /** False when Android may deliver reminders up to an hour late. */
     exactAlarms: boolean;

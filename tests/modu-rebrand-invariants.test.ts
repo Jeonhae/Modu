@@ -1,8 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { existsSync, readFileSync } from "fs";
+import { existsSync, readFileSync, readdirSync } from "fs";
 import { resolve } from "path";
 
 const read = (path: string) => readFileSync(resolve(path), "utf-8");
+
+function collectKotlinFiles(dir: string): string[] {
+    const files: string[] = [];
+    for (const entry of readdirSync(resolve(dir), { withFileTypes: true })) {
+        const child = `${dir}/${entry.name}`;
+        if (entry.isDirectory()) files.push(...collectKotlinFiles(child));
+        else if (entry.name.endsWith(".kt")) files.push(child);
+    }
+    return files;
+}
 
 function collectJsonKeys(value: unknown, keys: string[] = []): string[] {
     if (Array.isArray(value)) {
@@ -97,8 +107,10 @@ describe("Modu active docs and dev gallery", () => {
         const settings = read("docs/settings.md");
         expect(settings).toContain("modu.log");
         expect(settings).toContain("modu-logs-<date>.zip");
-        expect(settings).toContain("modu-YYYY-MM-DD.theorem-backup");
+        expect(settings).toContain("modu-YYYY-MM-DD.modu-backup");
+        expect(settings).toContain("modu.db");
         expect(settings).toContain("%LOCALAPPDATA%\\io.github.jeonhae.modu\\logs");
+        expect(settings).not.toContain("theorem-backup");
         expect(settings).not.toContain("Support Theorem");
         expect(settings).not.toContain("Check for Updates");
     });
@@ -114,6 +126,19 @@ describe("Modu active docs and dev gallery", () => {
 
     it("titles the dev UI gallery as Modu", () => {
         expect(read("ui-gallery.html")).toContain("<title>Modu UI gallery (dev only)</title>");
+    });
+});
+
+describe("Modu theme and backup names", () => {
+    it("brands the reader theme and names the backup extension as Modu", () => {
+        const theme = read("public/reader-theme.css");
+        expect(theme).toContain("Modu Theme CSS");
+        expect(theme).not.toContain("Theorem Theme CSS");
+
+        const backup = read("src/core/lib/db-backup.ts");
+        expect(backup).toContain(".modu-backup");
+        expect(backup).toContain('BACKUP_EXTENSION = "modu-backup"');
+        expect(backup).not.toContain(".theorem-backup");
     });
 });
 
@@ -158,6 +183,112 @@ describe("Modu icon assets", () => {
         for (const path of ["public/favicon.svg", "src-tauri/icons/icon.svg", "theorem.svg"]) {
             expect(existsSync(resolve(path)), path).toBe(false);
         }
+    });
+
+    it("removes the old screenshot directories", () => {
+        expect(existsSync(resolve("Screenshots"))).toBe(false);
+        expect(existsSync(resolve("docs/screenshots"))).toBe(false);
+    });
+});
+
+describe("Modu Android identity and resources", () => {
+    const packageName = "io.github.jeonhae.modu";
+    const mainActivityPath = "src-tauri/gen/android/app/src/main/java/io/github/jeonhae/modu/MainActivity.kt";
+
+    it("keeps MainActivity, manifest theme, and JNI export on the Modu package", () => {
+        expect(existsSync(resolve(mainActivityPath))).toBe(true);
+        const mainActivity = read(mainActivityPath);
+        expect(mainActivity).toContain(`package ${packageName}`);
+
+        const manifest = read("src-tauri/gen/android/app/src/main/AndroidManifest.xml");
+        expect(manifest).toContain('android:theme="@style/Theme.modu"');
+        expect(manifest).not.toContain("Theme.theorem");
+
+        for (const oldPath of [
+            "src-tauri/gen/android/app/src/main/java/work/fundamentals/theorem/MainActivity.kt",
+            "src-tauri/gen/android/app/src/main/java/io/github/jeonhae/theorem/MainActivity.kt",
+        ]) {
+            expect(existsSync(resolve(oldPath)), oldPath).toBe(false);
+        }
+
+        const packageFromMain = mainActivity.match(/^package\s+([\w.]+)/m)?.[1];
+        expect(packageFromMain).toBe(packageName);
+        const jniExport = `Java_${packageFromMain!.replace(/\./g, "_")}_MainActivity_initNdkContext`;
+        const androidRust = read("src-tauri/src/android.rs");
+        expect(androidRust).toContain(jniExport);
+        expect(androidRust).not.toContain("Java_work_fundamentals_theorem_MainActivity_initNdkContext");
+    });
+
+    it("keeps plugin namespaces consistent across Gradle, Kotlin, manifests, and Rust", () => {
+        const plugins = [
+            {
+                root: "src-tauri/plugins/android-tts-audio",
+                namespace: "io.github.jeonhae.modu.ttsaudio",
+            },
+            {
+                root: "src-tauri/plugins/mobile-folder-scan",
+                namespace: "io.github.jeonhae.modu.libraryscan",
+            },
+        ];
+        for (const { root, namespace } of plugins) {
+            const gradle = read(`${root}/android/build.gradle.kts`);
+            expect(gradle, root).toContain(`namespace = "${namespace}"`);
+            const rust = read(`${root}/src/lib.rs`);
+            expect(rust, root).toContain(`PLUGIN_IDENTIFIER: &str = "${namespace}"`);
+
+            const kotlinFiles = [
+                ...collectKotlinFiles(`${root}/android/src/main/java`),
+                ...collectKotlinFiles(`${root}/android/src/test/java`),
+            ];
+            expect(kotlinFiles.length, root).toBeGreaterThan(0);
+            for (const file of kotlinFiles) {
+                expect(read(file), file).toMatch(
+                    new RegExp(`^package\\s+${namespace.replace(/\./g, "\\.")}\\s*$`, "m"),
+                );
+            }
+
+            const manifest = read(`${root}/android/src/main/AndroidManifest.xml`);
+            expect(manifest, root).not.toContain("work.fundamentals.theorem");
+            if (root.endsWith("mobile-folder-scan")) {
+                expect(manifest).toContain(`${namespace}.ImportService`);
+                expect(manifest).toContain(`${namespace}.ReminderReceiver`);
+                expect(manifest).toContain(`${namespace}.ReminderRescheduleReceiver`);
+            }
+            for (const file of [
+                `${root}/android/build.gradle.kts`,
+                `${root}/src/lib.rs`,
+                ...kotlinFiles,
+            ]) {
+                expect(read(file), file).not.toContain("work.fundamentals.theorem");
+            }
+        }
+    });
+
+    it("uses the Modu notification icon and modu_import across Android and Rust", () => {
+        const drawableDir = "src-tauri/plugins/mobile-folder-scan/android/src/main/res/drawable";
+        expect(existsSync(resolve(`${drawableDir}/ic_stat_modu.xml`))).toBe(true);
+        expect(read(`${drawableDir}/ic_stat_modu.xml`)).toContain("<vector");
+        expect(existsSync(resolve(`${drawableDir}/ic_stat_theorem.xml`))).toBe(false);
+
+        const readingReminder = read(
+            "src-tauri/plugins/mobile-folder-scan/android/src/main/java/ReadingReminder.kt",
+        );
+        expect(readingReminder).toContain("R.drawable.ic_stat_modu");
+        expect(readingReminder).not.toContain("ic_stat_theorem");
+
+        for (const path of [
+            "src-tauri/src/book_import.rs",
+            "src-tauri/src/import_jobs/mod.rs",
+            "src-tauri/plugins/mobile-folder-scan/android/src/main/java/FolderScanPlugin.kt",
+            "tests/native-import.test.ts",
+        ]) {
+            const text = read(path);
+            expect(text, path).toContain("modu_import");
+            expect(text, path).not.toContain("theorem_import");
+        }
+        const batchIngestTests = read("src-tauri/src/batch_ingest/tests.rs");
+        expect(batchIngestTests).toContain("modu_import");
+        expect(batchIngestTests).not.toContain("theorem_import");
     });
 });
 

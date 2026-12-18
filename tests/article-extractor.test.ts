@@ -19,7 +19,7 @@ describe("ArticleExtractorService", () => {
                 <article>
                     <h1>Revolutionary E-Reader Architecture</h1>
                     <p class="byline">By Ada Lovelace</p>
-                    <p>Theorem ebook reader combines local-first SQLite persistence with peer-to-peer synchronization and native rendering engines.</p>
+                    <p>Modu ebook reader combines local-first SQLite persistence with peer-to-peer synchronization and native rendering engines.</p>
                     <p>This is a second paragraph demonstrating multi-paragraph full article extraction without ads or navigation menus.</p>
                     <img src="/images/diagram.png" alt="Architecture Diagram">
                 </article>
@@ -34,7 +34,7 @@ describe("ArticleExtractorService", () => {
         const extracted = await ArticleExtractorService.extractFromHtml(sampleHtml, "https://example.com/posts/ereader");
         expect(extracted).not.toBeNull();
         expect(extracted?.title).toBe("Revolutionary E-Reader Architecture");
-        expect(extracted?.content).toContain("Theorem ebook reader combines local-first SQLite persistence");
+        expect(extracted?.content).toContain("Modu ebook reader combines local-first SQLite persistence");
         expect(extracted?.content).toContain("This is a second paragraph");
         expect(extracted?.content).not.toContain("Buy our widget!");
         expect(extracted?.content).not.toContain("cookie-notice");

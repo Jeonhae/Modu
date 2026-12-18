@@ -1,5 +1,5 @@
 /**
- * Client for Theorem Core Web Worker (`core-worker-client.ts`).
+ * Client for Modu Core Web Worker (`core-worker-client.ts`).
  *
  * Provides a promise-based API to offload search, markdown, and EPUB unzipping
  * onto a background Web Worker with zero-copy transferable ArrayBuffers.

@@ -43,7 +43,7 @@ beforeEach(() => {
     calls.length = 0;
     handlers = { tts_neural_status: () => platformOnly };
     for (const key of Object.keys(events)) delete events[key];
-    Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (Linux; Android 15) Theorem", configurable: true });
+    Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (Linux; Android 15) Modu", configurable: true });
     (window as unknown as { __TAURI_INTERNALS__: object }).__TAURI_INTERNALS__ = {};
 });
 afterEach(() => {

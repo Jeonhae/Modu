@@ -1,12 +1,12 @@
-//! Headless CLI (`theorem <subcommand>`).
+//! Headless CLI (`modu <subcommand>`).
 //!
 //! Layered for two kinds of users:
 //! - **Agents & scripts**: one-shot subcommands with `--json`, stable exit
 //!   codes, TTY detection (no ANSI when piped), and fail-fast errors.
-//! - **Humans**: the same commands render colored tables, and `theorem tui`
+//! - **Humans**: the same commands render colored tables, and `modu tui`
 //!   offers an interactive terminal interface.
 //!
-//! When the `theorem` binary is invoked with a recognized subcommand, it runs
+//! When the `modu` binary is invoked with a recognized subcommand, it runs
 //! the matching native engine directly and exits without creating windows.
 //! Any other invocation (including file-open paths) falls through to the GUI.
 //!
@@ -225,7 +225,7 @@ const SUBCOMMANDS: &[&str] = &[
     "version",
 ];
 
-/// An argument the desktop (or `theorem open`) hands to the app window: a
+/// An argument the desktop (or `modu open`) hands to the app window: a
 /// file to open, a URI, or the app's own `--open-book=<id>`.
 fn is_gui_argument(arg: &str) -> bool {
     if arg.starts_with("--open-book=") || arg.starts_with("-psn_") {

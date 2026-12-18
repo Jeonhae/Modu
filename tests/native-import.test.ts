@@ -136,10 +136,10 @@ describe("Android import", () => {
         const pending = importBooksIncremental(["content://provider/document/slow.epub"], vi.fn(), failed);
         await vi.advanceTimersByTimeAsync(21_000);
         expect(failed).not.toHaveBeenCalled();
-        finish("/data/user/0/app/files/theorem_import/slow.epub");
+        finish("/data/user/0/app/files/modu_import/slow.epub");
         await pending;
         expect((failed.mock.calls[0][1] as Error).message).toBe("The file is empty");
-        expect(native.remove).toHaveBeenCalledWith("/data/user/0/app/files/theorem_import/slow.epub");
+        expect(native.remove).toHaveBeenCalledWith("/data/user/0/app/files/modu_import/slow.epub");
     });
 
     it("waits for a slow native import before reporting its result", async () => {
@@ -186,7 +186,7 @@ describe("Android import", () => {
     it("removes the temporary copy of a document it could not import", async () => {
         native.mobile = true;
         const uri = "content://provider/tree/t/document/Junk%2Fempty.epub";
-        const temp = "/data/user/0/app/files/theorem_import/1-empty.epub";
+        const temp = "/data/user/0/app/files/modu_import/1-empty.epub";
         native.invoke.mockImplementation(async (cmd: string) => {
             if (cmd === "materialize_android_content_uri") return temp;
             throw new Error(`unexpected ${cmd}`);
@@ -200,7 +200,7 @@ describe("Android import", () => {
 
     it("removes the temporary copy when the native import fails", async () => {
         native.mobile = true;
-        const temp = "/data/user/0/app/files/theorem_import/2-bad.epub";
+        const temp = "/data/user/0/app/files/modu_import/2-bad.epub";
         native.invoke.mockImplementation(async (cmd: string) => {
             if (cmd === "materialize_android_content_uri") return temp;
             if (cmd === "import_book_path") throw new Error("Could not read this book: Invalid EPUB ZIP");

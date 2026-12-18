@@ -1,4 +1,4 @@
-//! Files the OS asks Theorem to open (arguments, `file://` URIs, single-instance).
+//! Files the OS asks Modu to open (arguments, `file://` URIs, single-instance).
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

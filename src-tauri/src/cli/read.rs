@@ -1,4 +1,4 @@
-//! `theorem open` (GUI bridge) and `theorem read` (EPUB chapters, CFI).
+//! `modu open` (GUI bridge) and `modu read` (EPUB chapters, CFI).
 
 use super::*;
 

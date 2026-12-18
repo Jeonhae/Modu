@@ -1,4 +1,4 @@
-//! `theorem feeds` (RSS) and `theorem extract`.
+//! `modu feeds` (RSS) and `modu extract`.
 
 use super::*;
 

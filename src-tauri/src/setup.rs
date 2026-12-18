@@ -106,7 +106,7 @@ pub(crate) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
         .iter()
         .find_map(|a| a.strip_prefix("--open-book=").map(str::to_string))
     {
-        // CLI bridge: `theorem open <book-id>` re-execs with this marker.
+        // CLI bridge: `modu open <book-id>` re-execs with this marker.
         let _ = open_reader_window(app.handle(), &book_id, "Modu Reader");
     } else {
         let open_paths = collect_open_paths(startup_args, None);

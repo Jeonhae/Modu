@@ -324,7 +324,7 @@ export function buildFoliateStyles(params: {
                 background: transparent !important;
             }
 
-            /* Suppress iOS native callout menu so Theorem's toolbar
+            /* Suppress iOS native callout menu so Modu's toolbar
                is not obscured by the system Look Up / Copy / Share popup.
                Native selection handles and the magnifying loupe still work. */
             html, body {

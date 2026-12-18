@@ -1,5 +1,5 @@
 /**
- * Theorem Core Web Worker (`core-worker.ts`).
+ * Modu Core Web Worker (`core-worker.ts`).
  *
  * Offloads compute-heavy operations from the main UI thread:
  * 1. WebAssembly SIMD fuzzy search (nucleo-matcher)

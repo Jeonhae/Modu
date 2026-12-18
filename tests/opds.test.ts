@@ -173,7 +173,7 @@ describe("opdsStore", () => {
     });
 
     it("v3 → v4: forgets a remembered catalog that no longer exists, and the retired Discover cache", () => {
-        const store = new Map<string, string>([["theorem_discover_cache_v3", "[]"], ["theorem_discover_cache", "x"], ["unrelated", "keep"]]);
+        const store = new Map<string, string>([["modu_discover_cache_v3", "[]"], ["modu_discover_cache", "x"], ["unrelated", "keep"]]);
         const fake = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
         vi.stubGlobal("localStorage", fake);
         try {

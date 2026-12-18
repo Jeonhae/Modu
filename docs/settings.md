@@ -135,7 +135,7 @@ The underlying `sqlite_get_storage_stats()` also returns `covers` and `blob_stor
 
 `src/features/settings/BackupSection.tsx`, backed by `src/core/lib/db-backup.ts` and the Rust module `db_backup.rs`. In the desktop app; Android and browser behavior is inherited upstream/out-of-scope.
 
-- **Create Backup File** flushes pending store writes, then calls `db_backup_create`. Desktop passes the path from a save dialog (`modu-YYYY-MM-DD.modu-backup`); Android (inherited upstream/out-of-scope) passes none and the file is streamed into Downloads/Modu (`saveFileFromPath` in the folder-scan plugin). The on/off switch beside it adds the `dictionaries/` folder. Progress arrives as `db-backup-progress` events.
+- **Create Backup File** flushes pending writes to `modu.db`, then calls `db_backup_create`. Desktop passes the path from a save dialog (`modu-YYYY-MM-DD.modu-backup`); Android (inherited upstream/out-of-scope) passes none and the file is streamed into Downloads/Modu (`saveFileFromPath` in the folder-scan plugin). The on/off switch beside it adds the `dictionaries/` folder. Progress arrives as `db-backup-progress` events.
 - **Restore from Backup** picks a file (Android content URIs are copied to a local file first, inherited upstream/out-of-scope), calls `db_backup_inspect` and shows the manifest in a confirmation dialog. Confirming flushes writes to the current database, suspends persistence (`suspendPersistence`), calls `db_backup_restore`, clears the `modu-unload:` snapshots and reloads the webview. A failure resumes persistence and shows the error.
 - **Automatic copies** lists `db_list_snapshots`; Restore goes through the same confirmation and `db_restore_snapshot`.
 

@@ -2,7 +2,7 @@ import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import type { PdfDestTarget } from "./pdf-links";
 
 /**
- * Theorem Lens for PDF: preview what an internal link points at (a reference
+ * Modu Lens for PDF: preview what an internal link points at (a reference
  * entry, footnote, figure, equation, section) without leaving the page.
  *
  * Like GNOME Papers' link thumbnails and Zotero's reference popups, the

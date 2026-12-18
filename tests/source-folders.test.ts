@@ -92,23 +92,23 @@ describe("source folder browsing", () => {
 });
 
 describe("source folder labels", () => {
-    const uri = "content://com.android.externalstorage.documents/tree/primary%3ABooks%2FTheoremScan";
+    const uri = "content://com.android.externalstorage.documents/tree/primary%3ABooks%2FModuScan";
 
     it("shows an Android folder by its name, never the raw content URI", () => {
-        const index = buildSourceFolderIndex([book("a", { sourceFolders: [{ root: uri, name: "TheoremScan", relativePath: "a.epub" }] })]);
+        const index = buildSourceFolderIndex([book("a", { sourceFolders: [{ root: uri, name: "ModuScan", relativePath: "a.epub" }] })]);
         const options = sourceFolderRootOptions(index);
-        expect(options).toEqual([{ root: uri, label: "TheoremScan" }]);
+        expect(options).toEqual([{ root: uri, label: "ModuScan" }]);
         expect(options[0].label).not.toContain("content://");
     });
 
     it("tells two Android folders with the same name apart by their readable location", () => {
-        const other = "content://com.android.externalstorage.documents/tree/1A2B-3C4D%3ATheoremScan";
+        const other = "content://com.android.externalstorage.documents/tree/1A2B-3C4D%3AModuScan";
         const index = buildSourceFolderIndex([
-            book("a", { sourceFolders: [{ root: uri, name: "TheoremScan", relativePath: "a.epub" }] }),
-            book("b", { sourceFolders: [{ root: other, name: "TheoremScan", relativePath: "b.epub" }] }),
+            book("a", { sourceFolders: [{ root: uri, name: "ModuScan", relativePath: "a.epub" }] }),
+            book("b", { sourceFolders: [{ root: other, name: "ModuScan", relativePath: "b.epub" }] }),
         ]);
         const labels = sourceFolderRootOptions(index).map((option) => option.label);
-        expect(labels).toEqual(["TheoremScan (Books/TheoremScan)", "TheoremScan (1A2B-3C4D: TheoremScan)"]);
+        expect(labels).toEqual(["ModuScan (Books/ModuScan)", "ModuScan (1A2B-3C4D: ModuScan)"]);
         expect(labels.join()).not.toContain("content://");
     });
 
@@ -117,8 +117,8 @@ describe("source folder labels", () => {
         expect(sourceFolderRootLabel("content://x/tree/%E0%A4%A", "Books", true)).toBe("Books");
         expect(sourceFolderRootLabel("content://x/no-tree", "", false)).toBe("Folder");
         // A legacy record whose name fell back to the root URI.
-        expect(sourceFolderRootLabel(uri, uri, false)).toBe("Books/TheoremScan");
-        expect(sourceFolderRootLabel(uri, "", false)).toBe("Books/TheoremScan");
+        expect(sourceFolderRootLabel(uri, uri, false)).toBe("Books/ModuScan");
+        expect(sourceFolderRootLabel(uri, "", false)).toBe("Books/ModuScan");
     });
 
     it("shows a desktop folder with its path", () => {

@@ -1,4 +1,4 @@
-//! `theorem search`: library full-text search and in-book search.
+//! `modu search`: library full-text search and in-book search.
 
 use super::*;
 

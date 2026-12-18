@@ -1,4 +1,4 @@
-//! Theorem Core: Pure computational algorithms for Theorem reader & sync.
+//! Modu Core: Pure computational algorithms for Modu reader & sync.
 //!
 //! Provides:
 //! - Safe Markdown-to-HTML conversion via pulldown-cmark

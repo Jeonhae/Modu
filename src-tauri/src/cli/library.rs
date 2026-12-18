@@ -1,4 +1,4 @@
-//! `theorem library`: list, info, remove, favorite, export and edit books.
+//! `modu library`: list, info, remove, favorite, export and edit books.
 
 use super::*;
 
