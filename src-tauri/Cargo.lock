@@ -4461,6 +4461,118 @@ dependencies = [
 ]
 
 [[package]]
+name = "modu"
+version = "1.6.2"
+dependencies = [
+ "audiopus",
+ "audiopus_sys",
+ "base64 0.23.1",
+ "bzip2",
+ "chrono",
+ "clap",
+ "dirs",
+ "flate2",
+ "futures",
+ "gstreamer",
+ "hex",
+ "hound",
+ "id3",
+ "image",
+ "iroh",
+ "iroh-blobs",
+ "iroh-docs",
+ "iroh-gossip",
+ "iroh-mdns-address-lookup",
+ "iroh-relay",
+ "jni 0.22.4",
+ "jpeg-encoder",
+ "libc",
+ "log",
+ "memmap2",
+ "modu-core",
+ "modu-sync-core",
+ "mp4ameta",
+ "ndarray",
+ "ndk-context",
+ "nucleo-matcher",
+ "ogg",
+ "ort",
+ "percent-encoding",
+ "pulldown-cmark",
+ "quick-xml 0.36.2",
+ "r2d2",
+ "r2d2_sqlite",
+ "rand 0.10.4",
+ "rars",
+ "ratatui",
+ "rayon",
+ "readability",
+ "regex",
+ "reqwest",
+ "resvg",
+ "rodio",
+ "rusqlite",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "socket2",
+ "tar",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-android-tts-audio",
+ "tauri-plugin-barcode-scanner",
+ "tauri-plugin-dialog",
+ "tauri-plugin-fs",
+ "tauri-plugin-global-shortcut",
+ "tauri-plugin-log",
+ "tauri-plugin-mobile-folder-scan",
+ "tauri-plugin-notification",
+ "tauri-plugin-opener",
+ "tauri-plugin-single-instance",
+ "tauri-plugin-window-state",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "unicode-normalization",
+ "unicode-segmentation",
+ "unicode-width",
+ "url",
+ "uuid",
+ "walkdir",
+ "webpki-roots",
+ "zip",
+]
+
+[[package]]
+name = "modu-core"
+version = "1.6.2"
+dependencies = [
+ "chrono",
+ "nucleo-matcher",
+ "percent-encoding",
+ "pulldown-cmark",
+ "quick-xml 0.36.2",
+ "serde",
+ "serde_json",
+ "url",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "modu-sync-core"
+version = "1.6.2"
+dependencies = [
+ "hex",
+ "qrcode",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "time",
+ "tokio",
+]
+
+[[package]]
 name = "moxcms"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8252,118 +8364,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5fed54709c5b3a53d09bb1c113ea4f5ceafd1e772ddcb0030a82e1d56c087b08"
 dependencies = [
  "new_debug_unreachable",
-]
-
-[[package]]
-name = "theorem"
-version = "1.6.2"
-dependencies = [
- "audiopus",
- "audiopus_sys",
- "base64 0.23.1",
- "bzip2",
- "chrono",
- "clap",
- "dirs",
- "flate2",
- "futures",
- "gstreamer",
- "hex",
- "hound",
- "id3",
- "image",
- "iroh",
- "iroh-blobs",
- "iroh-docs",
- "iroh-gossip",
- "iroh-mdns-address-lookup",
- "iroh-relay",
- "jni 0.22.4",
- "jpeg-encoder",
- "libc",
- "log",
- "memmap2",
- "mp4ameta",
- "ndarray",
- "ndk-context",
- "nucleo-matcher",
- "ogg",
- "ort",
- "percent-encoding",
- "pulldown-cmark",
- "quick-xml 0.36.2",
- "r2d2",
- "r2d2_sqlite",
- "rand 0.10.4",
- "rars",
- "ratatui",
- "rayon",
- "readability",
- "regex",
- "reqwest",
- "resvg",
- "rodio",
- "rusqlite",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "socket2",
- "tar",
- "tauri",
- "tauri-build",
- "tauri-plugin-android-tts-audio",
- "tauri-plugin-barcode-scanner",
- "tauri-plugin-dialog",
- "tauri-plugin-fs",
- "tauri-plugin-global-shortcut",
- "tauri-plugin-log",
- "tauri-plugin-mobile-folder-scan",
- "tauri-plugin-notification",
- "tauri-plugin-opener",
- "tauri-plugin-single-instance",
- "tauri-plugin-window-state",
- "tempfile",
- "theorem-core",
- "theorem-sync-core",
- "thiserror 2.0.21",
- "tokio",
- "unicode-normalization",
- "unicode-segmentation",
- "unicode-width",
- "url",
- "uuid",
- "walkdir",
- "webpki-roots",
- "zip",
-]
-
-[[package]]
-name = "theorem-core"
-version = "1.6.2"
-dependencies = [
- "chrono",
- "nucleo-matcher",
- "percent-encoding",
- "pulldown-cmark",
- "quick-xml 0.36.2",
- "serde",
- "serde_json",
- "url",
- "wasm-bindgen",
-]
-
-[[package]]
-name = "theorem-sync-core"
-version = "1.6.2"
-dependencies = [
- "hex",
- "qrcode",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "time",
- "tokio",
 ]
 
 [[package]]

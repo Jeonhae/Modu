@@ -317,7 +317,7 @@ fn whole_lists_are_for_older_versions_only() {
     assert!(reads_legacy_lists(0));
     assert!(reads_legacy_lists(1));
     assert!(!reads_legacy_lists(
-        theorem_sync_core::sync_protocol::SYNC_PROTOCOL
+        modu_sync_core::sync_protocol::SYNC_PROTOCOL
     ));
 }
 

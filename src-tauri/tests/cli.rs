@@ -32,7 +32,7 @@ impl Sandbox {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_theorem"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_modu"));
         cmd.args(args)
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
@@ -730,7 +730,7 @@ fn version_json_reports_theorem_cli_contract() {
     assert_ok(&out);
     assert_eq!(
         json(&out),
-        serde_json::json!({ "name": "theorem", "version": env!("CARGO_PKG_VERSION") })
+        serde_json::json!({ "name": "modu", "version": env!("CARGO_PKG_VERSION") })
     );
 }
 
@@ -739,15 +739,11 @@ fn help_works_and_bad_command_lines_are_usage_errors() {
     let sb = Sandbox::new();
     let help = sb.run(&["help"]);
     assert_ok(&help);
-    assert!(
-        stdout(&help).contains("Usage: theorem"),
-        "{}",
-        stdout(&help)
-    );
+    assert!(stdout(&help).contains("Usage: modu"), "{}", stdout(&help));
     let sub = sb.run(&["help", "library"]);
     assert_ok(&sub);
     assert!(
-        stdout(&sub).contains("Usage: theorem library"),
+        stdout(&sub).contains("Usage: modu library"),
         "{}",
         stdout(&sub)
     );

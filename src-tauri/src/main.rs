@@ -10,10 +10,10 @@ fn main() {
     #[cfg(not(target_os = "android"))]
     {
         let args: Vec<String> = std::env::args().skip(1).collect();
-        if let Some(code) = theorem_lib::cli::maybe_dispatch(&args) {
+        if let Some(code) = modu_lib::cli::maybe_dispatch(&args) {
             std::process::exit(code);
         }
     }
 
-    theorem_lib::run()
+    modu_lib::run()
 }

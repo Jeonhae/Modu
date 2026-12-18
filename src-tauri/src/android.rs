@@ -144,11 +144,11 @@ pub(crate) async fn set_android_fingerprint(app: tauri::AppHandle) -> Result<(),
     {
         match tauri_plugin_mobile_folder_scan::get_android_id(&app) {
             Ok(android_id) if !android_id.is_empty() => {
-                theorem_sync_core::sync_crypto::set_fingerprint_from_frontend(&android_id);
+                modu_sync_core::sync_crypto::set_fingerprint_from_frontend(&android_id);
                 log::info!("[sync] Android fingerprint set from ANDROID_ID");
             }
             _ => {
-                theorem_sync_core::sync_crypto::set_fingerprint_from_frontend("android:unknown");
+                modu_sync_core::sync_crypto::set_fingerprint_from_frontend("android:unknown");
             }
         }
     }

@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-use theorem_lib::batch_ingest::{ingest_files, IngestItem, IngestSummary, KnownBook};
-use theorem_lib::folder_walk::walk_book_folder;
+use modu_lib::batch_ingest::{ingest_files, IngestItem, IngestSummary, KnownBook};
+use modu_lib::folder_walk::walk_book_folder;
 
 fn fixture(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

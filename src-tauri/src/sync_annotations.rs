@@ -840,7 +840,7 @@ mod tests {
         assert!(reads_single_annotations(0));
         assert!(reads_single_annotations(2));
         assert!(!reads_single_annotations(
-            theorem_sync_core::sync_protocol::SYNC_PROTOCOL
+            modu_sync_core::sync_protocol::SYNC_PROTOCOL
         ));
     }
 

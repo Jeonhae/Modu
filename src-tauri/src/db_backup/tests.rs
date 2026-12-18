@@ -1182,7 +1182,7 @@ fn reading_rhythm_and_pending_chunks_survive_repeated_backup_restore() {
     let tmp = tempfile::tempdir().unwrap();
     let a = tmp.path().join("a");
     let live_a = make_device(&a, 0, "a", "");
-    let state = theorem_core::reading_rhythm::evaluate(
+    let state = modu_core::reading_rhythm::evaluate(
         serde_json::from_value(serde_json::json!({
             "today":"2026-10-31", "reading":{"date":"2026-10-31","source":"reader","seconds":300}
         }))

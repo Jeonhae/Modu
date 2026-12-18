@@ -4,8 +4,7 @@ use super::*;
 
 pub(super) fn library_add(output: &Output, ctx: &Ctx, paths: &[String]) -> i32 {
     if paths.is_empty() {
-        return output
-            .usage("usage: theorem library add <files...> | theorem library import <dir>");
+        return output.usage("usage: modu library add <files...> | modu library import <dir>");
     }
     ingest_and_register(output, ctx, paths)
 }

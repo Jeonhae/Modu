@@ -194,7 +194,7 @@ impl Device {
         if self.old {
             2
         } else {
-            theorem_sync_core::sync_protocol::SYNC_PROTOCOL
+            modu_sync_core::sync_protocol::SYNC_PROTOCOL
         }
     }
 
@@ -2071,7 +2071,7 @@ async fn an_older_copy_of_a_deleted_entry_never_brings_it_back_after_another_dev
 /// independent reading while disconnected, and both exchange orders.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn reading_rhythm_converges_after_offline_reading_and_legacy_statistics() {
-    use theorem_core::reading_rhythm::{evaluate, RhythmRequest, RhythmState};
+    use modu_core::reading_rhythm::{evaluate, RhythmRequest, RhythmState};
     fn progress(state: Option<RhythmState>, incoming: Option<RhythmState>) -> RhythmState {
         evaluate(RhythmRequest {
             today: "2026-10-31".into(),

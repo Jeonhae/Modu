@@ -1,8 +1,11 @@
 //! Network side of OPDS browsing: content-negotiated fetching with HTTP Basic auth, typed
 //! errors, OpenSearch resolution, and streamed book downloads. Parsing lives in
-//! `theorem_core::opds`; this module never interprets catalog documents itself.
+//! `modu_core::opds`; this module never interprets catalog documents itself.
 
 use futures::StreamExt;
+use modu_core::opds::model::{Outcome, SearchKind};
+use modu_core::opds::util::{essence, format_of};
+use modu_core::opds::{parse_catalog, search};
 use reqwest::header::{
     ACCEPT, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE,
 };
@@ -11,9 +14,6 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::Duration;
 use tauri::Emitter;
-use theorem_core::opds::model::{Outcome, SearchKind};
-use theorem_core::opds::util::{essence, format_of};
-use theorem_core::opds::{parse_catalog, search};
 
 /// Largest catalog document accepted. Real feeds are tens of KB; this only stops a hostile or
 /// misconfigured server from filling memory.
@@ -801,7 +801,7 @@ mod tests {
         <entry><id>e</id><title>Book</title><author><name>A</name></author>
         <link rel="http://opds-spec.org/acquisition" type="application/epub+zip" href="/book.epub"/></entry></feed>"#;
 
-    fn feed_of(l: Loaded) -> theorem_core::opds::model::Feed {
+    fn feed_of(l: Loaded) -> modu_core::opds::model::Feed {
         match l.outcome {
             Outcome::Feed { feed } => *feed,
             o => panic!("{o:?}"),
@@ -1029,10 +1029,7 @@ mod tests {
         );
     }
 
-    async fn opds_search_inner(
-        search_ref: theorem_core::opds::model::SearchRef,
-        q: &str,
-    ) -> Loaded {
+    async fn opds_search_inner(search_ref: modu_core::opds::model::SearchRef, q: &str) -> Loaded {
         let req = SearchRequest {
             href: search_ref.href,
             kind: search_ref.kind,

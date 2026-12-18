@@ -1,5 +1,5 @@
 [package]
-name = "theorem-core"
+name = "modu-core"
 version = "1.6.2"
 edition = "2021"
 description = "Pure computational algorithms for Modu (Markdown, fuzzy ranking, text normalization, vault formats)"

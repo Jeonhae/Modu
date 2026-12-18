@@ -15,7 +15,7 @@ has() { echo "$files" | grep -E "$1" >/dev/null && echo true || echo false; }
 # Docs, issue templates and the like need no build at all.
 shared='^(\.github/actions/|\.github/workflows/ci\.yml|package\.json|pnpm-lock\.yaml|scripts/|tsconfig.*\.json)'
 {
-  echo "web=$(has "$shared|^(src/|tests/|index\.html|ui-gallery\.html|public/|vite\.config|vitest\.config|src-tauri/crates/theorem-core/)")"
+  echo "web=$(has "$shared|^(src/|tests/|index\.html|ui-gallery\.html|public/|vite\.config|vitest\.config|src-tauri/crates/modu-core/)")"
   echo "rust=$(has "^(\.github/actions/|\.github/workflows/ci\.yml|src-tauri/|pnpm-lock\.yaml)")"
   echo "android=$(has "^(\.github/workflows/ci\.yml|src-tauri/(src|crates|plugins|gen|Cargo|tauri\.conf|capabilities)|pnpm-lock\.yaml)")"
   echo "workflows=$(has '^(\.github/(workflows/|actions/)|e2e/|scripts/(ci-changes|ci-result|release-tag|release-target|check-release-assets)\.)')"

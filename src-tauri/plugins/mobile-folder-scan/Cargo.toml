@@ -1,11 +1,11 @@
 [package]
 name = "tauri-plugin-mobile-folder-scan"
 version = "0.1.0"
-description = "Android folder picker/scan plugin used by Theorem."
+description = "Android folder picker/scan plugin used by Modu."
 authors = ["Fundamentals"]
 license = "MIT"
-homepage = "https://github.com/fundaments-work/Theorem"
-repository = "https://github.com/fundaments-work/Theorem"
+homepage = "https://github.com/Jeonhae/Modu"
+repository = "https://github.com/Jeonhae/Modu"
 edition = "2021"
 links = "tauri-plugin-mobile-folder-scan"
 build = "build.rs"

@@ -1,5 +1,5 @@
 [package]
-name = "theorem-sync-core"
+name = "modu-sync-core"
 version = "1.6.2"
 edition = "2021"
 description = "Modu sync core library — device identity, QR pairing, and sync protocol types"

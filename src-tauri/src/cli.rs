@@ -84,7 +84,7 @@ const EXIT_APP_RUNNING: i32 = 5;
 
 #[derive(Parser)]
 #[command(
-    name = "theorem",
+    name = "modu",
     version,
     after_help = LOGO.trim(),
     subcommand_required = true
@@ -194,7 +194,7 @@ enum Command {
     Open { book_id: String },
     /// Interactive terminal UI: browse the library and read as text
     Tui,
-    /// Install or inspect the `theorem` symlink in ~/.local/bin
+    /// Install or inspect the `modu` symlink in ~/.local/bin
     SetupCli,
     /// Print version information
     Version,
@@ -289,7 +289,7 @@ fn attach_parent_console() {}
 
 fn dispatch(args: &[String]) -> i32 {
     let cli = match Cli::try_parse_from(
-        std::iter::once("theorem".to_string()).chain(args.iter().cloned()),
+        std::iter::once("modu".to_string()).chain(args.iter().cloned()),
     ) {
         Ok(cli) => cli,
         Err(e) => {
@@ -379,11 +379,11 @@ fn run(command: Command, output: &Output, data_dir: &std::path::Path) -> i32 {
         Command::Version => {
             if output.json {
                 output.print_json(&serde_json::json!({
-                    "name": "theorem",
+                    "name": "modu",
                     "version": env!("CARGO_PKG_VERSION"),
                 }))
             } else {
-                println!("theorem {}", env!("CARGO_PKG_VERSION"));
+                println!("modu {}", env!("CARGO_PKG_VERSION"));
                 0
             }
         }

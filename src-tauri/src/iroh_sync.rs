@@ -8,9 +8,9 @@ use iroh::PublicKey;
 use iroh_docs::engine::LiveEvent;
 use tauri::Emitter;
 
-use theorem_sync_core::sync_crypto;
-use theorem_sync_core::sync_persistence;
-use theorem_sync_core::sync_protocol::{PairedDevice, PairingRequest, PairingResponse};
+use modu_sync_core::sync_crypto;
+use modu_sync_core::sync_persistence;
+use modu_sync_core::sync_protocol::{PairedDevice, PairingRequest, PairingResponse};
 
 #[cfg(test)]
 use crate::sync_access::PeerGate;
@@ -1113,7 +1113,7 @@ async fn handle_pair_req<R: tauri::Runtime>(
             .unwrap_or_else(|| state.fingerprint.clone()),
         sync_doc_ticket,
         relay_url: crate::sync_state::get_iroh_relay_url(),
-        protocol: theorem_sync_core::sync_protocol::SYNC_PROTOCOL,
+        protocol: modu_sync_core::sync_protocol::SYNC_PROTOCOL,
     };
 
     serde_json::to_value(response)
@@ -1277,7 +1277,7 @@ mod pairing_tests {
             node_id: claimed_node_id.into(),
             relay_url: String::new(),
             secret: secret.into(),
-            protocol: theorem_sync_core::sync_protocol::SYNC_PROTOCOL,
+            protocol: modu_sync_core::sync_protocol::SYNC_PROTOCOL,
         };
         send_pair_request(&conn, &request).await
     }

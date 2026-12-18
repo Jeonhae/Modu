@@ -2,7 +2,7 @@
 //! chose, or else the system's (the computer name, or the phone's maker and
 //! model), so two paired devices are never both "Modu Device".
 
-use theorem_sync_core::sync_protocol::clean_device_name;
+use modu_sync_core::sync_protocol::clean_device_name;
 
 /// Used only when the system gives no name at all.
 pub const FALLBACK_NAME: &str = "Modu Device";
@@ -158,7 +158,7 @@ mod tests {
     fn there_is_always_a_name() {
         let name = system_device_name();
         assert!(!name.trim().is_empty());
-        assert!(name.chars().count() <= theorem_sync_core::sync_protocol::MAX_DEVICE_NAME_CHARS);
+        assert!(name.chars().count() <= modu_sync_core::sync_protocol::MAX_DEVICE_NAME_CHARS);
     }
 
     #[test]

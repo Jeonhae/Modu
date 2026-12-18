@@ -1,11 +1,11 @@
 use crate::iroh_sync;
 use crate::sync_state::*;
-use std::sync::Arc;
-use tauri::Emitter;
-use theorem_sync_core::sync_crypto;
-use theorem_sync_core::sync_protocol::{
+use modu_sync_core::sync_crypto;
+use modu_sync_core::sync_protocol::{
     PairedDevice, PairedDeviceInfo, PairingQrData, PairingQrPayload, PairingRequest,
 };
+use std::sync::Arc;
+use tauri::Emitter;
 
 /// Pairing codes carry a one-time secret from version 2 on.
 const PAIRING_VERSION: u8 = 2;
@@ -159,7 +159,7 @@ pub(super) async fn submit_pairing_code(
             .map(|u| u.to_string())
             .unwrap_or_default(),
         secret: qr_payload.secret.clone(),
-        protocol: theorem_sync_core::sync_protocol::SYNC_PROTOCOL,
+        protocol: modu_sync_core::sync_protocol::SYNC_PROTOCOL,
     };
 
     let pairing_response = iroh_sync::send_pair_request(&conn, &pairing_request).await?;

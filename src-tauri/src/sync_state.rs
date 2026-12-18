@@ -11,10 +11,10 @@ use std::sync::Arc;
 use iroh::endpoint::{presets::N0, RelayMode};
 use iroh::{PublicKey, SecretKey};
 use iroh_mdns_address_lookup::MdnsAddressLookup;
+use modu_sync_core::sync_crypto;
+use modu_sync_core::sync_persistence;
+use modu_sync_core::sync_protocol::PairedDevice;
 use tauri::{Emitter, Manager};
-use theorem_sync_core::sync_crypto;
-use theorem_sync_core::sync_persistence;
-use theorem_sync_core::sync_protocol::PairedDevice;
 use tokio::sync::Mutex;
 
 use crate::sync_access::{PairingSessions, PeerAllowlist, PeerGate};
@@ -534,12 +534,12 @@ pub(crate) async fn forget_device_from_peer(
 pub(crate) async fn note_peer_hello(
     app: &tauri::AppHandle,
     device_id: &str,
-    hello: &theorem_sync_core::sync_protocol::PeerHello,
+    hello: &modu_sync_core::sync_protocol::PeerHello,
 ) {
     let Ok(sync_state) = get_sync_state(app) else {
         return;
     };
-    let name = theorem_sync_core::sync_protocol::clean_device_name(&hello.name);
+    let name = modu_sync_core::sync_protocol::clean_device_name(&hello.name);
     let mut upgraded = false;
     let changed = {
         let mut devices = sync_state.transport_state.paired_devices.lock().await;

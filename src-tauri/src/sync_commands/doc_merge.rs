@@ -903,7 +903,7 @@ pub(super) fn combine_doc_values(
                 for value in &parsed {
                     if let Some(raw) = value.get("rhythm").filter(|v| !v.is_null()) {
                         if let Ok(incoming) = serde_json::from_value(raw.clone()) {
-                            let request = theorem_core::reading_rhythm::RhythmRequest {
+                            let request = modu_core::reading_rhythm::RhythmRequest {
                                 today: chrono::Local::now()
                                     .format("%Y-%m-%d")
                                     .to_string()
@@ -914,7 +914,7 @@ pub(super) fn combine_doc_values(
                                 reading: None,
                                 legacy_activity: Vec::new(),
                             };
-                            if let Ok(progress) = theorem_core::reading_rhythm::evaluate(request) {
+                            if let Ok(progress) = modu_core::reading_rhythm::evaluate(request) {
                                 rhythm = Some(progress.state);
                             }
                         }

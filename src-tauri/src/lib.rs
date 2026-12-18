@@ -54,7 +54,7 @@ mod sync_annotations;
 mod sync_commands;
 mod sync_deletions;
 mod sync_state;
-pub use theorem_core::text_normalizer;
+pub use modu_core::text_normalizer;
 #[cfg(not(target_os = "android"))]
 mod tts_desktop;
 #[cfg(target_os = "linux")]

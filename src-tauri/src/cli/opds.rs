@@ -22,8 +22,8 @@ pub(super) fn run_opds(output: &Output, ctx: &Ctx, command: OpdsCommand) -> i32 
     }
 }
 
-fn opds_load_feed(output: &Output, url: &str) -> Result<theorem_core::opds::model::Feed, i32> {
-    use theorem_core::opds::model::Outcome;
+fn opds_load_feed(output: &Output, url: &str) -> Result<modu_core::opds::model::Feed, i32> {
+    use modu_core::opds::model::Outcome;
     match block_on(|| crate::opds_net::load(url, None)) {
         Ok(loaded) => match loaded.outcome {
             Outcome::Feed { feed } => Ok(*feed),

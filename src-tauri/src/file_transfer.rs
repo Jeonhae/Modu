@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use iroh::endpoint;
 use iroh::protocol::ProtocolHandler;
+use modu_sync_core::sync_protocol::{PeerHello, SYNC_PROTOCOL};
 use tauri::Emitter;
-use theorem_sync_core::sync_protocol::{PeerHello, SYNC_PROTOCOL};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 
 const FILE_TRANSFER_ALPN: &[u8] = b"theorem-file/v1";

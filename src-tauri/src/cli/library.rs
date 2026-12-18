@@ -337,7 +337,7 @@ fn library_edit_meta(
 ) -> i32 {
     if title.is_none() && author.is_none() {
         return output
-            .usage("usage: theorem library edit-meta <book-id> --title <title> --author <author>");
+            .usage("usage: modu library edit-meta <book-id> --title <title> --author <author>");
     }
 
     let book = match load_book(ctx, book_id) {

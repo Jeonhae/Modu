@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use iroh::endpoint::{AfterHandshakeOutcome, Connection, EndpointHooks};
 use iroh::PublicKey;
-use theorem_sync_core::sync_protocol::PairedDevice;
+use modu_sync_core::sync_protocol::PairedDevice;
 
 /// The largest pairing message either side accepts. Real ones are under 2 KiB.
 pub const MAX_PAIRING_FRAME: usize = 64 * 1024;

@@ -8,8 +8,8 @@ pub use doc_ops::{DocEntryInput, DocWriteResult};
 use crate::iroh_sync::{self};
 pub use crate::sync_state::SyncState;
 use crate::sync_state::*;
-use theorem_sync_core::sync_crypto;
-use theorem_sync_core::sync_protocol::{DeviceIdentityInfo, PairedDeviceInfo, PairingQrData};
+use modu_sync_core::sync_crypto;
+use modu_sync_core::sync_protocol::{DeviceIdentityInfo, PairedDeviceInfo, PairingQrData};
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -33,7 +33,7 @@ pub fn init_sync(app_data_dir: PathBuf, app_handle: tauri::AppHandle) -> Result<
     let device_id = sync_crypto::compute_device_id(&public_key_bytes);
     let fingerprint = sync_crypto::read_machine_fingerprint();
 
-    let device_name = theorem_sync_core::sync_persistence::load_device_name(&app_data_dir)
+    let device_name = modu_sync_core::sync_persistence::load_device_name(&app_data_dir)
         .unwrap_or_else(crate::device_name::system_device_name);
     // The name is often the host name: kept out of the log.
     log::info!("[sync] Device name loaded");
@@ -240,7 +240,7 @@ pub async fn get_device_identity(app: tauri::AppHandle) -> Result<DeviceIdentity
 
 #[tauri::command]
 pub async fn set_device_fingerprint(fingerprint: String) -> Result<(), String> {
-    theorem_sync_core::sync_crypto::set_fingerprint_from_frontend(&fingerprint);
+    modu_sync_core::sync_crypto::set_fingerprint_from_frontend(&fingerprint);
     log::debug!("[sync] Device fingerprint set from frontend");
     Ok(())
 }
@@ -304,8 +304,8 @@ pub(crate) async fn forget_device(
 pub async fn set_device_name(app: tauri::AppHandle, name: String) -> Result<String, String> {
     let sync_state = get_sync_state(&app)?;
     let state = &sync_state.transport_state;
-    let chosen = theorem_sync_core::sync_protocol::clean_device_name(&name);
-    theorem_sync_core::sync_persistence::save_device_name(&state.app_data_dir, chosen.as_deref())?;
+    let chosen = modu_sync_core::sync_protocol::clean_device_name(&name);
+    modu_sync_core::sync_persistence::save_device_name(&state.app_data_dir, chosen.as_deref())?;
     let name = chosen.unwrap_or_else(crate::device_name::system_device_name);
     *state.device_name.write().unwrap_or_else(|e| e.into_inner()) = name.clone();
     Ok(name)
