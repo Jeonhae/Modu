@@ -19,7 +19,7 @@ use tokio::sync::Mutex;
 
 use crate::sync_access::{PairingSessions, PeerAllowlist, PeerGate};
 
-pub const ALPN: &[u8] = b"theorem-sync/v1";
+pub const ALPN: &[u8] = b"modu-sync/v1";
 pub const ALPN_BYTES: &[u8] = ALPN;
 
 /// How long a connection may go silent before it counts as gone. iroh sends
@@ -646,4 +646,15 @@ pub(crate) fn record_meta(value: &str) -> Option<(Option<String>, Option<i64>)> 
     }
     let id = record.get("id").and_then(|v| v.as_str()).map(String::from);
     Some((id, stamp_of(&record)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_alpn_names_modu_transport() {
+        assert_eq!(ALPN, b"modu-sync/v1");
+        assert_eq!(ALPN_BYTES, ALPN);
+    }
 }

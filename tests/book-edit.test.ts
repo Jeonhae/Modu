@@ -131,8 +131,8 @@ describe("rewriteEpubWithFflate", () => {
         const epub = buildEpub({ hasCover: false });
         const out = rewriteEpubWithFflate(epub, {}, new TextEncoder().encode("new-cover-png"));
         const opf = readText(out, "OEBPS/content.opf");
-        expect(opf).toContain('id="theorem-cover"');
-        expect(opf).toContain('name="cover" content="theorem-cover"');
+        expect(opf).toContain('id="modu-cover"');
+        expect(opf).toContain('name="cover" content="modu-cover"');
         expectBytesEqual(readBytes(out, "OEBPS/cover.png"), new TextEncoder().encode("new-cover-png"));
     });
 });

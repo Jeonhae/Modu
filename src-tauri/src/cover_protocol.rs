@@ -1,4 +1,4 @@
-//! `theorem-cover://` — serves book covers straight from SQLite.
+//! `modu-cover://` — serves book covers straight from SQLite.
 //!
 //! Covers used to be loaded into the webview as base64 `data:` URLs, one IPC
 //! call per book at startup, and kept in the JS heap for every book in the
@@ -7,8 +7,8 @@
 //! shows, and can drop them again.
 //!
 //! URL shape (built by `coverDisplayUrl` in `src/core/lib/storage.ts`):
-//! `theorem-cover://localhost/<book id>?v=<updated_at>` (Linux/macOS) or
-//! `http://theorem-cover.localhost/<book id>?v=<updated_at>` (Windows/Android).
+//! `modu-cover://localhost/<book id>?v=<updated_at>` (Linux/macOS) or
+//! `http://modu-cover.localhost/<book id>?v=<updated_at>` (Windows/Android).
 //! The version query makes each URL immutable, so it is cached for a year.
 
 use crate::database::{sqlite_get_cover_bytes_inner, with_connection};
@@ -18,7 +18,7 @@ use serde::Serialize;
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::AppHandle;
 
-pub const COVER_SCHEME: &str = "theorem-cover";
+pub const COVER_SCHEME: &str = "modu-cover";
 
 /// Split a `data:` URL into its MIME type and decoded bytes.
 pub fn parse_data_url(data_url: &str) -> Option<(String, Vec<u8>)> {
@@ -153,6 +153,11 @@ pub fn sqlite_list_cover_versions(app: AppHandle) -> Result<Vec<CoverVersion>, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cover_scheme_uses_modu_name() {
+        assert_eq!(COVER_SCHEME, "modu-cover");
+    }
 
     #[test]
     fn parses_base64_data_urls() {

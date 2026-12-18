@@ -28,7 +28,7 @@ vi.mock("../src/core/lib/storage", async (importOriginal) => {
         saveCoverDataUrl: vi.fn(async (id: string, dataUrl: string) => {
             saveCalls.push({ id, dataUrl });
             storedCovers.set(id, dataUrl);
-            return `theorem-cover://localhost/${id}?v=new`;
+            return `modu-cover://localhost/${id}?v=new`;
         }),
         deleteCoverImage: vi.fn(async (id: string) => { storedCovers.delete(id); }),
     };
@@ -59,20 +59,20 @@ afterEach(() => {
 
 describe("cover helpers", () => {
     it("builds versioned display URLs and recognises fallback covers", () => {
-        expect(coverDisplayUrl("b 1", 42)).toBe("theorem-cover://localhost/b%201?v=42");
-        expect(coverDisplayUrl("b1", 42, true)).toBe("theorem-cover://localhost/b1?v=42&fallback=1");
-        expect(isFallbackCover("theorem-cover://localhost/b1?v=42&fallback=1")).toBe(true);
+        expect(coverDisplayUrl("b 1", 42)).toBe("modu-cover://localhost/b%201?v=42");
+        expect(coverDisplayUrl("b1", 42, true)).toBe("modu-cover://localhost/b1?v=42&fallback=1");
+        expect(isFallbackCover("modu-cover://localhost/b1?v=42&fallback=1")).toBe(true);
         expect(isFallbackCover("data:image/svg+xml;utf8,<svg/>")).toBe(true);
-        expect(isFallbackCover("theorem-cover://localhost/b1?v=42")).toBe(false);
+        expect(isFallbackCover("modu-cover://localhost/b1?v=42")).toBe(false);
         expect(isFallbackCover(undefined)).toBe(false);
     });
 
     it("book entries only embed tiny inline covers; everything else needs a cover entry", () => {
         expect(coverPathForBookEntry(TINY)).toBe(TINY);
         expect(coverPathForBookEntry(BIG)).toBeUndefined();
-        expect(coverPathForBookEntry("theorem-cover://localhost/b1?v=1")).toBeUndefined();
+        expect(coverPathForBookEntry("modu-cover://localhost/b1?v=1")).toBeUndefined();
         expect(needsCoverEntry(BIG)).toBe(true);
-        expect(needsCoverEntry("theorem-cover://localhost/b1?v=1")).toBe(true);
+        expect(needsCoverEntry("modu-cover://localhost/b1?v=1")).toBe(true);
         expect(needsCoverEntry(TINY)).toBe(false);
         expect(needsCoverEntry(undefined)).toBe(false);
         expect(needsCoverEntry("")).toBe(false);
@@ -87,7 +87,7 @@ describe("cover helpers", () => {
     });
 
     it("applies a peer's cover verbatim, and does nothing when it is already identical", async () => {
-        expect(await applyIncomingCover("b1", BIG)).toBe("theorem-cover://localhost/b1?v=new");
+        expect(await applyIncomingCover("b1", BIG)).toBe("modu-cover://localhost/b1?v=new");
         expect(saveCalls).toEqual([{ id: "b1", dataUrl: BIG }]);
         expect(await applyIncomingCover("b1", BIG)).toBeNull();
         expect(saveCalls).toHaveLength(1);
@@ -98,7 +98,7 @@ describe("cover sync over docs", () => {
     it.each(Array.from({ length: 20 }, (_, i) => i + 1))("a local removal during an incoming cover write stays removed (run %s)", async (run) => {
         const id = `cover-race-${run}`;
         storedCovers.set(id, BIG);
-        useLibraryStore.setState({ books: [{ ...book(id, "theorem-cover://localhost/old"), format: "pdf" }] });
+        useLibraryStore.setState({ books: [{ ...book(id, "modu-cover://localhost/old"), format: "pdf" }] });
         docsEntries = { [`cover:${id}`]: JSON.stringify({ id, dataUrl: TINY, updatedAt: "2026-11-05T10:00:00Z" }) };
         let finishRead!: (value: string) => void;
         let started!: () => void;
@@ -116,16 +116,16 @@ describe("cover sync over docs", () => {
     });
     it.each([undefined, "2026-11-04T10:00:00Z"])("a stale peer cover cannot revert a local edit (stamp: %s)", async (updatedAt) => {
         storedCovers.set("edited-cover", BIG);
-        useLibraryStore.setState({ books: [{ ...book("edited-cover", "theorem-cover://localhost/edited-cover?v=2"), coverUpdatedAt: "2026-11-05T10:00:00Z" }] });
+        useLibraryStore.setState({ books: [{ ...book("edited-cover", "modu-cover://localhost/edited-cover?v=2"), coverUpdatedAt: "2026-11-05T10:00:00Z" }] });
         docsEntries = { "cover:edited-cover": JSON.stringify({ id: "edited-cover", dataUrl: TINY, updatedAt }) };
         await hydrateFromIrohDocs();
         expect(storedCovers.get("edited-cover")).toBe(BIG);
         expect(saveCalls).toHaveLength(0);
-        expect(useLibraryStore.getState().getBook("edited-cover")?.coverPath).toBe("theorem-cover://localhost/edited-cover?v=2");
+        expect(useLibraryStore.getState().getBook("edited-cover")?.coverPath).toBe("modu-cover://localhost/edited-cover?v=2");
     });
 
     it("publishes a cover-only edit even when it is the first notification after subscribing", async () => {
-        useLibraryStore.setState({ books: [book("live-cover", "theorem-cover://localhost/live-cover?v=1")] });
+        useLibraryStore.setState({ books: [book("live-cover", "modu-cover://localhost/live-cover?v=1")] });
         storedCovers.set("live-cover", BIG);
         for (const store of [useLibraryStore, useSettingsStore, useVocabularyStore, useRssStore]) {
             vi.spyOn(store.persist, "hasHydrated").mockReturnValue(true);
@@ -135,7 +135,7 @@ describe("cover sync over docs", () => {
         vi.useFakeTimers();
         const stop = subscribeZustandToIrohDocs();
         try {
-            useLibraryStore.setState({ books: [{ ...book("live-cover", "theorem-cover://localhost/live-cover?v=2"), coverUpdatedAt: "2026-11-05T10:00:00Z" }] });
+            useLibraryStore.setState({ books: [{ ...book("live-cover", "modu-cover://localhost/live-cover?v=2"), coverUpdatedAt: "2026-11-05T10:00:00Z" }] });
             await vi.advanceTimersByTimeAsync(1000);
             const entry = docsWrites.find(w => w.key === "cover:live-cover");
             expect(entry).toBeDefined();
@@ -147,7 +147,7 @@ describe("cover sync over docs", () => {
     });
     it("provisioning sends covers as their own entries and keeps them out of book entries", async () => {
         storedCovers.set("b1", BIG);
-        useLibraryStore.setState({ books: [book("b1", "theorem-cover://localhost/b1?v=1"), book("b2", TINY)] });
+        useLibraryStore.setState({ books: [book("b1", "modu-cover://localhost/b1?v=1"), book("b2", TINY)] });
 
         await provisionToIrohDocs();
 
@@ -159,7 +159,7 @@ describe("cover sync over docs", () => {
 
         // A progress change re-provisions the book entry but not the (unchanged) cover.
         docsWrites.length = 0;
-        useLibraryStore.setState({ books: [{ ...book("b1", "theorem-cover://localhost/b1?v=1"), progress: 0.7 }, book("b2", TINY)] });
+        useLibraryStore.setState({ books: [{ ...book("b1", "modu-cover://localhost/b1?v=1"), progress: 0.7 }, book("b2", TINY)] });
         await provisionToIrohDocs();
         expect(docsWrites.map((w) => w.key)).toContain("book:b1");
         expect(docsWrites.map((w) => w.key)).not.toContain("cover:b1");
@@ -173,7 +173,7 @@ describe("cover sync over docs", () => {
         await hydrateFromIrohDocs();
 
         expect(saveCalls).toEqual([{ id: "b1", dataUrl: BIG }]);
-        expect(useLibraryStore.getState().getBook("b1")?.coverPath).toBe("theorem-cover://localhost/b1?v=new");
+        expect(useLibraryStore.getState().getBook("b1")?.coverPath).toBe("modu-cover://localhost/b1?v=new");
     });
 
     it("still accepts covers embedded in book entries by older app versions", async () => {
@@ -185,7 +185,7 @@ describe("cover sync over docs", () => {
 
     it("retains a newer cover stamp even when the image bytes are already identical", async () => {
         storedCovers.set("identical-cover", BIG);
-        useLibraryStore.setState({ books: [book("identical-cover", "theorem-cover://localhost/identical-cover?v=1")] });
+        useLibraryStore.setState({ books: [book("identical-cover", "modu-cover://localhost/identical-cover?v=1")] });
         docsEntries = { "cover:identical-cover": JSON.stringify({ id: "identical-cover", dataUrl: BIG, updatedAt: "2026-11-05T10:00:00Z" }) };
         await hydrateFromIrohDocs();
         expect(saveCalls).toHaveLength(0);
@@ -194,7 +194,7 @@ describe("cover sync over docs", () => {
 
     it("removes a cover and does not resurrect it from an older peer", async () => {
         storedCovers.set("removed-cover", BIG);
-        useLibraryStore.setState({ books: [book("removed-cover", "theorem-cover://localhost/removed-cover?v=1")] });
+        useLibraryStore.setState({ books: [book("removed-cover", "modu-cover://localhost/removed-cover?v=1")] });
         docsEntries = { "cover:removed-cover": JSON.stringify({ id: "removed-cover", dataUrl: TINY, removed: true, updatedAt: "2026-11-05T10:00:00Z" }) };
         await hydrateFromIrohDocs();
         expect(storedCovers.has("removed-cover")).toBe(false);

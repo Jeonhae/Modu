@@ -207,7 +207,7 @@ impl PairingSessions {
 pub fn verification_code(host: &PublicKey, joiner: &PublicKey, secret: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
-    hasher.update(b"theorem-pair-code-v1");
+    hasher.update(b"modu-pair-code-v1");
     hasher.update(host.as_bytes());
     hasher.update(joiner.as_bytes());
     hasher.update(secret.trim().to_ascii_lowercase().as_bytes());
@@ -502,6 +502,14 @@ mod tests {
     }
 
     #[test]
+    fn pairing_code_uses_modu_salt() {
+        let (host, joiner) = (key(1), key(2));
+        // Regression: changing the salt to `modu-pair-code-v1` must change the
+        // displayed digits (the old salt produced 949426 for these inputs).
+        assert_eq!(verification_code(&host, &joiner, "AB12"), "573436");
+    }
+
+    #[test]
     fn the_gate_opens_only_pairing_to_strangers() {
         let (friend, stranger) = (key(1), key(2));
         let mut devices = HashMap::new();
@@ -509,10 +517,10 @@ mod tests {
         let gate = PeerGate::new(Arc::new(PeerAllowlist::from_devices(&devices)), b"pair/1");
         assert!(gate.admits(b"pair/1", &stranger));
         assert!(!gate.admits(b"/iroh-sync/1", &stranger));
-        assert!(!gate.admits(b"theorem-file/v1", &stranger));
+        assert!(!gate.admits(b"modu-file/v1", &stranger));
         assert!(!gate.admits(b"pair/10", &stranger));
         assert!(gate.admits(b"/iroh-sync/1", &friend));
-        assert!(gate.admits(b"theorem-file/v1", &friend));
+        assert!(gate.admits(b"modu-file/v1", &friend));
     }
 
     #[test]

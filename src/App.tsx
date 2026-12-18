@@ -518,7 +518,7 @@ function App() {
 
             try {
                 const { listen } = await import("@tauri-apps/api/event");
-                unlistenPromise = listen<unknown>("theorem://open-files", (event) => {
+                unlistenPromise = listen<unknown>("modu://open-files", (event) => {
                     const payload = event.payload;
                     const paths = Array.isArray(payload)
                         ? payload.filter((value): value is string => typeof value === "string")

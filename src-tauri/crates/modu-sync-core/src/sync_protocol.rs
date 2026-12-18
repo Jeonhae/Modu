@@ -9,7 +9,10 @@ use serde::{Deserialize, Serialize};
 /// Legacy statistics remain present for peers that do not understand the extension.
 /// 5: optional cover edit stamps and removal markers. Cover entries retain
 /// their image data URL for older peers (a fallback image for removals).
-pub const SYNC_PROTOCOL: u8 = 5;
+/// 6: renamed synced KV keys, pairing-code salt, and cover identifiers to
+/// Modu. Incompatible with protocol 5 in a clean cut: old peers cannot pair
+/// or sync with this version.
+pub const SYNC_PROTOCOL: u8 = 6;
 
 /// The longest device name shown or sent.
 pub const MAX_DEVICE_NAME_CHARS: usize = 64;
@@ -224,6 +227,11 @@ mod tests {
             clean_device_name(&spaced).unwrap(),
             "a".repeat(MAX_DEVICE_NAME_CHARS - 1)
         );
+    }
+
+    #[test]
+    fn sync_protocol_is_modu_protocol_six() {
+        assert_eq!(SYNC_PROTOCOL, 6);
     }
 
     #[test]

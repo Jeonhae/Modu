@@ -160,3 +160,18 @@ describe("Modu icon assets", () => {
         }
     });
 });
+
+describe("Modu cover scheme and open-files event", () => {
+    it("allows only the modu-cover scheme in the webview CSP", () => {
+        const csp = JSON.parse(read("src-tauri/tauri.conf.json")).app.security.csp as string;
+        expect(csp).toContain("modu-cover:");
+        expect(csp).toContain("http://modu-cover.localhost");
+        expect(csp).toContain("https://modu-cover.localhost");
+        expect(csp).not.toContain("theorem-cover");
+    });
+
+    it("emits and listens for the modu://open-files event", () => {
+        expect(read("src-tauri/src/open_files.rs")).toContain('app.emit("modu://open-files"');
+        expect(read("src/App.tsx")).toContain('listen<unknown>("modu://open-files"');
+    });
+});

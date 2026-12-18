@@ -6,7 +6,7 @@ use modu_sync_core::sync_protocol::{PeerHello, SYNC_PROTOCOL};
 use tauri::Emitter;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 
-const FILE_TRANSFER_ALPN: &[u8] = b"theorem-file/v1";
+const FILE_TRANSFER_ALPN: &[u8] = b"modu-file/v1";
 
 pub const ALPN_BYTES: &[u8] = FILE_TRANSFER_ALPN;
 
@@ -853,6 +853,12 @@ pub async fn download_book_file(
 mod tests {
     use super::*;
     use crate::database::{sqlite_set_kv_inner, DataStore};
+
+    #[test]
+    fn file_transfer_alpn_names_modu_transfer() {
+        assert_eq!(FILE_TRANSFER_ALPN, b"modu-file/v1");
+        assert_eq!(ALPN_BYTES, FILE_TRANSFER_ALPN);
+    }
 
     #[test]
     fn resolve_book_rejects_deleted_book_even_with_leftover_book_cache_file() {

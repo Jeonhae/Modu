@@ -20,7 +20,7 @@ const STORAGE_READ_TIMEOUT_MS = 30000;
 
 let tauriFs: typeof import('@tauri-apps/plugin-fs') | null = null;
 
-// Data URLs are only needed for sync/export now (display uses theorem-cover://),
+// Data URLs are only needed for sync/export now (display uses modu-cover://),
 // so keep this small.
 const COVER_CACHE_MAX = 16;
 /** Data URLs shorter than this stay inline (placeholder icons, see ModuBookCover). */
@@ -28,11 +28,11 @@ export const INLINE_COVER_MAX_CHARS = 5000;
 
 /**
  * Display URL for a cover stored in SQLite (desktop/mobile). Served by the
- * Rust `theorem-cover` scheme, so the webview decodes only covers on screen
+ * Rust `modu-cover` scheme, so the webview decodes only covers on screen
  * and nothing is held in the JS heap. `version` busts the immutable cache.
  */
 export function coverDisplayUrl(bookId: string, version: number | string, isFallback = false): string {
-    const base = convertFileSrc(bookId, 'theorem-cover');
+    const base = convertFileSrc(bookId, 'modu-cover');
     return `${base}?v=${encodeURIComponent(String(version))}${isFallback ? '&fallback=1' : ''}`;
 }
 

@@ -27,14 +27,14 @@ afterEach(() => {
 });
 
 describe("ModuBookCover URL safety", () => {
-    it("renders https, image data, blob and theorem-cover sources", () => {
+    it("renders https, image data, blob and modu-cover sources", () => {
         const pngCover = "data:image/png;base64," + "A".repeat(6000);
         for (const url of [
             "https://example.com/cover.jpg",
             pngCover,
             "data:image/svg+xml;utf8,<svg/>",
             "blob:https://example.com/6a1b",
-            "theorem-cover://localhost/abc?v=1",
+            "modu-cover://localhost/abc?v=1",
         ]) {
             const img = render(url).querySelector("img");
             expect(img).not.toBeNull();

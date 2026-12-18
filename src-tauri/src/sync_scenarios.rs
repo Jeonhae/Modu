@@ -943,7 +943,7 @@ async fn an_unpaired_device_gets_nothing_more_and_the_others_carry_on() {
 /// A book entry about the size of a real one (description, cover reference).
 fn book_value(i: usize) -> String {
     format!(
-        "{{\"title\":\"Book {i}\",\"author\":\"Author {a}\",\"description\":\"{d}\",\"coverPath\":\"theorem-cover://{i}\",\"progress\":0.{p},\"tags\":[\"fiction\",\"tag{t}\"]}}",
+        "{{\"title\":\"Book {i}\",\"author\":\"Author {a}\",\"description\":\"{d}\",\"coverPath\":\"modu-cover://{i}\",\"progress\":0.{p},\"tags\":[\"fiction\",\"tag{t}\"]}}",
         a = i % 700,
         d = "A long description of the book. ".repeat(12),
         p = i % 10,

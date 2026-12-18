@@ -179,7 +179,7 @@ fn find_cover_href_by_meta(opf: &str) -> Option<String> {
     None
 }
 
-const COVER_ITEM_ID: &str = "theorem-cover";
+const COVER_ITEM_ID: &str = "modu-cover";
 
 fn insert_cover_manifest_item(opf: &str, href: &str) -> String {
     let close = match find_ci(opf, "</manifest") {
@@ -633,8 +633,8 @@ mod tests {
             rewrite_epub_bytes(&epub, &EpubMetadataEdit::default(), Some(b"new-cover-png"))
                 .unwrap();
         let opf = read_zip_text(&result, "OEBPS/content.opf");
-        assert!(opf.contains("id=\"theorem-cover\""));
-        assert!(opf.contains("name=\"cover\" content=\"theorem-cover\""));
+        assert!(opf.contains("id=\"modu-cover\""));
+        assert!(opf.contains("name=\"cover\" content=\"modu-cover\""));
         let cover = read_zip_bytes(&result, "OEBPS/cover.png");
         assert_eq!(cover, b"new-cover-png");
     }

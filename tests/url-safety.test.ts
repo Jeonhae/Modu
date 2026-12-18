@@ -38,6 +38,7 @@ describe("isSafeLinkUrl", () => {
         expect(isSafeLinkUrl("file:///etc/passwd")).toBe(false);
         expect(isSafeLinkUrl("ftp://example.com/feed")).toBe(false);
         expect(isSafeLinkUrl("blob:https://example.com/6a1b")).toBe(false);
+        expect(isSafeLinkUrl("modu-cover://localhost/abc")).toBe(false);
         expect(isSafeLinkUrl("theorem-cover://localhost/abc")).toBe(false);
     });
 
@@ -52,9 +53,9 @@ describe("isSafeLinkUrl", () => {
 describe("isSafeImageUrl", () => {
     it("accepts image-capable schemes", () => {
         expect(isSafeImageUrl("https://example.com/cover.jpg")).toBe(true);
-        expect(isSafeImageUrl("http://theorem-cover.localhost/abc")).toBe(true);
+        expect(isSafeImageUrl("http://modu-cover.localhost/abc")).toBe(true);
         expect(isSafeImageUrl("blob:https://example.com/6a1b")).toBe(true);
-        expect(isSafeImageUrl("theorem-cover://localhost/abc?v=1")).toBe(true);
+        expect(isSafeImageUrl("modu-cover://localhost/abc?v=1")).toBe(true);
         expect(isSafeImageUrl("covers/fallback.png")).toBe(true);
     });
 
@@ -79,6 +80,7 @@ describe("isSafeImageUrl", () => {
         expect(isSafeImageUrl("java\tscript:alert(1)")).toBe(false);
         expect(isSafeImageUrl("vbscript:msgbox(1)")).toBe(false);
         expect(isSafeImageUrl("file:///etc/passwd")).toBe(false);
+        expect(isSafeImageUrl("theorem-cover://localhost/abc?v=1")).toBe(false);
         expect(isSafeImageUrl("")).toBe(false);
         expect(isSafeImageUrl(null)).toBe(false);
         expect(isSafeImageUrl(undefined)).toBe(false);

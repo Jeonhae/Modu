@@ -185,12 +185,12 @@ export function rewriteEpubWithFflate(
             const entryPath = resolveRelative(opfPath, href);
             const manifestClose = findCi(newOpf, "</manifest");
             if (manifestClose !== -1) {
-                const item = `    <item id="theorem-cover" href="${href}" media-type="image/png" properties="cover-image"/>\n  `;
+                const item = `    <item id="modu-cover" href="${href}" media-type="image/png" properties="cover-image"/>\n  `;
                 newOpf = newOpf.slice(0, manifestClose) + item + newOpf.slice(manifestClose);
             }
             const metaClose = findMetadataSpan(newOpf);
             if (metaClose && findCi(newOpf.slice(metaClose[0], metaClose[1]), 'name="cover"') === -1) {
-                const item = `    <meta name="cover" content="theorem-cover"/>\n  `;
+                const item = `    <meta name="cover" content="modu-cover"/>\n  `;
                 newOpf =
                     newOpf.slice(0, metaClose[0]) + item + newOpf.slice(metaClose[0], metaClose[1]) + newOpf.slice(metaClose[1]);
             }

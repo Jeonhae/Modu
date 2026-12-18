@@ -15,7 +15,7 @@
 const SAFE_LINK_SCHEMES = new Set(["http:", "https:", "mailto:", "tel:"]);
 
 /** Schemes an image source may use. */
-const SAFE_IMAGE_SCHEMES = new Set(["http:", "https:", "blob:", "theorem-cover:"]);
+const SAFE_IMAGE_SCHEMES = new Set(["http:", "https:", "blob:", "modu-cover:"]);
 
 /**
  * `data:` URIs are inert inside `<img>` but execute when navigated to, so

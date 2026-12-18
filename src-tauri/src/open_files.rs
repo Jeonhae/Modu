@@ -124,7 +124,7 @@ pub(crate) fn enqueue_open_paths(app: &tauri::AppHandle, paths: Vec<String>, emi
     }
 
     if emit_event {
-        let _ = app.emit("theorem://open-files", paths);
+        let _ = app.emit("modu://open-files", paths);
     }
 }
 
