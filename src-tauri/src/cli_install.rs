@@ -1,10 +1,10 @@
-//! Installing the `theorem` command (Settings → Terminal CLI and `theorem setup-cli`).
+//! Installing the `modu` command (Settings → Terminal CLI and `modu setup-cli`).
 
 #[cfg(target_os = "linux")]
 use std::path::PathBuf;
 
 /// Tauri command backing the "Enable CLI" toggle. Creates (or refreshes) a
-/// `theorem` symlink in `~/.local/bin` pointing at the running executable.
+/// `modu` symlink in `~/.local/bin` pointing at the running executable.
 #[tauri::command]
 pub(crate) fn setup_linux_cli_symlink() -> Result<String, String> {
     setup_linux_cli_symlink_inner()
@@ -28,7 +28,7 @@ pub fn setup_linux_cli_symlink_inner() -> Result<String, String> {
                     return Ok(link.display().to_string());
                 }
                 return Err(format!(
-                    "Refusing to overwrite existing file {} (not a Theorem symlink)",
+                    "Refusing to overwrite existing file {} (not a Modu symlink)",
                     link.display()
                 ));
             }
@@ -76,8 +76,8 @@ fn cli_symlink_target_exe() -> Result<PathBuf, String> {
             let appimage = PathBuf::from(home)
                 .join(".local")
                 .join("lib")
-                .join("theorem")
-                .join("Theorem.AppImage");
+                .join("modu")
+                .join("Modu.AppImage");
             if appimage.exists() {
                 return Ok(appimage);
             }
@@ -109,7 +109,7 @@ pub(crate) fn cli_setup_status() -> Result<CliSetupStatus, String> {
 
 #[derive(serde::Serialize)]
 pub struct CliSetupStatus {
-    /// A valid `theorem` symlink exists in ~/.local/bin
+    /// A valid `modu` symlink exists in ~/.local/bin
     installed: bool,
     link_path: String,
     is_app_image: bool,
@@ -137,7 +137,7 @@ fn cli_setup_status_inner() -> Result<CliSetupStatus, String> {
     }
 }
 
-/// Tauri command: remove the ~/.local/bin/theorem symlink (toggle OFF).
+/// Tauri command: remove the ~/.local/bin/modu symlink (toggle OFF).
 #[tauri::command]
 pub(crate) fn remove_linux_cli_symlink() -> Result<(), String> {
     #[cfg(target_os = "linux")]
@@ -150,7 +150,7 @@ pub(crate) fn remove_linux_cli_symlink() -> Result<(), String> {
                 Ok(())
             }
             Ok(_) => Err(format!(
-                "Refusing to remove {}: not a Theorem symlink",
+                "Refusing to remove {}: not a Modu symlink",
                 link.display()
             )),
             Err(_) => Ok(()),
@@ -166,19 +166,16 @@ pub(crate) fn remove_linux_cli_symlink() -> Result<(), String> {
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 fn cli_symlink_path() -> Result<PathBuf, String> {
     let home = std::env::var("HOME").map_err(|_| "HOME environment variable not set")?;
-    Ok(PathBuf::from(home)
-        .join(".local")
-        .join("bin")
-        .join("theorem"))
+    Ok(PathBuf::from(home).join(".local").join("bin").join("modu"))
 }
 
-/// Inside Flatpak the executable is `/app/bin/theorem` and `~/.local/bin`
+/// Inside Flatpak the executable is `/app/bin/modu` and `~/.local/bin`
 /// belongs to the sandbox, so a symlink would report success and never work.
 #[cfg(target_os = "linux")]
 fn refuse_in_flatpak(flatpak_id: Option<&str>) -> Result<(), String> {
     match flatpak_id {
         Some(id) => Err(format!(
-            "The theorem command cannot be installed from Flatpak. Run: flatpak run {id} help"
+            "The modu command cannot be installed from Flatpak. Run: flatpak run {id} help"
         )),
         None => Ok(()),
     }
@@ -191,9 +188,9 @@ mod tests {
     #[test]
     fn the_symlink_is_refused_only_inside_flatpak() {
         assert_eq!(refuse_in_flatpak(None), Ok(()));
-        let error = refuse_in_flatpak(Some("work.fundaments.theorem")).unwrap_err();
+        let error = refuse_in_flatpak(Some("io.github.jeonhae.modu")).unwrap_err();
         assert!(
-            error.contains("flatpak run work.fundaments.theorem"),
+            error.contains("flatpak run io.github.jeonhae.modu"),
             "{error}"
         );
     }

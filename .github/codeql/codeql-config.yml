@@ -1,4 +1,4 @@
-name: "Theorem CodeQL configuration"
+name: "Modu CodeQL configuration"
 
 # Keep the analysis focused on code we ship and maintain. Build output,
 # generated Android scaffolding, vendored upstream sources, and test-only

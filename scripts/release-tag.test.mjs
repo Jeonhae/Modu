@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 
 const script = resolve('scripts/release-tag.sh');
 test('release reruns use the requested tag and classify patch releases as prereleases', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'theorem-release-'));
+    const dir = mkdtempSync(join(tmpdir(), 'modu-release-'));
     const env = { PATH: '/usr/bin:/bin', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
     function git(...args) {
         const result = spawnSync('git', args, { cwd: dir, env, encoding: 'utf8' });

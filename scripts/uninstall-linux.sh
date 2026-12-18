@@ -9,7 +9,7 @@ usage() {
     cat <<'EOF'
 Usage: ./scripts/uninstall-linux.sh [--bundle deb|rpm|appimage|auto] [--purge]
 
-Uninstalls Theorem on Linux:
+Uninstalls Modu on Linux:
   - Tries to remove system package manager installs (deb/rpm) when available.
   - Removes local AppImage/fallback install files under ~/.local/.
   - --purge removes deb package config files when using apt/dpkg.
@@ -46,7 +46,7 @@ has_rpm_pkg() {
 }
 
 uninstall_deb_package() {
-    local pkg="theorem"
+    local pkg="modu"
     if ! command -v dpkg-query >/dev/null 2>&1; then
         return
     fi
@@ -74,7 +74,7 @@ uninstall_deb_package() {
 }
 
 uninstall_rpm_package() {
-    local pkg="theorem"
+    local pkg="modu"
     if ! has_rpm_pkg "$pkg"; then
         return
     fi
@@ -94,9 +94,9 @@ uninstall_rpm_package() {
 }
 
 remove_local_install() {
-    local app_dir="$HOME/.local/lib/theorem"
-    local bin_link="$HOME/.local/bin/theorem"
-    local desktop_entry="$HOME/.local/share/applications/theorem.desktop"
+    local app_dir="$HOME/.local/lib/modu"
+    local bin_link="$HOME/.local/bin/modu"
+    local desktop_entry="$HOME/.local/share/applications/modu.desktop"
     local icons_root="$HOME/.local/share/icons/hicolor"
     local removed_local=false
 
@@ -113,7 +113,7 @@ remove_local_install() {
         removed_local=true
     fi
     if [[ -d "$icons_root" ]]; then
-        if find "$icons_root" -type f -path "*/apps/theorem.png" -print -delete | grep -q .; then
+        if find "$icons_root" -type f -path "*/apps/modu.png" -print -delete | grep -q .; then
             removed_local=true
         fi
     fi
@@ -180,7 +180,7 @@ esac
 remove_local_install
 
 if [[ "$did_uninstall" == true ]]; then
-    printf "Theorem uninstall completed.\n"
+    printf "Modu uninstall completed.\n"
 else
-    printf "No Theorem installation was found to uninstall.\n"
+    printf "No Modu installation was found to uninstall.\n"
 fi

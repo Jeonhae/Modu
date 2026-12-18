@@ -1,13 +1,13 @@
-# Maintainer: Fundamentals
+# Maintainer: Jeonhae
 # Contributor: Your Name <your.email@example.com>
-# URL: https://github.com/fundaments-work/Theorem
+# URL: https://github.com/Jeonhae/Modu
 
-pkgname=theorem-bin
+pkgname=modu-bin
 pkgver=1.6.1
 pkgrel=1
 pkgdesc="Local-first desktop reader for PDFs, EPUBs, MOBI, and RSS with highlights, annotations, and Markdown export"
 arch=('x86_64' 'aarch64')
-url="https://github.com/fundaments-work/Theorem"
+url="https://github.com/Jeonhae/Modu"
 license=('MIT')
 depends=(
     'webkit2gtk-4.1'
@@ -18,8 +18,8 @@ depends=(
     'gtk3'
     'libayatana-appindicator'
 )
-provides=('theorem')
-conflicts=('theorem')
+provides=('modu')
+conflicts=('modu')
 
 if [[ "$CARCH" == "x86_64" ]]; then
     _arch="amd64"
@@ -27,13 +27,13 @@ elif [[ "$CARCH" == "aarch64" ]]; then
     _arch="arm64"
 fi
 
-source=("https://github.com/fundaments-work/Theorem/releases/download/v${pkgver}/Theorem_${pkgver}_${_arch}.deb")
+source=("https://github.com/Jeonhae/Modu/releases/download/v${pkgver}/Modu_${pkgver}_${_arch}.deb")
 sha256sums=('SKIP')
 
 package() {
     cd "${srcdir}"
     # .deb is an ar archive; extract it
-    ar x "Theorem_${pkgver}_${_arch}.deb"
+    ar x "Modu_${pkgver}_${_arch}.deb"
     # Extract the data tarball into the package root
     tar xf data.tar.* -C "${pkgdir}"
     # Clean up extracted deb metadata

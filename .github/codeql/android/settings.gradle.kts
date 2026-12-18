@@ -13,7 +13,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "theorem-android-security"
+rootProject.name = "modu-android-security"
 include(":tauri-android", ":tts", ":folder")
 // Cargo metadata supplies the API version locked by the application.
 project(":tauri-android").projectDir = file(file("tauri-path.txt").readText().trim())

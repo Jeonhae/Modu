@@ -96,12 +96,12 @@ jobs:
 
           | Platform | Download |
           |----------|----------|
-          | Windows (x64) | [\`Theorem_${VERSION}_x64-setup.exe\`](${BASE}/Theorem_${VERSION}_x64-setup.exe) |
-          | Windows (x64, MSI) | [\`Theorem_${VERSION}_x64_en-US.msi\`](${BASE}/Theorem_${VERSION}_x64_en-US.msi) |
-          | macOS (Apple Silicon) | [\`Theorem_${VERSION}_aarch64.dmg\`](${BASE}/Theorem_${VERSION}_aarch64.dmg) |
-          | macOS (Intel) | [\`Theorem_${VERSION}_x64.dmg\`](${BASE}/Theorem_${VERSION}_x64.dmg) |
-          | Linux (Debian/Ubuntu) | [\`Theorem_${VERSION}_amd64.deb\`](${BASE}/Theorem_${VERSION}_amd64.deb) |
-          | Linux (any) | [\`Theorem_${VERSION}_amd64.AppImage\`](${BASE}/Theorem_${VERSION}_amd64.AppImage) |
+          | Windows (x64) | [\`Modu_${VERSION}_x64-setup.exe\`](${BASE}/Modu_${VERSION}_x64-setup.exe) |
+          | Windows (x64, MSI) | [\`Modu_${VERSION}_x64_en-US.msi\`](${BASE}/Modu_${VERSION}_x64_en-US.msi) |
+          | macOS (Apple Silicon) | [\`Modu_${VERSION}_aarch64.dmg\`](${BASE}/Modu_${VERSION}_aarch64.dmg) |
+          | macOS (Intel) | [\`Modu_${VERSION}_x64.dmg\`](${BASE}/Modu_${VERSION}_x64.dmg) |
+          | Linux (Debian/Ubuntu) | [\`Modu_${VERSION}_amd64.deb\`](${BASE}/Modu_${VERSION}_amd64.deb) |
+          | Linux (any) | [\`Modu_${VERSION}_amd64.AppImage\`](${BASE}/Modu_${VERSION}_amd64.AppImage) |
           | Android (arm64, most phones) | [\`app-arm64-release.apk\`](${BASE}/app-arm64-release.apk) |
           | Android (32-bit arm) | [\`app-arm-release.apk\`](${BASE}/app-arm-release.apk) |
           | Android (x86_64 emulator) | [\`app-x86_64-release.apk\`](${BASE}/app-x86_64-release.apk) |
@@ -109,7 +109,7 @@ jobs:
 
           **Linux one-liner:** \`curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/scripts/install-linux.sh | bash\`
 
-          > Desktop builds **auto-update** in place (Settings → Help → Check for Updates). Android updates are manual unless installed via F-Droid.
+          > Desktop updates are installed manually from the downloads above; Modu has no in-app updater. Android updates are manual unless installed via F-Droid.
           EOF
 
       - name: Create or Update Release
@@ -117,7 +117,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.resolve-tag.outputs.tag }}
-          name: Theorem ${{ steps.resolve-tag.outputs.VERSION }}
+          name: Modu ${{ steps.resolve-tag.outputs.VERSION }}
           body_path: release_notes.md
           draft: true
           prerelease: ${{ steps.resolve-tag.outputs.prerelease }}
@@ -175,22 +175,20 @@ jobs:
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ env.RELEASE_TAG }}
           releaseId: ${{ needs.create-release.outputs.release_id }}
-          releaseName: "Theorem ${{ env.RELEASE_TAG }}"
+          releaseName: "Modu ${{ env.RELEASE_TAG }}"
           releaseDraft: true
           prerelease: ${{ needs.create-release.outputs.prerelease }}
           uploadUpdaterJson: false
           retryAttempts: 2
           args: --target x86_64-unknown-linux-gnu --config src-tauri/tauri.ci.conf.json
 
-      - name: Verify installers and updater signatures
+      - name: Verify installers
         shell: bash
         env:
-          EXPECTED_ASSETS: "deb/*.deb appimage/*.AppImage appimage/*.AppImage.sig"
+          EXPECTED_ASSETS: "deb/*.deb appimage/*.AppImage"
         run: bash scripts/check-release-assets.sh "$EXPECTED_ASSETS"
 
   build-macos-intel:
@@ -253,8 +251,6 @@ jobs:
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -264,7 +260,7 @@ jobs:
         with:
           tagName: ${{ env.RELEASE_TAG }}
           releaseId: ${{ needs.create-release.outputs.release_id }}
-          releaseName: "Theorem ${{ env.RELEASE_TAG }}"
+          releaseName: "Modu ${{ env.RELEASE_TAG }}"
           releaseDraft: true
           prerelease: ${{ needs.create-release.outputs.prerelease }}
           uploadUpdaterJson: false
@@ -276,23 +272,21 @@ jobs:
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPLE_SIGNING_IDENTITY: "-"
         with:
           tagName: ${{ env.RELEASE_TAG }}
           releaseId: ${{ needs.create-release.outputs.release_id }}
-          releaseName: "Theorem ${{ env.RELEASE_TAG }}"
+          releaseName: "Modu ${{ env.RELEASE_TAG }}"
           releaseDraft: true
           prerelease: ${{ needs.create-release.outputs.prerelease }}
           uploadUpdaterJson: false
           retryAttempts: 2
           args: --target x86_64-apple-darwin --config src-tauri/tauri.ci.conf.json
 
-      - name: Verify installers and updater signatures
+      - name: Verify installers
         shell: bash
         env:
-          EXPECTED_ASSETS: "dmg/*.dmg macos/*.app.tar.gz macos/*.app.tar.gz.sig"
+          EXPECTED_ASSETS: "dmg/*.dmg"
         run: bash scripts/check-release-assets.sh "$EXPECTED_ASSETS"
 
   build-macos-arm:
@@ -352,8 +346,6 @@ jobs:
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -363,7 +355,7 @@ jobs:
         with:
           tagName: ${{ env.RELEASE_TAG }}
           releaseId: ${{ needs.create-release.outputs.release_id }}
-          releaseName: "Theorem ${{ env.RELEASE_TAG }}"
+          releaseName: "Modu ${{ env.RELEASE_TAG }}"
           releaseDraft: true
           prerelease: ${{ needs.create-release.outputs.prerelease }}
           uploadUpdaterJson: false
@@ -375,23 +367,21 @@ jobs:
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPLE_SIGNING_IDENTITY: "-"
         with:
           tagName: ${{ env.RELEASE_TAG }}
           releaseId: ${{ needs.create-release.outputs.release_id }}
-          releaseName: "Theorem ${{ env.RELEASE_TAG }}"
+          releaseName: "Modu ${{ env.RELEASE_TAG }}"
           releaseDraft: true
           prerelease: ${{ needs.create-release.outputs.prerelease }}
           uploadUpdaterJson: false
           retryAttempts: 2
           args: --target aarch64-apple-darwin --config src-tauri/tauri.ci.conf.json
 
-      - name: Verify installers and updater signatures
+      - name: Verify installers
         shell: bash
         env:
-          EXPECTED_ASSETS: "dmg/*.dmg macos/*.app.tar.gz macos/*.app.tar.gz.sig"
+          EXPECTED_ASSETS: "dmg/*.dmg"
         run: bash scripts/check-release-assets.sh "$EXPECTED_ASSETS"
 
   build-windows:
@@ -429,22 +419,20 @@ jobs:
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ env.RELEASE_TAG }}
           releaseId: ${{ needs.create-release.outputs.release_id }}
-          releaseName: "Theorem ${{ env.RELEASE_TAG }}"
+          releaseName: "Modu ${{ env.RELEASE_TAG }}"
           releaseDraft: true
           prerelease: ${{ needs.create-release.outputs.prerelease }}
           uploadUpdaterJson: false
           retryAttempts: 2
           args: --config src-tauri/tauri.ci.conf.json
 
-      - name: Verify installers and updater signatures
+      - name: Verify installers
         shell: bash
         env:
-          EXPECTED_ASSETS: "nsis/*-setup.exe nsis/*-setup.exe.sig msi/*.msi msi/*.msi.sig"
+          EXPECTED_ASSETS: "nsis/*-setup.exe msi/*.msi"
         run: bash scripts/check-release-assets.sh "$EXPECTED_ASSETS"
 
   build-android:
@@ -528,14 +516,14 @@ jobs:
               '        storeFile = file(keystoreProperties["storeFile"] as String)' \
               '        storePassword = keystoreProperties["password"] as String' \
               '    }' \
-              '}' > /tmp/theorem-signing-snippet.kts
+              '}' > /tmp/modu-signing-snippet.kts
             awk '
               BEGIN { inserted=0 }
               /buildTypes \{/ && !inserted {
-                while ((getline line < "/tmp/theorem-signing-snippet.kts") > 0) {
+                while ((getline line < "/tmp/modu-signing-snippet.kts") > 0) {
                   print "    " line
                 }
-                close("/tmp/theorem-signing-snippet.kts")
+                close("/tmp/modu-signing-snippet.kts")
                 inserted=1
               }
               { print }
@@ -646,11 +634,11 @@ jobs:
           if [[ -z "$STORE_PASSWORD" ]]; then
             STORE_PASSWORD="$KEY_PASSWORD"
           fi
-          printf '%s' "$KEY_B64" | base64 --decode > "$RUNNER_TEMP/theorem-release.jks"
+          printf '%s' "$KEY_B64" | base64 --decode > "$RUNNER_TEMP/modu-release.jks"
           cat > src-tauri/gen/android/keystore.properties <<EOF
           keyAlias=$KEY_ALIAS
           password=$KEY_PASSWORD
-          storeFile=$RUNNER_TEMP/theorem-release.jks
+          storeFile=$RUNNER_TEMP/modu-release.jks
           EOF
 
       - name: Build Android release artifacts
@@ -706,11 +694,11 @@ jobs:
         with:
           ref: ${{ needs.create-release.outputs.release_sha }}
 
-      - name: Verify release assets, reconcile latest.json, and publish
+      - name: Verify release assets and publish
         uses: actions/github-script@v9
         with:
           script: |
-            const { assertReleaseAssets, buildUpdaterManifest } = require('./scripts/release-target.cjs');
+            const { assertReleaseAssets } = require('./scripts/release-target.cjs');
             const release_id = Number(${{ toJSON(needs.create-release.outputs.release_id) }});
             const tag = ${{ toJSON(needs.create-release.outputs.release_tag) }};
             const { data: release } = await github.rest.repos.getRelease({ ...context.repo, release_id });
@@ -723,48 +711,4 @@ jobs:
               per_page: 100,
             });
             assertReleaseAssets(assets.map((asset) => asset.name));
-
-            const sigAssets = assets.filter((asset) => asset.name.endsWith('.sig'));
-            const signaturesByAsset = {};
-            for (const asset of sigAssets) {
-              const resp = await github.rest.repos.getReleaseAsset({
-                ...context.repo,
-                asset_id: asset.id,
-                headers: { accept: 'application/octet-stream' },
-              });
-              const content = Buffer.isBuffer(resp.data)
-                ? resp.data.toString('utf8')
-                : typeof resp.data === 'string'
-                  ? resp.data
-                  : Buffer.from(resp.data).toString('utf8');
-              signaturesByAsset[asset.name] = content;
-            }
-            const manifest = buildUpdaterManifest({
-              version: tag,
-              notes: `Theorem ${tag}`,
-              pubDate: new Date().toISOString(),
-              downloadBaseUrl: `https://github.com/${context.repo.owner}/${context.repo.repo}/releases/download/${tag}`,
-              signaturesByAsset,
-            });
-            for (const existing of assets.filter((asset) => asset.name === 'latest.json')) {
-              await github.rest.repos.deleteReleaseAsset({ ...context.repo, asset_id: existing.id });
-            }
-            await github.rest.repos.uploadReleaseAsset({
-              ...context.repo,
-              release_id,
-              name: 'latest.json',
-              data: JSON.stringify(manifest, null, 2),
-              headers: { 'content-type': 'application/json' },
-            });
             await github.rest.repos.updateRelease({ ...context.repo, release_id, draft: false });
-
-      # GITHUB_TOKEN publication does not trigger the release-event workflow.
-      - name: Notify Studio & Landing
-        uses: ./.github/actions/notify-landing
-        with:
-          ref: ${{ needs.create-release.outputs.release_tag }}
-          sha: ${{ needs.create-release.outputs.release_sha }}
-          deploy-landing: 'true'
-        env:
-          GH_TOKEN: ${{ secrets.STUDIO_SYNC_TOKEN }}
-          DEPLOY_HOOK: ${{ secrets.CLOUDFLARE_DEPLOY_HOOK_URL }}

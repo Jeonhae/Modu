@@ -1,4 +1,4 @@
-// Launches the real Theorem binary under tauri-driver with a throwaway data
+// Launches the real Modu binary under tauri-driver with a throwaway data
 // directory, and exposes user-level actions (find by role/label/text, click,
 // type, wait). Tests talk to this API only.
 
@@ -15,9 +15,9 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 export const REPO = resolve(HERE, "../..");
 export const APP_ID = "io.github.jeonhae.modu";
 const A11Y = readFileSync(join(HERE, "a11y-page.js"), "utf8");
-const ARTIFACTS = process.env.THEOREM_E2E_ARTIFACTS || join(REPO, "e2e", ".artifacts");
+const ARTIFACTS = process.env.MODU_E2E_ARTIFACTS || join(REPO, "e2e", ".artifacts");
 
-export const BINARY = process.env.THEOREM_E2E_BINARY || join(REPO, "src-tauri", "target", "debug", "theorem");
+export const BINARY = process.env.MODU_E2E_BINARY || join(REPO, "src-tauri", "target", "debug", "modu");
 const TAURI_DRIVER = process.env.TAURI_DRIVER || "tauri-driver";
 
 export const Keys = { Enter: "", Escape: "", Right: "", Left: "", PageDown: "", Tab: "", Backspace: "" };
@@ -49,7 +49,7 @@ process.on("exit", () => {
 export class Sandbox {
     constructor(name) {
         this.name = name;
-        this.root = mkdtempSync(join(process.env.THEOREM_E2E_TMP || tmpdir(), `theorem-e2e-${name}-`));
+        this.root = mkdtempSync(join(process.env.MODU_E2E_TMP || tmpdir(), `modu-e2e-${name}-`));
         this.home = join(this.root, "home");
         this.files = join(this.root, "files");
         mkdirSync(this.home, { recursive: true });
@@ -70,7 +70,7 @@ export class Sandbox {
             LIBGL_ALWAYS_SOFTWARE: "1",
             NO_AT_BRIDGE: "1",
             // Answers for native dialogs (e2e builds only, see src-tauri/src/e2e_hooks.rs).
-            THEOREM_E2E_DIALOGS: join(this.root, "dialogs"),
+            MODU_E2E_DIALOGS: join(this.root, "dialogs"),
         };
         delete this.env.WEBKIT_DISABLE_COMPOSITING_MODE;
         this.driver = null;
@@ -186,7 +186,7 @@ export class Sandbox {
             this.driver = null;
             this.driverGroup = null;
         }
-        if (!keep && !process.env.THEOREM_E2E_KEEP) rmSync(this.root, { recursive: true, force: true });
+        if (!keep && !process.env.MODU_E2E_KEEP) rmSync(this.root, { recursive: true, force: true });
     }
 }
 

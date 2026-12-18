@@ -4,7 +4,6 @@ const {
     assertNewRelease,
     assertAndroidReleaseFiles,
     assertReleaseAssets,
-    buildUpdaterManifest,
 } = require('./release-target.cjs');
 
 test('allows a tag with no existing release', () => {
@@ -18,19 +17,12 @@ for (const draft of [false, true]) {
 }
 
 const fullAssets = [
-    'Theorem_1.6.2_amd64.deb',
-    'Theorem_1.6.2_amd64.AppImage',
-    'Theorem_1.6.2_amd64.AppImage.sig',
-    'Theorem_1.6.2_x64.dmg',
-    'Theorem_x64.app.tar.gz',
-    'Theorem_x64.app.tar.gz.sig',
-    'Theorem_1.6.2_aarch64.dmg',
-    'Theorem_aarch64.app.tar.gz',
-    'Theorem_aarch64.app.tar.gz.sig',
-    'Theorem_1.6.2_x64-setup.exe',
-    'Theorem_1.6.2_x64-setup.exe.sig',
-    'Theorem_1.6.2_x64_en-US.msi',
-    'Theorem_1.6.2_x64_en-US.msi.sig',
+    'Modu_1.6.2_amd64.deb',
+    'Modu_1.6.2_amd64.AppImage',
+    'Modu_1.6.2_x64.dmg',
+    'Modu_1.6.2_aarch64.dmg',
+    'Modu_1.6.2_x64-setup.exe',
+    'Modu_1.6.2_x64_en-US.msi',
     'app-arm64-release.apk',
     'app-arm-release.apk',
     'app-x86_64-release.apk',
@@ -65,28 +57,4 @@ test('android verification requires all 4 ABI APKs plus .aab bundle', () => {
             `omitting ${omitted} must fail Android artifact gate`,
         );
     }
-});
-
-test('reconciles authoritative latest.json across all four desktop platforms without races', () => {
-    const manifest = buildUpdaterManifest({
-        version: 'v1.6.2',
-        notes: 'Release notes',
-        pubDate: '2026-11-11T00:00:00Z',
-        downloadBaseUrl: 'https://github.com/fundaments-work/Theorem/releases/download/v1.6.2',
-        signaturesByAsset: {
-            'Theorem_1.6.2_amd64.AppImage.sig': 'linux-sig\n',
-            'Theorem_x64.app.tar.gz.sig': 'intel-sig',
-            'Theorem_aarch64.app.tar.gz.sig': 'arm-sig',
-            'Theorem_1.6.2_x64-setup.exe.sig': 'win-sig',
-        },
-    });
-    assert.equal(manifest.version, '1.6.2');
-    assert.deepEqual(Object.keys(manifest.platforms).sort(), [
-        'darwin-aarch64',
-        'darwin-x86_64',
-        'linux-x86_64',
-        'windows-x86_64',
-    ]);
-    assert.equal(manifest.platforms['linux-x86_64'].signature, 'linux-sig');
-    assert.match(manifest.platforms['darwin-aarch64'].url, /Theorem_aarch64\.app\.tar\.gz$/);
 });

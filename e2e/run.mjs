@@ -8,7 +8,7 @@
 //   pnpm e2e library         run specs whose file name contains "library"
 //
 // Isolation: the app runs on a private D-Bus session bus (so the single-instance
-// plugin cannot find, or forward to, a Theorem the user has open) and on a
+// plugin cannot find, or forward to, a Modu the user has open) and on a
 // private headless display (mutter --headless, or Xvfb when mutter is missing),
 // with HOME and XDG_* pointing into a temporary directory per spec.
 
@@ -123,7 +123,7 @@ env.DBUS_SESSION_BUS_ADDRESS = busAddress;
 for (let i = 0; i < 50 && !existsSync(join(runtime, "bus")); i++) await sleep(50);
 
 // 2. Private headless display.
-const display = process.env.THEOREM_E2E_DISPLAY || (which("mutter") ? "mutter" : which("Xvfb") ? "xvfb" : null);
+const display = process.env.MODU_E2E_DISPLAY || (which("mutter") ? "mutter" : which("Xvfb") ? "xvfb" : null);
 if (display === "mutter") {
     // A display name of this run's own, never one a previous run may still hold.
     const waylandDisplay = `e2e-${process.pid}`;
@@ -152,14 +152,14 @@ if (display === "mutter") {
 }
 
 if (argv.includes("--explore")) {
-    const r = spawnSync(process.execPath, [join(REPO, "e2e", process.env.E2E_SCRIPT || "explore.mjs"), ...filters], { env: { ...env, THEOREM_E2E_TMP: tmpdir() }, stdio: "inherit" });
+    const r = spawnSync(process.execPath, [join(REPO, "e2e", process.env.E2E_SCRIPT || "explore.mjs"), ...filters], { env: { ...env, MODU_E2E_TMP: tmpdir() }, stdio: "inherit" });
     process.exit(r.status ?? 1);
 }
 
 // 3. Specs, one at a time (each launches its own app).
 const started = Date.now();
 const res = spawnSync(process.execPath, ["--test", "--test-concurrency=1", "--test-reporter=spec", ...specs], {
-    env: { ...env, THEOREM_E2E_TMP: tmpdir() },
+    env: { ...env, MODU_E2E_TMP: tmpdir() },
     stdio: "inherit",
     cwd: REPO,
 });

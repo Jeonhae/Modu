@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>work.fundaments.theorem</id>
+  <id>io.github.jeonhae.modu</id>
 
-  <name>Theorem</name>
+  <name>Modu</name>
   <summary>Read and annotate books and feeds</summary>
 
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
 
-  <developer id="work.fundaments">
-    <name>Fundaments</name>
+  <developer id="io.github.jeonhae">
+    <name>Jeonhae</name>
   </developer>
 
   <description>
     <p>
-      Theorem is a local-first reader for e-books, PDFs, comics and RSS feeds. Your library,
+      Modu is a local-first reader for e-books, PDFs, comics and RSS feeds. Your library,
       highlights and notes stay on your device: there is no account and no subscription.
     </p>
     <ul>
@@ -28,13 +28,13 @@
     </ul>
   </description>
 
-  <launchable type="desktop-id">work.fundaments.theorem.desktop</launchable>
+  <launchable type="desktop-id">io.github.jeonhae.modu.desktop</launchable>
 
-  <url type="homepage">https://theorem.fundaments.work</url>
-  <url type="bugtracker">https://github.com/Fundaments-Work/Theorem/issues</url>
-  <url type="help">https://fundaments.work/docs/theorem/</url>
-  <url type="vcs-browser">https://github.com/Fundaments-Work/Theorem</url>
-  <url type="contribute">https://github.com/Fundaments-Work/Theorem/blob/main/CONTRIBUTING.md</url>
+  <url type="homepage">https://github.com/Jeonhae/Modu</url>
+  <url type="bugtracker">https://github.com/Jeonhae/Modu/issues</url>
+  <url type="help">https://github.com/Jeonhae/Modu#readme</url>
+  <url type="vcs-browser">https://github.com/Jeonhae/Modu</url>
+  <url type="contribute">https://github.com/Jeonhae/Modu/blob/main/CONTRIBUTING.md</url>
 
   <branding>
     <color type="primary" scheme_preference="light">#c6f135</color>
@@ -51,28 +51,11 @@
     <control>pointing</control>
   </recommends>
 
-  <screenshots>
-    <screenshot type="default">
-      <image>https://raw.githubusercontent.com/Fundaments-Work/Theorem/v1.6.1/docs/screenshots/library-grid.png</image>
-      <caption>The library, with covers and reading progress</caption>
-    </screenshot>
-    <screenshot>
-      <image>https://raw.githubusercontent.com/Fundaments-Work/Theorem/v1.6.1/docs/screenshots/reader-dark-highlights.png</image>
-      <caption>Reading a book with highlights</caption>
-    </screenshot>
-    <screenshot>
-      <image>https://raw.githubusercontent.com/Fundaments-Work/Theorem/v1.6.1/docs/screenshots/notes.png</image>
-      <caption>Highlights and notes in the Workbench</caption>
-    </screenshot>
-    <screenshot>
-      <image>https://raw.githubusercontent.com/Fundaments-Work/Theorem/v1.6.1/docs/screenshots/discover.png</image>
-      <caption>Finding free books in Discover</caption>
-    </screenshot>
-  </screenshots>
+  <!-- Modu screenshots will be added later. -->
 
   <releases>
     <release version="1.6.1" type="development" date="2026-11-05">
-      <url type="details">https://github.com/Fundaments-Work/Theorem/releases/tag/v1.6.1</url>
+      <url type="details">https://github.com/Jeonhae/Modu/releases/tag/v1.6.1</url>
       <description>
         <ul>
           <li>Edited book details and covers stay edited after sync</li>
@@ -81,7 +64,7 @@
       </description>
     </release>
     <release version="1.6.0" date="2026-10-26">
-      <url type="details">https://github.com/Fundaments-Work/Theorem/releases/tag/v1.6.0</url>
+      <url type="details">https://github.com/Jeonhae/Modu/releases/tag/v1.6.0</url>
       <description>
         <ul>
           <li>Smart shelves that fill themselves, and nested shelves</li>

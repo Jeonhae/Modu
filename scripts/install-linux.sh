@@ -19,7 +19,7 @@ output_dir=""
 if [[ -n "$repo_root" && -d "$repo_root" ]]; then
     output_dir="$repo_root/dist/packages/linux"
 fi
-output_dir="${output_dir:-/tmp/theorem-install}"
+output_dir="${output_dir:-/tmp/modu-install}"
 
 # ── Logging ──
 log_info()  { echo "[$(date +'%H:%M:%S')] INFO: $*" >&2; }
@@ -39,27 +39,27 @@ case "$ARCH" in
     x86_64)  ARCH="amd64"  ;;
     aarch64)
         log_error "No Linux build for ARM (aarch64) is published yet; only x86_64."
-        log_error "Build from source: https://github.com/fundaments-work/Theorem#quick-start-development"
+        log_error "Build from source: https://github.com/Jeonhae/Modu#quick-start-development"
         exit 1 ;;
     *)       log_error "Unsupported architecture: $ARCH"; exit 1 ;;
 esac
 
-GH_REPO="fundaments-work/Theorem"
+GH_REPO="Jeonhae/Modu"
 
 # ── Paths ──
-APP_DIR="$HOME/.local/lib/theorem"
+APP_DIR="$HOME/.local/lib/modu"
 BIN_DIR="$HOME/.local/bin"
 
 # ── Kill running instances ──
-kill_theorem() {
+kill_modu() {
     local pids
-    pids="$(pgrep -x theorem 2>/dev/null || true)"
+    pids="$(pgrep -x modu 2>/dev/null || true)"
     if [[ -n "$pids" ]]; then
-        log_info "Stopping running Theorem process(es): $(echo "$pids" | tr '\n' ' ')"
+        log_info "Stopping running Modu process(es): $(echo "$pids" | tr '\n' ' ')"
         kill -TERM $pids 2>/dev/null || true
         sleep 1
         # Force kill if still running
-        pids="$(pgrep -x theorem 2>/dev/null || true)"
+        pids="$(pgrep -x modu 2>/dev/null || true)"
         if [[ -n "$pids" ]]; then
             kill -KILL $pids 2>/dev/null || true
         fi
@@ -73,9 +73,9 @@ download_release() {
     local pattern=""
 
     case "$bundle_type" in
-        deb)      pattern="Theorem_${VERSION}_${ARCH}.deb" ;;
-        rpm)      pattern="Theorem-${VERSION}-1.${ARCH}.rpm" ;;
-        appimage) pattern="Theorem_${VERSION}_${ARCH}.AppImage" ;;
+        deb)      pattern="Modu_${VERSION}_${ARCH}.deb" ;;
+        rpm)      pattern="Modu-${VERSION}-1.${ARCH}.rpm" ;;
+        appimage) pattern="Modu_${VERSION}_${ARCH}.AppImage" ;;
     esac
 
     local -r url="https://github.com/$GH_REPO/releases/download/v${VERSION}/$pattern"
@@ -129,24 +129,24 @@ install_deb_locally() {
 
     mkdir -p "$APP_DIR" "$BIN_DIR" "$HOME/.local/share/applications" "$icons_root"
     rm -rf "$APP_DIR/usr"
-    rm -f "$BIN_DIR/theorem-daemon"
+    rm -f "$BIN_DIR/modu-daemon"
 
     bsdtar -xf "$artifact" -C "$temp_dir"
     bsdtar -xzf "$temp_dir/data.tar.gz" -C "$APP_DIR"
 
-    ln -sf "$APP_DIR/usr/bin/theorem" "$BIN_DIR/theorem"
-    cp -f "$APP_DIR/usr/share/applications/Theorem.desktop" "$HOME/.local/share/applications/theorem.desktop"
-    sed -i "s|^Exec=theorem|Exec=$BIN_DIR/theorem|" "$HOME/.local/share/applications/theorem.desktop"
+    ln -sf "$APP_DIR/usr/bin/modu" "$BIN_DIR/modu"
+    cp -f "$APP_DIR/usr/share/applications/Modu.desktop" "$HOME/.local/share/applications/modu.desktop"
+    sed -i "s|^Exec=modu|Exec=$BIN_DIR/modu|" "$HOME/.local/share/applications/modu.desktop"
 
     while IFS= read -r icon; do
         local relative_path="${icon#"$APP_DIR/usr/share/icons/hicolor/"}"
         install -Dm644 "$icon" "$icons_root/$relative_path"
-    done < <(find "$APP_DIR/usr/share/icons/hicolor" -type f -name "theorem.png" 2>/dev/null || true)
+    done < <(find "$APP_DIR/usr/share/icons/hicolor" -type f -name "modu.png" 2>/dev/null || true)
 
     update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
     gtk-update-icon-cache -q "$icons_root" 2>/dev/null || true
 
-    log_info "Installed Theorem into $APP_DIR"
+    log_info "Installed Modu into $APP_DIR"
 }
 
 # ── AppImage install ──
@@ -155,10 +155,10 @@ install_appimage() {
     local -r icons_root="$HOME/.local/share/icons/hicolor"
     mkdir -p "$APP_DIR" "$BIN_DIR" "$HOME/.local/share/applications"
     rm -rf "$APP_DIR/usr"
-    rm -f "$BIN_DIR/theorem-daemon"
+    rm -f "$BIN_DIR/modu-daemon"
 
-    install -Dm755 "$artifact" "$APP_DIR/Theorem.AppImage"
-    ln -sf "$APP_DIR/Theorem.AppImage" "$BIN_DIR/theorem"
+    install -Dm755 "$artifact" "$APP_DIR/Modu.AppImage"
+    ln -sf "$APP_DIR/Modu.AppImage" "$BIN_DIR/modu"
 
     # The icon of the version being installed: from this checkout when run
     # from the repo, else from that release's tag.
@@ -167,32 +167,32 @@ install_appimage() {
         file="${size#*:}"
         size="${size%%:*}"
         if [[ -n "$repo_root" && -f "$repo_root/src-tauri/icons/$file" ]]; then
-            install -Dm644 "$repo_root/src-tauri/icons/$file" "$icons_root/$size/apps/theorem.png"
+            install -Dm644 "$repo_root/src-tauri/icons/$file" "$icons_root/$size/apps/modu.png"
         else
             mkdir -p "$icons_root/$size/apps"
-            curl -fsSL -o "$icons_root/$size/apps/theorem.png" \
+            curl -fsSL -o "$icons_root/$size/apps/modu.png" \
                 "https://raw.githubusercontent.com/$GH_REPO/v$VERSION/src-tauri/icons/$file" \
                 || log_warn "Could not download the $size icon"
         fi
     done
 
-    cat > "$HOME/.local/share/applications/theorem.desktop" <<DESKTOP
+    cat > "$HOME/.local/share/applications/modu.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Theorem
+Name=Modu
 Comment=Local-first reader for PDFs, EPUBs, and RSS with markdown export.
-Exec=$BIN_DIR/theorem %F
-Icon=theorem
+Exec=$BIN_DIR/modu %F
+Icon=modu
 Terminal=false
 Categories=Education;
 MimeType=application/epub+zip;application/x-mobipocket-ebook;application/vnd.amazon.ebook;application/vnd.amazon.mobi8-ebook;application/x-fictionbook+xml;application/vnd.comicbook+zip;application/vnd.comicbook-rar;application/pdf;
-StartupWMClass=theorem
+StartupWMClass=modu
 DESKTOP
 
     update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
     gtk-update-icon-cache -q "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
 
-    log_info "Installed AppImage to $APP_DIR/Theorem.AppImage"
+    log_info "Installed AppImage to $APP_DIR/Modu.AppImage"
 }
 
 # ── Usage ──
@@ -200,7 +200,7 @@ usage() {
     cat <<EOF
 Usage: ./scripts/install-linux.sh [--version VERSION] [--beta] [--bundle deb|rpm|appimage]
 
-Downloads Theorem from GitHub and installs it.
+Downloads Modu from GitHub and installs it.
 If --version is omitted, auto-detects the latest stable release (or latest beta with --beta).
 
 Options:
@@ -266,10 +266,10 @@ if [[ "$bundle" == "auto" ]]; then
     bundle="$(detect_bundle)"
 fi
 
-log_info "Installing Theorem v$VERSION ($bundle) for $ARCH"
+log_info "Installing Modu v$VERSION ($bundle) for $ARCH"
 
 # Kill running instances before replacing files
-kill_theorem
+kill_modu
 
 # Download
 download_release "$bundle"
@@ -303,12 +303,12 @@ case "$bundle" in
         ;;
 esac
 
-log_info "Theorem v$VERSION installed successfully"
-log_info "App: $BIN_DIR/theorem"
+log_info "Modu v$VERSION installed successfully"
+log_info "App: $BIN_DIR/modu"
 
 if command -v pacman >/dev/null 2>&1; then
     log_info "Arch Linux detected — for a native package, use docs/PKGBUILD:"
-    log_info "  cd theorem && makepkg -si"
+    log_info "  cd modu && makepkg -si"
 fi
 
 # Clean up the temp download directory if we ran standalone (no repo checkout).

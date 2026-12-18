@@ -1,4 +1,4 @@
-# Theorem's local patch
+# Modu's local patch
 
 Source: `iroh-mdns-address-lookup` 0.6.1 as published on crates.io, from
 <https://github.com/n0-computer/iroh-address-lookups>. Copyright 2025 N0, INC.;

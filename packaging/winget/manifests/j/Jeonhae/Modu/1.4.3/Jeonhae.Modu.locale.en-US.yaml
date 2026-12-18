@@ -1,23 +1,23 @@
-PackageIdentifier: Fundaments-Work.Theorem
+PackageIdentifier: Jeonhae.Modu
 PackageVersion: 1.4.3
 PackageLocale: en-US
-Publisher: Fundaments
-PublisherUrl: https://github.com/Fundaments-Work
-PublisherSupportUrl: https://github.com/Fundaments-Work/Theorem/issues
-Author: Fundaments
-PackageName: Theorem
-PackageUrl: https://github.com/Fundaments-Work/Theorem
+Publisher: Jeonhae
+PublisherUrl: https://github.com/Jeonhae
+PublisherSupportUrl: https://github.com/Jeonhae/Modu/issues
+Author: Jeonhae
+PackageName: Modu
+PackageUrl: https://github.com/Jeonhae/Modu
 License: MIT
-LicenseUrl: https://github.com/Fundaments-Work/Theorem/blob/main/LICENSE
-Copyright: Copyright (c) Fundaments
+LicenseUrl: https://github.com/Jeonhae/Modu/blob/main/LICENSE
+Copyright: Copyright (c) 2026 Jeonhae. Based on Theorem, Copyright (c) 2026 Fundamentals.
 ShortDescription: Local-first EPUB, PDF, MOBI and RSS reader with highlights, TTS and Markdown export.
 Description: >-
-  Theorem is a free, open-source, local-first reading app for Windows, macOS,
+  Modu is a free, open-source, local-first reading app for Windows, macOS,
   Linux and Android. Read EPUB, PDF, MOBI, FB2, CBZ/CBR and RSS; highlight and
   annotate with six colors; look up words offline; listen with text-to-speech or
   a neural voice; and export everything to Markdown for Obsidian/Logseq. Sync
   between devices over encrypted peer-to-peer LAN without a cloud account.
-Moniker: theorem
+Moniker: modu
 Tags:
   - ebook
   - ebook-reader

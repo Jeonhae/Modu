@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 
 const script = resolve('scripts/ci-changes.sh');
 function select({ files = [], event = 'pull_request', base = 'base', previous = 'validated', unavailable = false, apiFailure = false } = {}) {
-    const dir = mkdtempSync(join(tmpdir(), 'theorem-ci-'));
+    const dir = mkdtempSync(join(tmpdir(), 'modu-ci-'));
     try {
         writeFileSync(join(dir, 'files'), files.join('\n'));
         writeFileSync(join(dir, 'previous'), previous);

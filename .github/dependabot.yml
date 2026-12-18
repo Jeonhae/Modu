@@ -23,7 +23,7 @@ updates:
           - "patch"
 
   # Rust workspace. `src-tauri/Cargo.toml` is the workspace root and also
-  # resolves the `crates/theorem-sync-core` and `plugins/*` path dependencies,
+  # resolves the `crates/modu-sync-core` and `plugins/*` path dependencies,
   # so a single entry covers all Rust crates.
   - package-ecosystem: "cargo"
     directory: "/src-tauri"

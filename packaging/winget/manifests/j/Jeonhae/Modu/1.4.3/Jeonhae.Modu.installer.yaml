@@ -1,4 +1,4 @@
-PackageIdentifier: Fundaments-Work.Theorem
+PackageIdentifier: Jeonhae.Modu
 PackageVersion: 1.4.3
 Platform:
   - Windows.Desktop
@@ -13,7 +13,7 @@ UpgradeBehavior: install
 ReleaseDate: 2026-09-07
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/Fundaments-Work/Theorem/releases/download/v1.4.3/Theorem_1.4.3_x64-setup.exe
+    InstallerUrl: https://github.com/Jeonhae/Modu/releases/download/v1.4.3/Modu_1.4.3_x64-setup.exe
     InstallerSha256: 9cc28b210663bc333c7230afa2c0ca075ebaeffb37341ecc165862587f18b20d
 ManifestType: installer
 ManifestVersion: 1.6.0
