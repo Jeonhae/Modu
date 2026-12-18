@@ -2,7 +2,6 @@
 
 Review every highlight, note, saved word and bookmark across your whole library, search them, edit notes, and jump back to the place in the book.
 
-![The Workbench page listing color-coded highlights and a note from a book, with Highlights, Notes, Words and Bookmarks tabs](../screenshots/workbench.png)
 
 ## Open the Workbench
 
@@ -24,7 +23,6 @@ Adding or editing a highlight’s note in Workbench makes it visible here too.
 The highlight remains in Highlights. Clearing the attached text removes it from
 Notes while keeping the highlight.
 
-![The Notes tab showing a note attached to a highlighted passage from Seneca](../screenshots/notes.png)
 
 ## Work with an entry
 

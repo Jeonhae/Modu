@@ -122,7 +122,7 @@ Reading time tracking (total and per-book). Books finished. Reading streaks: cur
 RSVP rapid-serial-visual-reading overlay with optimal-recognition-point highlighting, play/pause, and auto-advance — for skimming when full narration is too slow.
 
 ### Terminal CLI & TUI
-Desktop builds ship a headless `theorem` command (`clap`) for searching, reading, dictionary lookups, article extraction, library/shelf/highlight/bookmark/feed/OPDS/sync/storage/stats/export workflows, supporting `--json`, stable exit codes, and TTY-aware color. A read-only `ratatui` TUI browses the library and reads chapters as plain text. Scriptable.
+Desktop builds ship a headless `modu` command (`clap`) for searching, reading, dictionary lookups, article extraction, library/shelf/highlight/bookmark/feed/OPDS/sync/storage/stats/export workflows, supporting `--json`, stable exit codes, and TTY-aware color. A read-only `ratatui` TUI browses the library and reads chapters as plain text. Scriptable.
 
 ### Desktop Shell
 System tray with Show / Sync Now / Quit, hide-to-tray, remembered window geometry, multi-window reading, native print dialog, and OS file associations.
@@ -131,7 +131,7 @@ System tray with Show / Sync Now / Quit, hide-to-tray, remembered window geometr
 Encrypted peer-to-peer sync between Modu installs. Syncs books, reading progress, annotations, collections, settings, and vocabulary. QR-based device pairing or pairing codes. Device identity management with public-key encryption. Auto-sync on peer discovery. Periodic background sync. Deletion tombstones prevent removed items from reappearing when an offline peer reconnects. Devices sync directly on your network; when they can't, an end-to-end encrypted relay passes data it cannot read. No account, no Modu server.
 
 ### Backup & Data Management
-Export and restore complete `.theorem-backup` ZIP archives including the SQLite database, imported book files, companion audiobooks, and optional offline dictionaries. Automatic rolling database snapshots (`db-snapshots/`) and startup integrity recovery are built in, alongside storage usage breakdown and cache controls. Existing data in the old Theorem data directory is left untouched.
+Export and restore complete `.modu-backup` ZIP archives including the SQLite database, imported book files, companion audiobooks, and optional offline dictionaries. Automatic rolling database snapshots (`db-snapshots/`) and startup integrity recovery are built in, alongside storage usage breakdown and cache controls. Existing data in the old Theorem data directory is left untouched.
 
 ### Platform
 Windows desktop (`.exe` NSIS, `.msi`). A browser fallback exists for development. Upstream Linux, macOS and Android targets are out of scope for this fork.

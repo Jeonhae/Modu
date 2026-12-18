@@ -48,7 +48,7 @@ The service handles:
 
 ## Content Extraction & Readability Engine
 
-Theorem uses a high-performance native extraction pipeline:
+Modu uses a high-performance native extraction pipeline:
 
 1. **Native Rust Extractor (`article_extractor.rs` + `fetch_and_extract_article_native`)**:
    - Fetches web articles with a single desktop User-Agent and a 6-second connection timeout.

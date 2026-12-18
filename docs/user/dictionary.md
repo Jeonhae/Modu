@@ -2,7 +2,6 @@
 
 Look up words while you read, install offline dictionaries, and save the words you want to remember to a vocabulary list that can also be exported.
 
-![A definition pop-up in the reader showing the word time, its phonetic spelling, definitions by part of speech, and Back and Save to Vocabulary buttons](../screenshots/dictionary-lookup.png)
 
 ## Look up a word
 
@@ -12,17 +11,17 @@ Look up words while you read, install offline dictionaries, and save the words y
 4. Click a linked word inside a definition, if there is one, to look that word up. Click Back to return to the previous entry.
 5. Click Save to Vocabulary to keep the word. The button changes to Saved.
 
-If Theorem finds nothing, the pop-up says "No definition found."
+If Modu finds nothing, the pop-up says "No definition found."
 
 Define is also in the pop-up that appears when you click an existing highlight. See [Highlights and notes](highlights-and-notes.md).
 
 ### Where definitions come from
 
-Theorem first looks in the dictionaries installed on your device. Offline lookups are instant and need no network. If no installed dictionary has the word, or none is installed, Theorem asks an online dictionary service, [dictionaryapi.dev](https://dictionaryapi.dev/), for the word. That request sends the word you selected over the internet. Install an offline dictionary if you want lookups to stay on your device.
+Modu first looks in the dictionaries installed on your device. Offline lookups are instant and need no network. If no installed dictionary has the word, or none is installed, Modu asks an online dictionary service, [dictionaryapi.dev](https://dictionaryapi.dev/), for the word. That request sends the word you selected over the internet. Install an offline dictionary if you want lookups to stay on your device.
 
 ## Install an offline dictionary
 
-Theorem reads two dictionary formats: StarDict and MDict (`.mdx`).
+Modu reads two dictionary formats: StarDict and MDict (`.mdx`).
 
 ### Download a dictionary
 

@@ -6,7 +6,7 @@ Vocabulary lookups operate on a high-speed, local-first pipeline:
 
 1. **Native offline fast-path (< 1ms)** — Lookups check local dictionaries in parallel via native Rust memory-mapping: **StarDict** (`stardict_lookup`, `src-tauri/src/stardict.rs`) and **MDict `.mdx`** (`mdx_lookup`, `src-tauri/src/mdict.rs`). If definitions exist, the UI renders immediately without waiting for network timeouts.
 
-2. **Online Fallback API** (`https://api.dictionaryapi.dev/`) — If no offline definitions are installed or matched, Theorem fetches from the online dictionary API with automatic fallback.
+2. **Online Fallback API** (`https://api.dictionaryapi.dev/`) — If no offline definitions are installed or matched, Modu fetches from the online dictionary API with automatic fallback.
 
 Results are cached in the in-memory `lookupCache` so repeated lookups of the same word are instantaneous.
 

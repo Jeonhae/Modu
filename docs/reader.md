@@ -133,7 +133,7 @@ iframe-local pointer coordinates and cancels an unfinished stroke/preview withou
 a second pointer or touch arrives so the shared pan/pinch gesture can proceed. Starting any zoom
 or pan (including outer pinch/double-tap) emits `stage-transform-start` once per gesture;
 `ReaderViewport` closes the footnote popover and dispatches
-`theorem-reader-stage-transform`, which closes selection/dictionary/note transient overlays while
+`modu-reader-stage-transform`, which closes selection/dictionary/note transient overlays while
 docked TOC/search/settings/annotation panels stay open. Destroying the paginator disconnects its
 resize observer, cancels debounced scroll work, and removes container/scrollbar/document listeners
 and the book CSS transform listener.
@@ -236,7 +236,7 @@ Resolved point lists are cached per annotation id for the current `(section, lay
 
 CBZ/CBR comics use `ink.kind = "page"` with a persisted 1-based `pageNumber = sectionIndex + 1` (one comic image page per `comic-book.js` section), `location = ink:comic:{pageNumber}`, `type = "note"` and the ink placeholder text; the payload stores normalized `[0, 1]` image-relative points. `comic-ink-coordinates.ts` owns `comicPointToPage`/`pagePointToComic` (with explicit clamping for committed points and safe zero/negative/non-finite dimensions; raw conversion preserves out-of-bounds ratios for clipping decisions).
 
-Page ink renders only on its matching comic page in both comic flows. In paged fixed-layout mode each section's iframe page image rect is the page box; when fixed-layout supplies no overlayer the engine attaches an `Overlayer` ink group inside that section document, while a provided `content.overlayer` uses the existing frame/overlay offset conversion. The paged iframe's displayed-to-inner CSS pixel ratio (fixed-layout `fit-page`/numeric transform scale) divides path stroke widths so their on-screen thickness matches scroll/reflow ink. In continuous scroll mode (`theorem-comic-strip`) each page's `<img>` element rect is the page box and each page hosts its own `Overlayer` ink group; `ComicStrip` exposes its current page elements and emits `load`/`unload` as page images arrive or are evicted so overlays are reattached, redrawn, or disposed and detached image style snapshots are pruned. Normalized points are transformed against the live image rect on every render, so resize, zoom, image load and paged↔scroll mode switches redraw strokes on their original page without moving them to another page. Malformed/unknown page payloads (including fewer than two points or invalid page numbers) are preserved in storage but skipped safely; page ink never enters text-highlight maps and the separate PDF annotation layer is unchanged.
+Page ink renders only on its matching comic page in both comic flows. In paged fixed-layout mode each section's iframe page image rect is the page box; when fixed-layout supplies no overlayer the engine attaches an `Overlayer` ink group inside that section document, while a provided `content.overlayer` uses the existing frame/overlay offset conversion. The paged iframe's displayed-to-inner CSS pixel ratio (fixed-layout `fit-page`/numeric transform scale) divides path stroke widths so their on-screen thickness matches scroll/reflow ink. In continuous scroll mode (`modu-comic-strip`) each page's `<img>` element rect is the page box and each page hosts its own `Overlayer` ink group; `ComicStrip` exposes its current page elements and emits `load`/`unload` as page images arrive or are evicted so overlays are reattached, redrawn, or disposed and detached image style snapshots are pruned. Normalized points are transformed against the live image rect on every render, so resize, zoom, image load and paged↔scroll mode switches redraw strokes on their original page without moving them to another page. Malformed/unknown page payloads (including fewer than two points or invalid page numbers) are preserved in storage but skipped safely; page ink never enters text-highlight maps and the separate PDF annotation layer is unchanged.
 
 ### Drawing, erasing and cancellation
 
@@ -371,7 +371,7 @@ therefore treat iframe event `clientX/Y` and `Range`/element rects as base, and
 
 **Do not reparent a loaded iframe.** Moving the view element containing the open
 iframe into a newly inserted wrapper in Chromium reloaded the iframe document: the
-app's `__theorem_selection_attached` flag and selection listeners disappeared, inline
+app's `__modu_selection_attached` flag and selection listeners disappeared, inline
 paginator styles reset (column width became `auto`, iframe width became its default
 `4001px`), and the old document state was lost. The scale/pan stage must exist in the
 paginator's shadow DOM from construction, before any view/iframe is appended, and

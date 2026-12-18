@@ -6,7 +6,7 @@ Membership updates when books are imported, edited, deleted, marked read/unread,
 
 Smart shelves cannot have books manually assigned or removed. Edit the rules or book metadata instead. Changing an existing manual shelf to smart uses the rules for membership. Turning smart mode off retains the currently matching books as a manual shelf. Deleting the shelf keeps its books in the library.
 
-Only rule definitions are persisted and synchronized. Each device derives results from its own available library; devices need this fork's smart-shelf implementation to display them. Evaluation runs in the shared Rust core on a background pool; the UI handles form state and IDs. Rapid updates cancel stale UI results and selection is disabled when the active view depends on pending membership. The browser demo does not currently evaluate smart shelves and displays an explicit availability message.
+Only rule definitions are persisted and synchronized. Each device derives results from its own available library; devices need this fork's smart-shelf implementation to display them. Evaluation runs in the shared Rust core on a background pool; the UI handles form state and IDs. Rapid updates cancel stale UI results and selection is disabled when the active view depends on pending membership. The development browser fallback does not currently evaluate smart shelves and displays an explicit availability message.
 
 Validation includes Rust rule tests and UI tests for stale results, errors, editing/creation, and sync definitions. No external metadata requests or book uploads are needed.
 

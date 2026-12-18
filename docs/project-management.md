@@ -2,7 +2,7 @@
 
 ## GitHub Project Board
 
-The [Theorem Roadmap](https://github.com/orgs/fundaments-work/projects/2) board tracks all active work.
+The [Modu Roadmap](https://github.com/orgs/fundaments-work/projects/2) board tracks all active work.
 
 **Custom fields**:
 - `Status` — Todo / In Progress / Done

@@ -1,30 +1,29 @@
-# Theorem User Guide
+# Modu User Guide
 
-Theorem is a free, local-first reader for ebooks, PDFs, comics and RSS feeds that exports your highlights to Markdown, on Linux, macOS, Windows and Android.
+Modu is a free, local-first reader for ebooks, PDFs, comics and RSS feeds that exports your highlights to Markdown. Modu currently ships and is verified on Windows; Linux, macOS and Android are inherited upstream/out-of-scope for this fork.
 
-Download Theorem from [theorem.fundaments.work](https://theorem.fundaments.work/) or the [releases page](https://github.com/Fundaments-Work/Theorem/releases). [Install Theorem](install.md) lists the files for each system.
+Download Modu from [github.com/Jeonhae/Modu](https://github.com/Jeonhae/Modu/) or the [releases page](https://github.com/Jeonhae/Modu/releases). [Install Modu](install.md) lists the files for each system.
 
-Theorem keeps your library, highlights, notes and reading progress on your own device. Local reading, your files, the free Fundaments catalog and peer-to-peer sync require no account and no cloud service sign-in. You can read DRM-free EPUB, MOBI, AZW, AZW3, FB2, PDF, CBZ and CBR files, follow RSS feeds, look words up in offline dictionaries, listen with text-to-speech, and write every highlight to plain Markdown files for Obsidian or Logseq.
+Modu keeps your library, highlights, notes and reading progress on your own device. Local reading, your files, the free Fundaments catalog and peer-to-peer sync require no account and no cloud service sign-in. You can read DRM-free EPUB, MOBI, AZW, AZW3, FB2, PDF, CBZ and CBR files, follow RSS feeds, look words up in offline dictionaries, listen with text-to-speech, and write every highlight to plain Markdown files for Obsidian or Logseq.
 
-![The Theorem library showing a grid of book covers, a search box and the Add Books, view and Filter buttons](../screenshots/library-grid.png)
 
 ## Where to start
 
-1. If you have not installed Theorem yet, read [Install Theorem](install.md).
-2. If you have just opened Theorem for the first time, read [Getting started](getting-started.md) to add a book and learn the layout.
+1. If you have not installed Modu yet, read [Install Modu](install.md).
+2. If you have just opened Modu for the first time, read [Getting started](getting-started.md) to add a book and learn the layout.
 3. If you want to start reading, go to [Reading books, PDFs and comics](reading.md).
 4. If you want your highlights in a notes app, read [Markdown export for Obsidian and Logseq](vault-sync.md).
 
 ## Guide pages
 
 - **[All features](features.md)**
-  One page listing everything Theorem can do, grouped by task, with a link to the guide page for each.
+  One page listing everything Modu can do, grouped by task, with a link to the guide page for each.
 
-- **[Install Theorem](install.md)**
-  Download Theorem for Linux, macOS, Windows or Android, use the Linux install script, and update the app.
+- **[Install Modu](install.md)**
+  Download Modu for Windows, with inherited upstream Linux, macOS and Android notes, and update manually from a new release.
 
-- **[Theorem on Linux](linux.md)**
-  Packages, the install script, where your data lives, what works offline, and updating or removing Theorem on Linux.
+- **[Modu on Linux](linux.md)**
+  Packages, the install script, where your data lives, what works offline, and updating or removing Modu on Linux.
 
 - **[Getting started](getting-started.md)**
   Walk through the first-run screens, add your first book, and learn the sidebar, top bar and search box.
@@ -45,7 +44,7 @@ Theorem keeps your library, highlights, notes and reading progress on your own d
   Choose an export folder, pick a note style, and keep Markdown files of your highlights and vocabulary up to date. Desktop app only.
 
 - **[Get ebook highlights into Obsidian](highlights-to-obsidian.md)**
-  Step by step: pick your vault as the export folder, highlight in an EPUB or PDF, see the exact Markdown Theorem writes, and set up Logseq or a custom template.
+  Step by step: pick your vault as the export folder, highlight in an EPUB or PDF, see the exact Markdown Modu writes, and set up Logseq or a custom template.
 
 - **[Supported ebook, PDF and comic formats](supported-formats.md)**
   Exactly what opens, what each format supports, and what differs by platform.
@@ -77,31 +76,31 @@ Theorem keeps your library, highlights, notes and reading progress on your own d
 - **[Settings and shortcuts](settings-and-shortcuts.md)**
   Find every setting by tab, learn the keyboard shortcuts, back up your data, and use the command line.
 
-- **[Use Theorem from the command line and with AI agents](command-line.md)**
+- **[Use Modu from the command line and with AI agents](command-line.md)**
   Find books, print chapters as text, search inside EPUB files, list highlights and get JSON for scripts and agents.
 
 - **[Troubleshooting](troubleshooting.md)**
   Fix common problems with importing, opening, syncing, dictionaries, speech and exports.
 
-## Try it without installing
+## Browser fallback (development only)
 
-A browser demo runs at [read.fundaments.work](https://read.fundaments.work). Some features need the desktop or Android app, including smart shelves, folder scanning and device sync. Markdown export needs the desktop app.
+There is no published browser demo. The Vite web build (`pnpm dev`) is a development fallback only, not a supported release target; features such as smart shelves, folder scanning, Markdown export and device sync need the desktop app.
 
-## Compare Theorem
+## Compare Modu
 
 Factual comparisons with sources, including when the other app is the better fit.
 
-- **[Theorem vs the Calibre E-book Viewer](vs-calibre-viewer.md)**
+- **[Modu vs the Calibre E-book Viewer](vs-calibre-viewer.md)**
   Platforms, highlight export and library management.
 
-- **[Theorem vs KOReader](vs-koreader.md)**
+- **[Modu vs KOReader](vs-koreader.md)**
   Target hardware, formats and where highlights go.
 
-- **[Theorem vs the Zotero Reader](vs-zotero-reader.md)**
+- **[Modu vs the Zotero Reader](vs-zotero-reader.md)**
   Sync, annotation export and what each app is built for.
 
-- **[Theorem vs Readwise Reader](vs-readwise-reader.md)**
+- **[Modu vs Readwise Reader](vs-readwise-reader.md)**
   Keeping books and highlights on your device versus a hosted reading service.
 
-- **[Theorem vs Readest](vs-readest.md)**
+- **[Modu vs Readest](vs-readest.md)**
   Highlight export, account-based sync, formats and platforms between two open-source readers.

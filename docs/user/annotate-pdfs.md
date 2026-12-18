@@ -1,6 +1,6 @@
 # Annotate PDFs with Highlights and a Pen
 
-Highlight text, draw with a pen and add notes on PDFs in Theorem; this page shows which tools work on which platform and what reaches your Markdown export.
+Highlight text, draw with a pen and add notes on PDFs in Modu; this page shows which tools work on which platform and what reaches your Markdown export.
 
 PDFs open in their own reader with the shared top-bar annotation panel. You can highlight text, draw freehand, place text notes on a page, and erase marks. Everything is stored on your device.
 
@@ -18,7 +18,7 @@ Click the **Pen** icon button in the reader top bar (its tooltip and screen-read
 
 Selecting text with no tool active shows a small pop-up with Copy and Define only. It does not highlight. To highlight, use the Highlight tool as above. Define looks the word up in your dictionaries; see [dictionary](dictionary.md).
 
-Highlights need text the PDF contains. Theorem has no OCR, so on a scanned PDF without a text layer you cannot select text to highlight. The pen and text-note tools still work on such pages.
+Highlights need text the PDF contains. Modu has no OCR, so on a scanned PDF without a text layer you cannot select text to highlight. The pen and text-note tools still work on such pages.
 
 PDF highlights are kept per page and are not merged when they overlap, unlike highlights in EPUB and other reflowable books.
 
@@ -88,7 +88,7 @@ For PDFs, read this before you rely on the export:
 
 Open your first export and check how your marks appear before you depend on it.
 
-Theorem does not write marks into the PDF file. The original file is unchanged, and Export on a book saves the original. Your marks stay in Theorem and in the Markdown files. If you need a PDF that carries its annotations to another app, Theorem does not make one.
+Modu does not write marks into the PDF file. The original file is unchanged, and Export on a book saves the original. Your marks stay in Modu and in the Markdown files. If you need a PDF that carries its annotations to another app, Modu does not make one.
 
 ## Can I annotate EPUB and other books too?
 

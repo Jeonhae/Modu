@@ -24,7 +24,7 @@ restart resumes setup. Saved goals persist independently. No notification, folde
 or sync permission is requested by setup.
 
 Completion writes `settings.hasCompletedOnboarding` and the existing
-`localStorage.theorem-onboarding-complete` marker, then routes to Library or
+`localStorage.modu-onboarding-complete` marker, then routes to Library or
 Discover. The overlay is gone before importing or browsing. The continue-reading cue lives inside the existing Library book card and uses
 the normal reader navigation and saved-position behavior.
 
@@ -42,11 +42,11 @@ Onboarding runs once per installation/profile. Settings has no replay or reset
 control. E2E visual checks use fresh, isolated app profiles so testing never
 requires clearing a reader’s library.
 
-The settings store (`theorem-settings`, version 16) persists
+The settings store (`modu-settings`, version 16) persists
 `settings.hasCompletedOnboarding` and `readingSetupStep`. Tauri keeps it in the
-SQLite KV row `zustand:theorem-settings`; the browser keeps it in IndexedDB
-(`theorem-persist`, store `kv`). Completion also sets the legacy localStorage
-marker `theorem-onboarding-complete`. These are separate from daily review state.
+SQLite KV row `zustand:modu-settings`; the browser keeps it in IndexedDB
+(`modu-persist`, store `kv`). Completion also sets the legacy localStorage
+marker `modu-onboarding-complete`. These are separate from daily review state.
 
 
 Reading setup and the optional feature guide share `OnboardingFrame`: an

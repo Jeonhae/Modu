@@ -1,13 +1,13 @@
 # P2P Device Sync
 
-Theorem syncs books, annotations, settings, vocabulary and RSS data directly between your own devices, with no server. This document describes how it works and what protects it.
+Modu syncs books, annotations, settings, vocabulary and RSS data directly between your own devices, with no server. This document describes how it works and what protects it.
 
 ## Why iroh
 
 - **iroh** gives every device a long-lived Ed25519 identity (its *node ID*) and QUIC connections that prove it: a connection can only come from the device holding that node's private key. Addresses (LAN, relay) are only hints for reaching a node; they never establish identity.
 - **iroh-docs** is the CRDT document store: both sides write concurrently and converge.
 - **iroh-gossip** spreads live changes and presence (`NeighborUp` / `NeighborDown`) between paired devices.
-- **iroh-blobs** carries doc entry content. Book files use our own protocol (`theorem-file/v1`), downloaded on demand.
+- **iroh-blobs** carries doc entry content. Book files use our own protocol (`modu-file/v1`), downloaded on demand.
 - **iroh-mdns-address-lookup** finds paired devices on the same LAN.
 
 Sync is always compiled in (no feature gate).
@@ -17,7 +17,7 @@ Sync is always compiled in (no feature gate).
 Already-paired devices can sync over a laptop-hosted IPv4 hotspot without
 internet access. Discovery must send and receive multicast on the hotspot
 interface even when that interface is not the default route, or appears after
-Theorem starts. A saved IP address from another network is only a hint.
+Modu starts. A saved IP address from another network is only a hint.
 
 `iroh-mdns-address-lookup` 0.6.1 updates its advertised IP records on endpoint
 publications, but its `Discoverer::new_interactive` uses the default multicast
@@ -29,7 +29,7 @@ interface. The Cargo patch at `src-tauri/vendor/iroh-mdns-address-lookup/`
 calls those APIs when the published IPv4 address set changes. Non-local public
 NAT candidates are ignored by swarm-discovery when their interface bind fails.
 IPv6 retains upstream's default-interface behavior. See the vendored
-`THEOREM.md` for provenance and upgrade instructions.
+`MODU.md` for provenance and upgrade instructions.
 
 The Linux scenario
 `paired_devices_sync_on_a_non_default_interface_without_internet` verifies
@@ -69,9 +69,9 @@ Device A (shows QR)                      Device B (scans)
     QR v2: nodeId, deviceId, name,
            dialable addrs, relay URL, S
                        ── scan / paste ──►  submit_pairing_code()
-                                              rejects QR v1 ("update Theorem")
+                                              rejects QR v1 ("update Modu")
                                               lets A connect back for 2 min
-                       ◄── theorem-sync/v1 ── connect to A's node ID (TLS proves it)
+                       ◄── modu-sync/v1 ── connect to A's node ID (TLS proves it)
                                               pairing-progress {step:"confirm", code}
   redeem S (single use)                       shows the 6-digit code
   pairing-confirm-request
@@ -82,7 +82,7 @@ Device A (shows QR)                      Device B (scans)
   write ticket  ──────────────────────────►  saves A, imports the doc
 ```
 
-Both sides also exchange their sync protocol (`SYNC_PROTOCOL`, currently 5). Declining, closing the dialog or waiting 90 s refuses. The approval is asked once per pairing; afterwards the device is recognised by its key on every connection. Only Device Sync shows a QR code, and leaving the page or closing the code withdraws its secret, so a request cannot arrive where the prompt would not be seen. `close_pairing_qr` withdraws the secret when the QR dialog closes. Paired devices are stored in `sync-paired-devices.json` keyed by `device_id`; every change goes through `SyncTransportState::persist_paired`, which also updates the allowlist. A file that cannot be parsed is kept as `sync-paired-devices.json.corrupt` instead of being overwritten.
+Both sides also exchange their sync protocol (`SYNC_PROTOCOL`, currently 6). Protocol 6 is the Modu clean-cut rename: it changes the pairing-code salt to `modu-pair-code-v1`, synced KV keys and cover identifiers to Modu names, and the QUIC ALPNs to `modu-sync/v1` (pairing/probing) and `modu-file/v1` (book files). Old protocol-5 peers cannot pair or sync with this version; remove/reset old dev data and re-pair. Declining, closing the dialog or waiting 90 s refuses. The approval is asked once per pairing; afterwards the device is recognised by its key on every connection. Only Device Sync shows a QR code, and leaving the page or closing the code withdraws its secret, so a request cannot arrive where the prompt would not be seen. `close_pairing_qr` withdraws the secret when the QR dialog closes. Paired devices are stored in `sync-paired-devices.json` keyed by `device_id`; every change goes through `SyncTransportState::persist_paired`, which also updates the allowlist. A file that cannot be parsed is kept as `sync-paired-devices.json.corrupt` instead of being overwritten.
 
 ## Sync lifecycle
 
@@ -209,7 +209,7 @@ A device is named after the system: the computer name on desktop (the pretty hos
 
 ## Book files
 
-Books travel over `theorem-file/v1`, on demand, not with metadata.
+Books travel over `modu-file/v1`, on demand, not with metadata.
 
 - **Serving** (`FileTransferHandler`): only for allowed peers; one request line (≤512 bytes, 15 s) with a book ID; looks in `book-cache/{id}.book`, `book-cache/{id}`, `book-cache/{id}.*`, then the SQLite blob, then the paths the local library records. Every path passes `servable_book_path`. Replies `OK {size}\n{bytes}` or `ERR {msg}\n` (`PEER_BOOK_DELETED` for a tombstoned book).
 - **Requesting** (`download_book_file(peerDeviceId, bookId)`, returns the saved path): validates the ID, streams 1 MB chunks to `book-cache/{id}.book.download.tmp` and renames it, emitting `download-progress` `{ book_id, progress, downloaded, total }`. Connect and stream-open time out after 15 s, reads after 120 s. `downloadBookOnDemand` tries the last peer first, then every paired device, and always clears its spinner.
@@ -218,7 +218,7 @@ Books travel over `theorem-file/v1`, on demand, not with metadata.
 
 `iroh_start`, `iroh_stop`, `generate_pairing_qr`, `close_pairing_qr`, `submit_pairing_code`, `respond_pairing_request`, `get_device_identity`, `set_device_fingerprint`, `set_device_name`, `get_paired_devices` (without the doc's write ticket), `unpair_device`, `sync_probe_device`, `docs_create_sync_doc`, `docs_import_sync_doc`, `docs_set_entry`, `docs_set_entries`, `docs_retain_own_entries`, `docs_get_all_entries`, `docs_get_changed_entries`, `docs_ack_entries`, `docs_purge_entities`, `docs_sync_now`, `clear_sync_databases` (`sync_commands.rs`), `download_book_file` (`file_transfer.rs`), `sqlite_list_sync_conflicts`, `sqlite_dismiss_sync_conflicts` (`offload_commands.rs`).
 
-Events: `pairing-progress`, `pairing-confirm-request`, `pairing-confirm-closed`, `pairing-completed`, `docs-entry-batch` `{ entries, deleted }`, `docs-pending-content-ready`, `docs-sync-finished` `{ peer, synced, received, sent }`, `docs-sync-activity` `{ peer }` (entries arriving from that peer, at most every 2 s), `docs-peer-online` / `docs-peer-offline` `{ peer }`, `sync-peer-presence` `{ peer, online }`, `sync-peer-removed` `{ deviceId, deviceName }`, `paired-devices-changed`, `doc-reimported`, `sync-doc-missing`, `download-progress`. In the app: `theorem:sync-conflicts` (a window event) when a merge found conflicts.
+Events: `pairing-progress`, `pairing-confirm-request`, `pairing-confirm-closed`, `pairing-completed`, `docs-entry-batch` `{ entries, deleted }`, `docs-pending-content-ready`, `docs-sync-finished` `{ peer, synced, received, sent }`, `docs-sync-activity` `{ peer }` (entries arriving from that peer, at most every 2 s), `docs-peer-online` / `docs-peer-offline` `{ peer }`, `sync-peer-presence` `{ peer, online }`, `sync-peer-removed` `{ deviceId, deviceName }`, `paired-devices-changed`, `doc-reimported`, `sync-doc-missing`, `download-progress`. In the app: `modu:sync-conflicts` (a window event) when a merge found conflicts.
 
 ## Measured
 
@@ -257,11 +257,11 @@ Large library, 2026-10-25 (`a_large_library`, release build, two devices in one 
 | Data folder per device | 88–96 MiB | 36–40 MiB |
 | Peak memory, both devices together | 436 MiB | 254 MiB |
 
-Through a local relay with no direct addresses (`devices_sync_through_a_relay_alone`, `pairing_works_through_a_relay_alone`): pairing 1.0 s, exchanges 2.3–2.8 s; both inside the 6 s probe. A relay over the internet adds its round trips; that needs a real network test: two devices on different networks (say a phone on mobile data and a desktop on Wi-Fi, mDNS off with `THEOREM_DISABLE_MDNS=1`), then pairing, a round, and Settings → Device Sync's Online label.
+Through a local relay with no direct addresses (`devices_sync_through_a_relay_alone`, `pairing_works_through_a_relay_alone`): pairing 1.0 s, exchanges 2.3–2.8 s; both inside the 6 s probe. A relay over the internet adds its round trips; that needs a real network test: two devices on different networks (say a phone on mobile data and a desktop on Wi-Fi, mDNS off with `MODU_DISABLE_MDNS=1`), then pairing, a round, and Settings → Device Sync's Online label.
 
 | Security check | Result |
 |---|---|
-| Unpaired stranger fetching `../theorem.db`, `../iroh-key`, the docs protocol | refused at the handshake, never reaches a handler |
+| Unpaired stranger fetching `../modu.db`, `../iroh-key`, the docs protocol | refused at the handshake, never reaches a handler |
 
 ## Freehand ink annotations
 
@@ -307,7 +307,7 @@ valid.
 Unknown `ink.version` (including v2 reflow ink on clients that predate it),
 missing fields, malformed anchors or extra annotation fields are preserved
 verbatim through the stores, SQLite `annotation_json`, annotation group JSON,
-schema validation and `.theorem-backup` archives. Ink renderers skip unknown or
+schema validation and `.modu-backup` archives. Ink renderers skip unknown or
 malformed records safely without blocking other annotations and never rewrite
 or downgrade the record. A backup is a raw SQLite
 archive copy: restore preserves `annotation_json` byte-for-byte (including ink
@@ -342,6 +342,15 @@ deletion, while annotation groups are marked rather than emptied. Restoring an
 undone record also makes it newer than old doc deletion sentinels, so stale
 provisioning does not re-delete or resurrect it.
 
+## Modu clean-cut wire rename (protocol 6)
+
+Protocol 6 renames the synced identity to Modu with no protocol-5 compatibility path:
+
+- Pairing confirmation digits use the salt `modu-pair-code-v1`; protocol-5 clients show different digits and their pairing is refused.
+- The QUIC ALPNs are `modu-sync/v1` for the pairing/probe protocol and `modu-file/v1` for book transfers.
+- Synced KV keys (settings, library, vocabulary, RSS, OPDS catalog and discovery caches) and cover identifiers (`modu-cover://`) no longer match protocol-5 documents. Data in `io.github.jeonhae.modu` from earlier development builds must be reset (delete the folder) and devices paired again.
+- Existing `<vault>/Theorem` export folders and the old `work.fundamentals.theorem` data directory are left untouched.
+
 ## Reading rhythm extension (protocol 4)
 
 Protocol 4 adds optional `reading_stats.rhythm` version 1 alongside the existing
@@ -372,7 +381,7 @@ browser-bridge tests cover goal conflicts, replay, invalid data and thresholds.
 The vendored 0.6.1 upstream now compares published endpoint content when
 deduplicating observations and derives lookup deadlines from discovery cadence.
 Its upstream source and tests are retained. It still does not join IPv4 multicast
-interfaces from endpoint publications, so Theorem reapplies the existing
+interfaces from endpoint publications, so Modu reapplies the existing
 `add_interface_v4` / `remove_interface_v4` patch. Advertised address records alone
 do not change multicast membership. The non-default-interface scenario above
 must continue passing on upgrades.
@@ -380,7 +389,7 @@ must continue passing on upgrades.
 ### Matching the docs and blobs crates
 
 `iroh-docs` 0.101 depends on `iroh-blobs` 0.103 and exposes its `Store` and
-`Hash` types in its public API. Keep Theorem’s direct blobs dependency on that
+`Hash` types in its public API. Keep Modu’s direct blobs dependency on that
 same compatible release line. Upgrading only blobs to 0.104 introduces two
 versions; their nominal Rust types differ and fail compilation in sync entry
 reads, deletion handling and document engine construction (Dependabot #176).

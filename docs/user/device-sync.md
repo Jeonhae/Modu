@@ -2,7 +2,7 @@
 
 Pair two devices with a QR code or pairing code and keep your library, notes, vocabulary and reading progress in step without creating an account.
 
-Device sync is peer to peer. Your devices talk to each other directly, and there is no Theorem account or Theorem server that stores your data. Sync is available in the desktop and Android apps, not in the browser demo.
+Device sync is peer to peer. Your devices talk to each other directly, and there is no Modu account or Modu server that stores your data. Sync is available in the desktop and Android apps, not in the development browser fallback.
 
 ## What syncs
 
@@ -15,7 +15,7 @@ Device sync is peer to peer. Your devices talk to each other directly, and there
 - App settings
 - Deletions, so that a book or highlight you delete does not come back from the other device
 
-Book files are not copied right away. A book that arrived by sync shows up in the Library with a No file badge until you download it. Opening it downloads the file from a paired device, and a Downloading Book screen shows the progress. You can also download it ahead of time: right-click the book, choose More..., then Download File. The other device must be reachable and running Theorem. If the transfer takes longer than two minutes, you see Book download timed out with a Try Again button.
+Book files are not copied right away. A book that arrived by sync shows up in the Library with a No file badge until you download it. Opening it downloads the file from a paired device, and a Downloading Book screen shows the progress. You can also download it ahead of time: right-click the book, choose More..., then Download File. The other device must be reachable and running Modu. If the transfer takes longer than two minutes, you see Book download timed out with a Try Again button.
 
 Sync propagates metadata automatically and transfers book files on demand. An audiobook file you attached to a book is linked on the device where you attached it and is not sent to your other devices.
 
@@ -37,7 +37,7 @@ The desktop apps do not scan QR codes. To pair two computers, copy the pairing c
 - Click the sync button (Sync devices) at the top right of the window. It shows a small status dot and, on wide windows, when you last synced.
 - Or open Settings, Devices & Export, Paired Devices, and click Sync Now next to a device. Click Cancel to stop a sync that is running.
 
-The Paired Devices list shows when each device last synced. When the sync finishes, Theorem tells you if anything changed or says Already in sync.
+The Paired Devices list shows when each device last synced. When the sync finishes, Modu tells you if anything changed or says Already in sync.
 
 On desktop, the system tray menu also has a Sync Now item.
 
@@ -45,7 +45,7 @@ The first sync between two devices sends the whole library, so with a large libr
 
 ## Automatic sync
 
-By default Theorem syncs on its own. In the Sync Settings card, Auto-sync is On. While it is on, Theorem syncs:
+By default Modu syncs on its own. In the Sync Settings card, Auto-sync is On. While it is on, Modu syncs:
 
 - About five seconds after the app starts
 - Every two minutes
@@ -54,17 +54,17 @@ By default Theorem syncs on its own. In the Sync Settings card, Auto-sync is On.
 
 Click the On button to switch Auto-sync Off. You can still sync by hand.
 
-Both devices must be running Theorem. The This Device card shows Receiver active when the app is ready to receive a sync. It reads Pair a device to enable incoming sync until you have paired a device.
+Both devices must be running Modu. The This Device card shows Receiver active when the app is ready to receive a sync. It reads Pair a device to enable incoming sync until you have paired a device.
 
-Under Settings, General tab, Sync Notifications controls whether Theorem shows a notification when a sync finishes or fails.
+Under Settings, General tab, Sync Notifications controls whether Modu shows a notification when a sync finishes or fails.
 
 ## How devices connect
 
-Devices connect directly, for example over the same Wi-Fi network, and Theorem finds paired devices on your local network without any setup. When two devices cannot reach each other directly, the traffic can go through a relay server. The data stays encrypted between your devices, so the relay only passes along data it cannot read. Only paired devices share data.
+Devices connect directly, for example over the same Wi-Fi network, and Modu finds paired devices on your local network without any setup. When two devices cannot reach each other directly, the traffic can go through a relay server. The data stays encrypted between your devices, so the relay only passes along data it cannot read. Only paired devices share data.
 
 ## If two devices disagree
 
-Theorem merges changes from both sides.
+Modu merges changes from both sides.
 
 - **Reading progress.** The most recently recorded position wins.
 - **Highlights and notes.** Edits to the same highlight keep the newer one. Highlights created on either device are all kept.

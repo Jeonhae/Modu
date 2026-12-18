@@ -2,7 +2,6 @@
 
 See your reading time, streaks and a 12-week heatmap, set daily and yearly reading goals, turn on reminders, and share a statistics card as an image.
 
-![Statistics showing the reading level, XP, reading time, streak and goals](../screenshots/statistics.png)
 
 Your reading rhythm adds a weekly goal and lasting XP. Five reading minutes
 qualify a day. Statistics shows your level and progress; edit reading days per
@@ -33,7 +32,7 @@ While you have a streak, a flame icon with the number of days also appears at th
 
 ## What counts as reading time
 
-Theorem counts time while a book is open and visible. It pauses when the window is hidden or the app goes to the background, and starts again when you return. Days, streaks and goals use your local time zone.
+Modu counts time while a book is open and visible. It pauses when the window is hidden or the app goes to the background, and starts again when you return. Days, streaks and goals use your local time zone.
 
 A book counts as completed when you reach about the end of it, or when you mark it read yourself. A streak is a run of days in a row with some reading. The heatmap covers the most recent 12 weeks.
 
@@ -53,16 +52,16 @@ In the same Reading Goals section:
 - **Daily Reminder Time** (20:00 by default) sets the time of a reminder if you are behind your goal for the day.
 - **Sync Notifications** (on by default) tells you when a device sync finishes or fails.
 
-These use your operating system's notifications. On Android, Theorem may ask for notification permission.
+These use your operating system's notifications. On Android, Modu may ask for notification permission.
 
-On Android the daily reminder is kept by the system, so it arrives even when Theorem is closed and after the phone restarts. It is skipped on a day you have already met your goal. Under the reminder time, Settings shows when the next one is due. Two things can stop it, and Settings shows a note with a button for each instead:
+On Android the daily reminder is kept by the system, so it arrives even when Modu is closed and after the phone restarts. It is skipped on a day you have already met your goal. Under the reminder time, Settings shows when the next one is due. Two things can stop it, and Settings shows a note with a button for each instead:
 
-- **Notifications are off for Theorem.** Tap **Allow notifications**.
+- **Notifications are off for Modu.** Tap **Allow notifications**.
 - **Android may deliver the reminder up to an hour late.** From Android 12, an app needs the "Alarms & reminders" permission to remind you at the exact minute, and Android 14 and later don't give it by default. Tap **Remind me on time** and turn it on.
 
-Some phones (Xiaomi, Huawei, Oppo, Vivo and others) also stop apps in the background to save battery. If reminders still don't arrive, set Theorem's battery use to "No restrictions" in the phone's settings.
+Some phones (Xiaomi, Huawei, Oppo, Vivo and others) also stop apps in the background to save battery. If reminders still don't arrive, set Modu's battery use to "No restrictions" in the phone's settings.
 
-On a computer the reminder shows while Theorem is open.
+On a computer the reminder shows while Modu is open.
 
 ## Achievements
 
@@ -83,7 +82,7 @@ The Achievements section lists four badges:
 
 ## Statistics and sync
 
-Reading statistics are included in [device sync](device-sync.md). When two devices have different totals, Theorem keeps the larger value, combines the daily activity from both, and recalculates your streaks.
+Reading statistics are included in [device sync](device-sync.md). When two devices have different totals, Modu keeps the larger value, combines the daily activity from both, and recalculates your streaks.
 
 ## Weekly rhythm, XP, and levels
 

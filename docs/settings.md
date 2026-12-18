@@ -38,12 +38,12 @@ three-column, two-row grid with every tab visible (inherited upstream/out-of-sco
 ### Devices & Export (id: `integrations`)
 - **Vault sync**: Path to Obsidian/Logseq vault, auto-export toggle, filenames. Rendered only when `isTauriDesktop()`; on mobile and web (inherited upstream/out-of-scope) the section is hidden and the tab is labelled "Devices"
 - **Device sync**: Device identity, QR pair, paired devices list, unpair, auto-sync toggle
-- **CLI Setup**: enable/disable the headless `theorem` CLI with auto-heal. Hidden inside Flatpak (inherited upstream/out-of-scope), where the symlink would never work — see [plans/done/2026-09-01-headless-cli-architecture.md](plans/done/2026-09-01-headless-cli-architecture.md)
+- **CLI Setup**: enable/disable the headless `modu` CLI with auto-heal. Hidden inside Flatpak (inherited upstream/out-of-scope), where the symlink would never work — see [plans/done/2026-09-01-headless-cli-architecture.md](plans/done/2026-09-01-headless-cli-architecture.md)
 
 ### Data & Storage (id: `storage`)
 - Storage statistics (Books, Highlights & Notes, RSS Articles, Offline Dictionaries)
 - Library Folders (`LibraryFoldersSection.tsx`): Connect external directory trees on desktop, or on mobile (mobile inherited upstream/out-of-scope), view connected folder book counts, rescan folders for new/modified books, and safely disconnect folders.
-- Backup & Restore (`BackupSection.tsx`): Create Backup File (`.theorem-backup`, optional dictionaries), Restore from Backup (inspect, confirm, replace, reload), and the automatic database copies with Restore and Delete buttons. Deletion asks for confirmation showing the date, app version and size. It removes only that automatic copy, leaving the live library and other backups in place. Exported `.theorem-backup` files are managed through the device's file manager. See [persistence.md](persistence.md#backups-snapshots-and-startup-safety)
+- Backup & Restore (`BackupSection.tsx`): Create Backup File (`.modu-backup`, optional dictionaries), Restore from Backup (inspect, confirm, replace, reload), and the automatic database copies with Restore and Delete buttons. Deletion asks for confirmation showing the date, app version and size. It removes only that automatic copy, leaving the live library and other backups in place. Exported `.modu-backup` files are managed through the device's file manager. See [persistence.md](persistence.md#backups-snapshots-and-startup-safety)
 - Clear all data (with warning dialog)
 
 ### Shortcuts
@@ -52,7 +52,7 @@ three-column, two-row grid with every tab visible (inherited upstream/out-of-sco
 ### About
 - Version info, build stamp, license, "Made by Jeonhae · Based on Theorem by Fundamentals", and a GitHub repository link
 - **Build stamp** (`<git hash> · <commit date>`), baked into the binary by
-  `src-tauri/build.rs` (`THEOREM_GIT_HASH` / `THEOREM_BUILD_DATE`, exposed via
+  `src-tauri/build.rs` (`MODU_GIT_HASH` / `MODU_BUILD_DATE`, exposed via
   the `app_build_info` command). Desktop release binaries embed the web UI at
   compile time, so a binary can silently go stale after frontend changes —
   this stamp makes that visible at a glance.
@@ -135,8 +135,8 @@ The underlying `sqlite_get_storage_stats()` also returns `covers` and `blob_stor
 
 `src/features/settings/BackupSection.tsx`, backed by `src/core/lib/db-backup.ts` and the Rust module `db_backup.rs`. In the desktop app; Android and browser behavior is inherited upstream/out-of-scope.
 
-- **Create Backup File** flushes pending store writes, then calls `db_backup_create`. Desktop passes the path from a save dialog (`modu-YYYY-MM-DD.theorem-backup`); Android (inherited upstream/out-of-scope) passes none and the file is streamed into Downloads/Theorem (`saveFileFromPath` in the folder-scan plugin). The on/off switch beside it adds the `dictionaries/` folder. Progress arrives as `db-backup-progress` events.
-- **Restore from Backup** picks a file (Android content URIs are copied to a local file first, inherited upstream/out-of-scope), calls `db_backup_inspect` and shows the manifest in a confirmation dialog. Confirming flushes writes to the current database, suspends persistence (`suspendPersistence`), calls `db_backup_restore`, clears the `theorem-unload:` snapshots and reloads the webview. A failure resumes persistence and shows the error.
+- **Create Backup File** flushes pending store writes, then calls `db_backup_create`. Desktop passes the path from a save dialog (`modu-YYYY-MM-DD.modu-backup`); Android (inherited upstream/out-of-scope) passes none and the file is streamed into Downloads/Modu (`saveFileFromPath` in the folder-scan plugin). The on/off switch beside it adds the `dictionaries/` folder. Progress arrives as `db-backup-progress` events.
+- **Restore from Backup** picks a file (Android content URIs are copied to a local file first, inherited upstream/out-of-scope), calls `db_backup_inspect` and shows the manifest in a confirmation dialog. Confirming flushes writes to the current database, suspends persistence (`suspendPersistence`), calls `db_backup_restore`, clears the `modu-unload:` snapshots and reloads the webview. A failure resumes persistence and shows the error.
 - **Automatic copies** lists `db_list_snapshots`; Restore goes through the same confirmation and `db_restore_snapshot`.
 
 The old "Create Backup File" wrote a JSON sync bundle with every book and dictionary base64-encoded in memory, ran out of memory on large libraries, and could not be restored. It is gone (`sync-bundle.ts` removed).

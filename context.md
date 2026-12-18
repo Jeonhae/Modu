@@ -1,14 +1,14 @@
-# Theorem — Context
+# Modu — Context
 
 ## What This Is
 
-Theorem is a **local-first reading app** for desktops (Linux, macOS, Windows) and mobile (Android). It reads EPUB, MOBI, PDF, CBR, CBZ, FB2, and RSS feeds. It also exports highlights and vocabulary to Markdown for Obsidian/Logseq.
+Modu is a **local-first reading app** for desktops (Linux, macOS, Windows) and mobile (Android). It reads EPUB, MOBI, PDF, CBR, CBZ, FB2, and RSS feeds. It also exports highlights and vocabulary to Markdown for Obsidian/Logseq.
 
 It runs as a Tauri 2 app on all platforms. The web build works for basic browsing but Tauri is the primary target.
 
 ## Why Local-First
 
-Your library, highlights, annotations, reading position, and vocabulary are stored **on your machine** in SQLite. Local reading, your files, the free Fundaments eLibrary, and device sync require no cloud account or subscription (any future optional Theorem account discussed in discovery plans would apply strictly to hosted services). Sync between devices uses direct P2P connections over LAN/Internet via the iroh protocol stack — no server in the middle.
+Your library, highlights, annotations, reading position, and vocabulary are stored **on your machine** in SQLite. Local reading, your files, the free Fundaments eLibrary, and device sync require no cloud account or subscription (any future optional Modu account discussed in discovery plans would apply strictly to hosted services). Sync between devices uses direct P2P connections over LAN/Internet via the iroh protocol stack — no server in the middle.
 
 ## Stack
 
@@ -74,7 +74,7 @@ Reading progress is synced as part of per-book metadata entries (`book:{id}`), n
 | `notification` | Native notifications | Reading goal + sync completion notifications active, `notifications.ts` called from 3 sites |
 | `window-state` | Save/restore window geometry (desktop) | Yes — Rust-only |
 | `global-shortcut` | Ctrl+Shift+F/R hotkeys (desktop) | Yes — App.tsx |
-| `updater` | Self-update (desktop) | Yes — Settings.tsx |
+| `updater` | Self-update (desktop) | Removed in Modu — no in-app updater |
 | `mobile-folder-scan` (custom) | Pick/scan folders on Android | Yes |
 | `android-tts-audio` (custom) | TTS on Android | Yes |
 
@@ -93,10 +93,10 @@ Two GitHub Actions workflows:
 **`release.yml`** — on tag push matching `v[0-9]+.*`:
 - Creates/updates a draft GitHub Release
 - Builds Linux (AppImage, deb), macOS (Intel + ARM, dmg), Windows (NSIS exe, MSI)
-- Builds Android (APK + AAB, split-per-abi, signed)
-- Regenerates platform icons from `public/favicon.svg`
-- Signs artifacts (macOS, Android)
-- Verifies uploaded release assets, builds `latest.json` from `.sig` signatures, and publishes by release ID when all builds succeed
+- Builds Android (APK + AAB, split-per-abi; release signing not configured)
+- Regenerates platform icons from `src-tauri/app-icon.png`
+- Verifies uploaded release assets and publishes by release ID when all builds succeed
+- Modu signing, updater artifacts (`.sig`/`latest.json`) and landing notification hooks are not configured; Android signing validation blocks tag-triggered publishing until secrets are configured or the workflow is adjusted. The current verified target is a local Windows build, with non-Windows targets inherited upstream/out-of-scope
 
 ## Scale Targets
 
@@ -105,8 +105,8 @@ The schema and query paths are designed for **10,000 books**. WAL mode, a connec
 ## Filesystem Layout
 
 ```
-~/.local/share/work.fundamentals.theorem/
-├── theorem.db               # SQLite (books, covers, kv, blobs, FTS)
+~/.local/share/io.github.jeonhae.modu/
+├── modu.db               # SQLite (books, covers, kv, blobs, FTS)
 ├── book-cache/              # Materialized book files (on-demand from DB)
 │   ├── {bookId}.book
 │   └── ...
@@ -114,7 +114,7 @@ The schema and query paths are designed for **10,000 books**. WAL mode, a connec
 ├── iroh-blobs/              # iroh blob store
 ├── sync-identity.json       # Device identity keypair
 ├── sync-paired-devices.json # Paired device list
-└── logs/Theorem.log         # Tauri log output (TRACE/DEBUG level)
+└── logs/modu.log         # Tauri log output (TRACE/DEBUG level)
 ```
 
 The `book-cache/` directory is the canonical book store: the file lives only in `book-cache/{id}.book`, while the `books.data` BLOB column is a registration stub (legacy full BLOBs are reclaimed on startup).

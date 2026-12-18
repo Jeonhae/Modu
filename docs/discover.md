@@ -41,13 +41,13 @@ catalogs the reader adds. It works on desktop, phones (it is a bottom-bar tab) a
 | first group with only navigation | **Browse by subject** tiles (title + compact count, e.g. "24k books"), *All subjects* opens the full list |
 
 - **Recent searches** are kept on this device only (`localStorage`,
-  `theorem-discover-recent-searches`, newest first, case-insensitive duplicates removed, at most
+  `modu-discover-recent-searches`, newest first, case-insensitive duplicates removed, at most
   8). Chips run a search again or can be removed one by one; *Clear all* empties the list. Missing
   or corrupt storage just means no chips.
 - **Design:** the Fundaments design system (dark base, one lime accent, square corners, DM Sans
   300/400; hierarchy from size). Hover on tiles and hero cards is a lime edge, never a fill.
 - **Covers** in hero cards are
-  `TheoremBookCover`, so a missing or unsafe image gets the drawn fallback.
+  `ModuBookCover`, so a missing or unsafe image gets the drawn fallback.
 
 ## The built-in catalog
 
@@ -73,7 +73,7 @@ readers, but a static redirect carries no CORS header, so browsers must skip it)
   readers through the home. Anyone can still add either by address, like any catalog. On upgrade
   the old built-in tabs are removed, except one the reader had signed in to (see Persistence).
 - **Offline copy.** The last good home feed of a built-in catalog is kept in `localStorage`
-  (`theorem-opds-offline:<url>`) and shown when the server cannot be reached (network, timeout,
+  (`modu-opds-offline:<url>`) and shown when the server cannot be reached (network, timeout,
   HTTP error, rate limit). Only built-in catalogs, never with credentials: a private catalog's
   data is never written to storage. A corrupt or non-feed copy is ignored.
 - **The server must be live before a release that points at it.** Its contract (paths, link
@@ -90,10 +90,10 @@ readers, but a static redirect carries no CORS header, so browsers must skip it)
                opds-quirks      per-catalog adapters (Gutenberg) + edition merging
  Transport     desktop/mobile:  Tauri commands in src-tauri/src/opds_net.rs
                web:             fetch() + the same Rust parser compiled to WebAssembly
- Parsing       theorem-core::opds   (pure Rust, no I/O, shared by every runtime)
+ Parsing       modu-core::opds   (pure Rust, no I/O, shared by every runtime)
 ```
 
-**One parser.** `src-tauri/crates/theorem-core/src/opds/` parses every document. The desktop and
+**One parser.** `src-tauri/crates/modu-core/src/opds/` parses every document. The desktop and
 mobile apps call it natively; the web build calls it through `wasm_opds_parse`. Both produce the
 same JSON (`Outcome`), which `src/core/types/opds.ts` mirrors field for field, so the UI never
 maps between shapes and never knows which dialect it is browsing.
@@ -146,7 +146,7 @@ Relative links are resolved against the **final** URL after redirects, not the o
 - Filenames come from `Content-Disposition` (RFC 5987 first) or the URL, sanitised, with an
   extension the importer recognises.
 
-The CLI (`theorem opds browse|download`) uses the same loader; it does not sign in yet.
+The CLI (`modu opds browse|download`) uses the same loader; it does not sign in yet.
 
 ## Web build
 
@@ -159,9 +159,9 @@ nothing is proxied through a third party.
 Regenerate the WebAssembly glue after changing the parser:
 
 ```bash
-cargo build -p theorem-core --target wasm32-unknown-unknown --release   # from src-tauri/
-wasm-bindgen --target web --out-dir ../src/core/wasm --out-name theorem_core \
-  target/wasm32-unknown-unknown/release/theorem_core.wasm
+cargo build -p modu-core --target wasm32-unknown-unknown --release   # from src-tauri/
+wasm-bindgen --target web --out-dir ../src/core/wasm --out-name modu_core \
+  target/wasm32-unknown-unknown/release/modu_core.wasm
 ```
 
 (`wasm-bindgen-cli` must match the `wasm-bindgen` version in `Cargo.lock`.)
@@ -196,7 +196,7 @@ the adapter turns those into partial books (real cover addresses, downloads reso
 ## Sign-in and security
 
 - HTTP Basic only. The sign-in panel uses the server's own labels and realm.
-- Credentials live on the catalog record in the local store (`theorem-opds`), **never synced**, and
+- Credentials live on the catalog record in the local store (`modu-opds`), **never synced**, and
   are saved only after the server accepts them, so a mistyped password cannot replace a working one.
   *Forget sign-in* is in the catalog's ⋯ menu.
 - Catalog HTML (summaries) is passed through DOMPurify before it is rendered; covers go through
@@ -215,7 +215,7 @@ no longer exists falls back to it.
 - **v3 → v4 (and v4 → v5):** Project Gutenberg and Standard Ebooks stop being presets and are removed: they were
   the app's defaults, not the reader's choice. One the reader signed in to (a Standard Ebooks
   patron) stays as an ordinary catalog with its sign-in. The open catalog is kept if it still
-  exists; the retired storefront caches (`theorem_discover_cache*`) are deleted. v5 repeats this for stores that an early 1.6.0 development build had
+  exists; the retired storefront caches (`modu_discover_cache*`) are deleted. v5 repeats this for stores that an early 1.6.0 development build had
   migrated to v4 by keeping the two as ordinary tabs.
 - **Older versions** keep every user-added catalog; malformed entries are dropped.
 
@@ -234,7 +234,7 @@ Library  (same import pipeline as "Add Books": metadata, cover extraction, dupli
 
 ## Covers, virtualization, offline
 
-- **Fallback cover.** `TheoremBookCover` draws a deterministic clothbound cover when an entry has
+- **Fallback cover.** `ModuBookCover` draws a deterministic clothbound cover when an entry has
   no image, the image fails to load, or its scheme is unsafe.
 - **Virtualization.** `OpdsGrid` mounts only the rows near the viewport (`@tanstack/react-virtual`,
   fixed row height, `ResizeObserver` for the column count); 3,000 books cost the same DOM as 30.
@@ -245,7 +245,7 @@ Library  (same import pipeline as "Add Books": metadata, cover extraction, dupli
 
 | What | Where |
 |------|-------|
-| Parser on real Gutenberg, Standard Ebooks and OPDS 2.0 reference documents; Calibre, Komga/Kavita, Feedbooks-style, DRM, hostile and truncated input | `cargo test -p theorem-core opds` (fixtures in `src-tauri/crates/theorem-core/tests/fixtures/opds/`) |
+| Parser on real Gutenberg, Standard Ebooks and OPDS 2.0 reference documents; Calibre, Komga/Kavita, Feedbooks-style, DRM, hostile and truncated input | `cargo test -p modu-core opds` (fixtures in `src-tauri/crates/modu-core/tests/fixtures/opds/`) |
 | Network layer against a local mock server (auth, redirects, discovery loops, size caps, status mapping) | `cargo test --lib opds_net` |
 | The same against live catalogs | `cargo test --lib live_ -- --ignored` |
 | Web path with real documents through the WebAssembly parser | `tests/opds-service.test.ts` |

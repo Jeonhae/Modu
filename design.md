@@ -1,6 +1,6 @@
-# Theorem — Design Language
+# Modu — Design Language
 
-**Theorem has no design language of its own.** It uses the Fundaments.work design system unchanged.
+**Modu has no design language of its own.** It uses the Fundaments.work design system unchanged.
 
 | What | Where |
 |---|---|
@@ -16,11 +16,11 @@ The shipped implementation is authoritative over any prose:
 
 Where the code and a document disagree, the code wins and the document is the bug.
 
-## What is Theorem-specific
+## What is Modu-specific
 
 Nothing in the interface. Two things are content, not chrome:
 
 - **Reader serif** (EB Garamond) for book text inside the reading view
 - **Highlight colours** — six fixed meanings, defined in the system's tokens
 
-Theorem's own mark is the turnstile, on the 24-unit grid, radius 0.
+Modu's own mark is an open book with an ink drop, used as the app icon (`src-tauri/app-icon.png`; monochrome `ic_stat_modu`). It is branding, not a custom interface glyph; interface geometry still follows the design system's 24-unit grid and radius 0.

@@ -1,6 +1,6 @@
 # Text-to-Speech (Immersion Reading)
 
-Theorem has two narration paths: **platform TTS** (always available, zero
+Modu has two narration paths: **platform TTS** (always available, zero
 download) and the **Neural Voice** engine (Supertonic 3, fp32, downloaded on
 demand on desktop). A third path — attached human-narrated audiobooks — is
 covered in [audiobook.md](audiobook.md). A fourth, narration the book ships
@@ -50,7 +50,7 @@ one argument after `--` (a page that starts with `-` is spoken, not parsed as
 an option), Linux `spd-say` receives text via **stdin** (avoiding command-line
 `argv` `E2BIG` limits on long pages), and Windows reads it from **stdin** into
 a constant PowerShell script (voice and rate travel in environment variables). The
-narration process is tracked, so Stop kills only Theorem's own `say` /
+narration process is tracked, so Stop kills only Modu's own `say` /
 `powershell` — not every one on the machine. `tts_speak` takes an optional
 `speed`, mapped to `say -r`, `spd-say -r` and `SpeechSynthesizer.Rate`.
 

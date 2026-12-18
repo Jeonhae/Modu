@@ -1,8 +1,7 @@
 # Discover Free Books and Browse Online Catalogs
 
-Browse and search free public-domain books, add your school, university or library catalog, or your own Calibre or Komga server, and add any title to your Theorem library with one tap.
+Browse and search free public-domain books, add your school, university or library catalog, or your own Calibre or Komga server, and add any title to your Modu library with one tap.
 
-![The Discover page with a search box, the newest restored editions shown with covers and descriptions, and a row of more new editions](../screenshots/discover.png)
 
 Discover works on desktop and on Android phones and tablets. It needs an internet connection, or a connection to your own network for a home server, to load catalogs and to download books.
 
@@ -26,11 +25,11 @@ Discover opens on free books chosen by hand:
 
 Shelves, subjects and search results open in place. The trail at the top, for example Discover › Poetry, shows where you are, and the back arrow returns to the Discover page.
 
-The shelves are chosen on our side, so they can change and grow without an app update. Theorem keeps the last copy of the Discover page it loaded, so it still shows if your connection drops. Tap the refresh button to load it again.
+The shelves are chosen on our side, so they can change and grow without an app update. Modu keeps the last copy of the Discover page it loaded, so it still shows if your connection drops. Tap the refresh button to load it again.
 
 ### Where the books come from
 
-The books are free public-domain books from Project Gutenberg and Standard Ebooks. When you add one, Theorem downloads it straight from their websites. The Discover page has no accounts and keeps no logs of what you browse or search, and what you read stays on your device.
+The books are free public-domain books from Project Gutenberg and Standard Ebooks. When you add one, Modu downloads it straight from their websites. The Discover page has no accounts and keeps no logs of what you browse or search, and what you read stays on your device.
 
 ## Add a book to your library
 
@@ -45,20 +44,20 @@ Downloaded books go through the same import as Add Books, so their title, author
 
 ### Books you cannot download
 
-Some catalogs list books that Theorem cannot simply download. The book window says why instead of showing a button that would fail:
+Some catalogs list books that Modu cannot simply download. The book window says why instead of showing a button that would fail:
 
 - **For sale.** It shows the price and, when the catalog has a web page for the book, an Open website button.
 - **On loan.** Library loans are managed by the library's own site or app.
-- **Locked with DRM.** Files protected by Adobe or Readium DRM cannot be opened in Theorem.
+- **Locked with DRM.** Files protected by Adobe or Readium DRM cannot be opened in Modu.
 - **Sample only.** You can add the sample, which is a short excerpt, not the book.
 
 ## Add your own catalog
 
-Catalogs that follow the OPDS standard work in Theorem. This includes many school, university and public library catalogs, Calibre content servers, Calibre-Web, Kavita, Komga, COPS, and public collections. Both OPDS 1.x and OPDS 2.0 are supported.
+Catalogs that follow the OPDS standard work in Modu. This includes many school, university and public library catalogs, Calibre content servers, Calibre-Web, Kavita, Komga, COPS, and public collections. Both OPDS 1.x and OPDS 2.0 are supported.
 
 1. Tap Add a catalog at the top of Discover, or in the Bring your library card. Once you have catalogs, it is the plus button at the end of the tabs.
 2. Type or paste the catalog's address. You can leave out `https://`, and addresses such as `192.168.1.10:8080/opds` or `nas.local/opds` work. Links that start with `opds://` also work. Addresses on your own network use `http` unless you say otherwise.
-3. Tap Check address. Theorem contacts the catalog and tells you what it found, for example "OPDS 2.0 · 4 sections · search", or explains the problem.
+3. Tap Check address. Modu contacts the catalog and tells you what it found, for example "OPDS 2.0 · 4 sections · search", or explains the problem.
 4. If the catalog asks for a sign-in, the username and password fields appear by themselves, with the catalog's own wording. Fill them in and check again. If the catalog opens without a sign-in but you have an account there (some libraries show more books to members), tap Have an account? Add sign-in details, then check again.
 5. Edit the name if you like, then tap Add catalog.
 
@@ -79,7 +78,7 @@ Tap the refresh button to load the catalog again, or the three dots for more opt
 
 When a catalog needs a login, you see a sign-in form. Enter your username and password. Leave Remember on this device on to stay signed in. Your login is stored only on this device. It is not synced to your other devices, and it is saved only after the catalog accepts it, so a mistyped password never replaces a working one. A lock icon on the catalog's tab shows that you are signed in. To forget a login, tap the three dots and choose Forget sign-in.
 
-Some libraries sign in with a method Theorem cannot use yet. The sign-in form says so. You can still use that library's public pages in a web browser.
+Some libraries sign in with a method Modu cannot use yet. The sign-in form says so. You can still use that library's public pages in a web browser.
 
 ### Remove a catalog you added
 

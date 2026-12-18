@@ -1,8 +1,8 @@
-# Theorem Features
+# Modu Features
 
-Everything Theorem can do, grouped by what you are trying to do. Each line links to the guide page that explains it step by step. For installation and first steps, start with the [user guide](index.md).
+Everything Modu can do, grouped by what you are trying to do. Each line links to the guide page that explains it step by step. For installation and first steps, start with the [user guide](index.md).
 
-Platform notes are given where a feature is limited. Features marked "needs the desktop or Android app" are not in the browser demo.
+Platform notes are given where a feature is limited. Features marked "needs the desktop or Android app" are not in the development browser fallback.
 
 ## Your library
 
@@ -68,7 +68,7 @@ Platform notes are given where a feature is limited. Features marked "needs the 
 ## Settings and control
 
 - **Settings and keyboard shortcuts.** Every setting by tab, and the shortcuts for the whole app and the reader. [Settings and shortcuts](settings-and-shortcuts.md), [Keyboard shortcuts](settings-and-shortcuts.md#keyboard-shortcuts)
-- **Command line.** A terminal interface on Linux desktop. [Use the command line](settings-and-shortcuts.md#use-the-command-line)
-- **Updates.** The desktop app can check for updates itself; on Android, install a newer APK by hand. [Install Theorem](install.md)
+- **Command line.** A terminal interface on desktop builds (`modu` is installed by the Linux packages; on Windows the same commands are available from the binary). [Use the command line](command-line.md)
+- **Updates.** Modu has no in-app updater or update checks; download a newer release manually from the releases page (on Android, install a newer APK by hand). [Install Modu](install.md)
 
 If something does not work as described, see [Troubleshooting](troubleshooting.md).

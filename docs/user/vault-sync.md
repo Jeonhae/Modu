@@ -1,6 +1,6 @@
 # Markdown Export for Obsidian and Logseq
 
-Choose an export folder, pick a note style, and let Theorem keep one Markdown file per book with your highlights and notes, plus a vocabulary file.
+Choose an export folder, pick a note style, and let Modu keep one Markdown file per book with your highlights and notes, plus a vocabulary file.
 
 Markdown export writes plain text files, so any notes app can read them. It is built for Obsidian and Logseq vaults, but any folder works. Export runs in the desktop apps only; the section does not appear on Android or in the browser.
 
@@ -16,21 +16,21 @@ Picking a folder turns automatic export on and starts the first export right awa
 
 ## What gets written
 
-Inside your export folder, Theorem creates a `Theorem` folder:
+Inside your export folder, Modu creates a `Modu` folder. Old `Theorem` folders left by earlier versions in the same vault are not read, migrated or deleted; your new notes live under `Modu`:
 
 | Path | Contents |
 | :--- | :--- |
-| `Theorem/Books/<title> - <author> (<id>).md` | One file per book (or RSS article source) that has highlights. The short id keeps two books with the same title apart |
-| `Theorem/Vocabulary.md` | Your saved words |
+| `Modu/Books/<title> - <author> (<id>).md` | One file per book (or RSS article source) that has highlights. The short id keeps two books with the same title apart |
+| `Modu/Vocabulary.md` | Your saved words |
 
-Each book file starts with front matter (title, author, number of highlights and tags), followed by your highlighted passages. Notes appear with their highlight. If two books would still get the same file name, Theorem adds a number to keep them apart. Theorem also keeps a hidden `.theorem-export-manifest.json` file in the `Theorem` folder to remember what it wrote; leave it in place.
+Each book file starts with front matter (title, author, number of highlights and tags), followed by your highlighted passages. Notes appear with their highlight. If two books would still get the same file name, Modu adds a number to keep them apart. Modu also keeps a hidden `.modu-export-manifest.json` file in the `Modu` folder to remember what it wrote; leave it in place.
 
 Things to know:
 
 - Only text highlights and notes are exported. Bookmarks and freehand ink are not.
 - Books with no highlights get no file.
 - Highlights from RSS articles are included.
-- Theorem rewrites only files whose content changed, so your notes app and any sync tool are not disturbed by needless writes.
+- Modu rewrites only files whose content changed, so your notes app and any sync tool are not disturbed by needless writes.
 - Files for books you remove from the library are deleted, unless you have edited them.
 
 ## Choose a note style

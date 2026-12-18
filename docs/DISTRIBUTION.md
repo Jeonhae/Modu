@@ -191,4 +191,5 @@ recipe in [fdroiddata](https://gitlab.com/fdroid/fdroiddata) — not yet started
 
 3. `.github/workflows/release.yml` builds every target, creates a draft
    release, and publishes it once all builds succeed. Release signing is not
-   configured yet.
+   configured yet; Android signing validation blocks tag-triggered publishing
+   until secrets are configured or the workflow is adjusted.

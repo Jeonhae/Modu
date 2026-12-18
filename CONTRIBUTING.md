@@ -34,7 +34,7 @@ See [AGENTS.md](./AGENTS.md) for the full repository map, import conventions, pl
 
 Key architectural decisions:
 - **Navigation is store-driven** — `useUIStore.currentRoute`, not React Router
-- **No path aliases** (`@/`, `@theorem/*`) — use relative imports
+- **No path aliases** — use relative imports
 - **`src/features/reader/foliate-js/**` is vendored upstream** — do not edit. Our wrapper lives at `src/features/reader/foliate-js-runtime/`
 - **Stores** are one file per slice in `src/core/store/`, barrel-imported from `"../../core/store"`
 - **Types** live in `src/core/types/index.ts`
@@ -131,7 +131,7 @@ We welcome contributions in these areas:
 - **Windows desktop polish** — Windows-specific UX, packaging, and performance (upstream Linux, macOS, and Android targets are out of scope for this fork)
 - **Dictionary support** — additional languages and dictionary formats
 - **Tests** — coverage is always welcome
-- **Docs** — README, screenshots, onboarding
+- **Docs** — README, user docs, onboarding
 
 ## Release Process
 

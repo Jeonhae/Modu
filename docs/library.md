@@ -31,7 +31,7 @@ URIs. An explicit import or Resume starts a `dataSync` foreground service and
 notification. Stop and Android's service timeout cancel native work; the service
 is not restarted automatically. A temporary provider copy is moved into the
 library cache, preserving the existing single-copy ingestion behavior. The queue
-tracks that ownership explicitly; an external directory named `theorem_import`
+tracks that ownership explicitly; an external directory named `modu_import`
 is never enough to make its files disposable. The legacy bridge verifies the
 canonical app-owned staging directory before moving a copy. Unknown
 source sizes remain indeterminate; revoked permissions and provider failures are
@@ -87,7 +87,7 @@ The virtualizer calculates rows based on container width (column count) and esti
 ## Search
 
 Two-tier search:
-1. **FTS5 + SIMD Fuzzy Ranking** (`two_tier_search_books` in Rust, or `theorem-core` WASM `wasm_fuzzy_rank` in web): SQLite `FTS5` prunes disk candidates in ~1 ms, then `nucleo-matcher` scores and yields character match highlights.
+1. **FTS5 + SIMD Fuzzy Ranking** (`two_tier_search_books` in Rust, or `modu-core` WASM `wasm_fuzzy_rank` in web): SQLite `FTS5` prunes disk candidates in ~1 ms, then `nucleo-matcher` scores and yields character match highlights.
 2. **Filter & Sort** (`filtering.ts`): Filters and sorts loaded books by status, favorites, unshelved state, folder, title, author, date added, or last read, backed by store caches invalidated on `books` changes.
 
 ## Format Support
@@ -141,9 +141,9 @@ fling overflow is clipped while short viewports can scroll vertically.
 The deck is visible only on the Library route, even while routes stay mounted.
 
 Dismiss for today stores the local date in `localStorage` under
-`theorem-dismiss-daily-deck`, so it survives restart. A session-only dismissal
+`modu-dismiss-daily-deck`, so it survives restart. A session-only dismissal
 from an older version is copied over on first read. Completion retains the
-existing `theorem:daily-review-state` format and stores the reviewed card IDs.
+existing `modu:daily-review-state` format and stores the reviewed card IDs.
 Same-window review events, storage events, focus, and a minute timer refresh
 status and local date. Completion closes the overlay and stays completed when
 annotations update; a new local day can show a fresh deck without restarting.

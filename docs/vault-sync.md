@@ -2,16 +2,20 @@
 
 ## Why Markdown Export
 
-Theorem exports highlights, notes, and vocabulary to Markdown files compatible with popular PKM (Personal Knowledge Management) systems like **Obsidian**, **Logseq**, and minimalist plain-text vaults:
+Modu exports highlights, notes, and vocabulary to Markdown files compatible with popular PKM (Personal Knowledge Management) systems like **Obsidian**, **Logseq**, and minimalist plain-text vaults:
 
 - **No lock-in**: Your reading notes are plain Markdown files, readable by any text editor or note-taking tool.
 - **Searchable**: Full-text search works natively across all exported highlights in your PKM application.
 - **Linkable**: Each book gets its own page; terms link back via backlinks or wikilinks.
 - **High Performance**: Native multi-threaded Rust batch export engine (`vault_export.rs`) using Rayon writes hundreds of notes in <50ms with zero-overhead change detection (only modified files are rewritten).
 
+## Export folder layout
+
+Book notes and `Vocabulary.md` are written under `<vault>/Modu/`. The hidden `.modu-export-manifest.json` inside `<vault>/Modu/` tracks what was written so unchanged files are not rewritten and only unedited files written by Modu are removed. Old `<vault>/Theorem/` folders from upstream exports are left untouched; Modu does not read, migrate or delete them.
+
 ## Output Presets
 
-Theorem provides 3 built-in output presets configured in **Settings → Devices & Export → Markdown Export → Export Preset** (desktop only):
+Modu provides 3 built-in output presets configured in **Settings → Devices & Export → Markdown Export → Export Preset** (desktop only):
 
 ### 1. Obsidian (Default)
 
@@ -20,11 +24,11 @@ Formats book notes with YAML frontmatter, clean typography, and Obsidian highlig
 ```markdown
 ---
 title: "Dune"
-type: "theorem-book-highlights"
+type: "modu-book-highlights"
 author: "Frank Herbert"
 total_highlights: 2
 tags:
-  - theorem
+  - modu
   - highlights
 ---
 
@@ -47,11 +51,11 @@ Formats book notes as an outline hierarchy using bullet blocks (`- > ==quote==`)
 ```markdown
 ---
 title: "Dune"
-type: "theorem-book-highlights"
+type: "modu-book-highlights"
 author: "Frank Herbert"
 total_highlights: 2
 tags:
-  - theorem
+  - modu
   - highlights
 ---
 
@@ -73,11 +77,11 @@ Formats book notes using clean standard Markdown blockquotes (`> quote`) without
 ```markdown
 ---
 title: "Dune"
-type: "theorem-book-highlights"
+type: "modu-book-highlights"
 author: "Frank Herbert"
 total_highlights: 2
 tags:
-  - theorem
+  - modu
   - highlights
 ---
 
@@ -99,19 +103,19 @@ A single `Vocabulary.md` file aggregates saved terms in a format directly parsea
 
 ```markdown
 ---
-title: "Theorem Vocabulary"
-type: "theorem-vocabulary"
+title: "Modu Vocabulary"
+type: "modu-vocabulary"
 generated_at: "2026-09-11T12:00:00.000Z"
 terms_total: 1
 languages:
   - "en"
 tags:
   - flashcards
-  - theorem
+  - modu
   - vocabulary
 ---
 
-# Theorem Vocabulary
+# Modu Vocabulary
 
 - Exported at: 2026-09-11T12:00:00.000Z
 - Terms: 1
@@ -144,7 +148,7 @@ Vault sync is configured in **Settings → Devices & Export → Markdown Export*
 
 - **Auto**: Triggered on annotation mutations (add/delete/edit highlight or note) after a short debounce to avoid excessive disk I/O.
 - **Manual**: Via the **Export now** button in Settings → Devices & Export → Markdown Export.
-- **Diff Detection**: Theorem compares byte hashes and only writes files that have actually changed, avoiding re-indexing cycles in Obsidian, Syncthing, or Git.
+- **Diff Detection**: Modu compares byte hashes and only writes files that have actually changed, avoiding re-indexing cycles in Obsidian, Syncthing, or Git.
 
 ## Implementation Architecture
 
@@ -152,7 +156,7 @@ Vault sync is configured in **Settings → Devices & Export → Markdown Export*
 2. **TypeScript Fallback (`src/core/lib/vault-sync.ts`)**: If the native command fails, the TS builder formats the markdown and writes it through `plugin-fs`. Tests use the same builders. Outside Tauri the export is skipped.
 3. **Headless CLI**:
    ```bash
-   theorem export --out ~/backup/reading_data.json
+   modu export --out ~/backup/reading_data.json
    ```
 
 4. **Custom templates (`knap`)**: The `custom` preset renders each book page through the `knap` template engine (`src/core/lib/knap-templates.ts`). To keep the engine (~74 kB) out of the startup bundle it is imported dynamically on the first custom export; the built-in presets never load it. The default template text lives in `src/core/lib/knap-default-template.ts` so the settings store can use it without pulling the engine in. Auto-sync and manual export behave identically either way.

@@ -1,8 +1,7 @@
 # Shelves, Smart Shelves and Series
 
-Group books into shelves and sub-shelves, build smart shelves that fill themselves from rules, and organize your books into numbered series in Theorem.
+Group books into shelves and sub-shelves, build smart shelves that fill themselves from rules, and organize your books into numbered series in Modu.
 
-![The Shelves page showing four shelves, each with a collage of book covers and a book count](../screenshots/shelves.png)
 
 ## Create a shelf
 
@@ -75,14 +74,14 @@ A smart shelf fills itself with every book that matches rules you write. It upda
 Things to know:
 
 - You cannot add or remove books by hand in a smart shelf. Change its rules, or the books' details, instead. The Add Books button and the Remove from Shelf action are disabled.
-- A book you mark read or unread by hand overrides what Theorem would infer from your progress.
+- A book you mark read or unread by hand overrides what Modu would infer from your progress.
 - RSS articles are never included.
 - Turning Smart shelf off keeps the books that currently match as an ordinary shelf. Deleting a smart shelf keeps all books.
-- Smart shelves need the desktop or Android app. They are not available in the browser demo.
+- Smart shelves need the desktop or Android app. They are not available in the development browser fallback.
 
 ## Organize books into series
 
-A series groups books by name and volume number. Theorem reads series information from EPUB metadata and from `ComicInfo.xml` inside comic files. You can also set it yourself. Volume numbers can be fractions, such as 2.5.
+A series groups books by name and volume number. Modu reads series information from EPUB metadata and from `ComicInfo.xml` inside comic files. You can also set it yourself. Volume numbers can be fractions, such as 2.5.
 
 ### Set a series for one book
 

@@ -1,4 +1,4 @@
-# Design system: how to build UI in Theorem
+# Design system: how to build UI in Modu
 
 This is the page to read before your first UI change. It covers what the system is, which
 pieces to reuse, the rules that are checked for you, and how to add a new shared component.
@@ -74,7 +74,7 @@ entry points (`main.tsx`, `App.tsx`) import specific files, to protect the start
 | `Dropdown`, `ContextMenu` | Menus. | |
 | `PageHeader`, `FloatingPanel` | Page chrome and floating panels. | |
 | `Spinner`, `PageLoader`, `GlobalLoader` | Loading. | |
-| `TheoremBookCover` | A book's cover, with the deterministic fallback. | |
+| `ModuBookCover` | A book's cover, with the deterministic fallback. | |
 | `toolbar-styles.ts` | Library and Shelves toolbar button classes. | One definition for both pages. |
 
 **Before you write a `<button>`, a modal or a chip row, check this table.** If it is here,

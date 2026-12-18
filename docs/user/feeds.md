@@ -2,7 +2,6 @@
 
 Subscribe to RSS and Atom feeds, read articles in the same reader as your books, save them for offline reading, and choose how long they are kept.
 
-![The Feeds page with three subscriptions on the left and article cards from The Public Domain Review, each with View Original, Save and favorite buttons](../screenshots/feeds.png)
 
 ## Open the Feeds page
 
@@ -14,7 +13,7 @@ Click Feeds in the sidebar (the fourth icon), or press `Ctrl+4`. On Android, Fee
 2. In the Add Feed window, enter the feed address under Feed URL, for example `https://example.com/feed.xml`.
 3. Click Subscribe.
 
-Theorem accepts RSS, Atom and JSON Feed addresses. If you enter the address of a web page instead of a feed, Theorem looks in the page for a feed link and uses it. Feeds are fetched from your device. If the address cannot be read, the window shows an error message and you can correct the address and try again.
+Modu accepts RSS, Atom and JSON Feed addresses. If you enter the address of a web page instead of a feed, Modu looks in the page for a feed link and uses it. Feeds are fetched from your device. If the address cannot be read, the window shows an error message and you can correct the address and try again.
 
 ## Browse your articles
 
@@ -32,7 +31,7 @@ Click Refresh in the page header to fetch new articles for the selected feed, or
 ## Read an article
 
 1. Click an article card, or right-click it and choose Read Article.
-2. Theorem fetches the full article from the website, removes ads, scripts and clutter, and shows clean text in the reader. If it cannot extract the page, it shows the summary from the feed instead.
+2. Modu fetches the full article from the website, removes ads, scripts and clutter, and shows clean text in the reader. If it cannot extract the page, it shows the summary from the feed instead.
 3. Use the reader as you would for a book. Highlights, notes and bookmarks all work on articles, and they appear in the Workbench and in your Markdown export. See [Highlights and notes](highlights-and-notes.md).
 
 Each article card also has buttons:
@@ -49,7 +48,7 @@ To remove a feed, click the Remove feed button next to it in the list.
 
 1. Open Settings and select the General tab.
 2. Find RSS & Articles Retention.
-3. Set Article Retention Period to Keep Forever, 15 days, 30 days (the default), 60 days or 90 days. Theorem deletes read articles that you have not favorited once they are older than this, along with their cached content.
+3. Set Article Retention Period to Keep Forever, 15 days, 30 days (the default), 60 days or 90 days. Modu deletes read articles that you have not favorited once they are older than this, along with their cached content.
 4. Leave Keep Unread Articles on (the default) to keep unread articles no matter how old they are.
 
 Articles you saved with Save or Save Offline are always kept, whatever the retention setting.

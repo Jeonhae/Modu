@@ -1,8 +1,8 @@
 # Settings and Shortcuts
 
-Find every Theorem setting by tab, learn the keyboard shortcuts for the app and the reader, back up your data, clear it, and use the command line on desktop.
+Find every Modu setting by tab, learn the keyboard shortcuts for the app and the reader, back up your data, clear it, and use the command line on desktop.
 
-Open Settings from the gear icon at the bottom of the sidebar, from the gear icon in the top bar on Android, or with `Ctrl+,`. Settings has General, Dictionary, Devices & Export, Data & Storage, About and Help, with Shortcuts also available on desktop. On phones and tablets there is no Shortcuts tab, since there is no keyboard to use them with, and Devices & Export is called Devices. Theorem remembers the tab you used last during a session.
+Open Settings from the gear icon at the bottom of the sidebar, from the gear icon in the top bar on Android, or with `Ctrl+,`. Settings has General, Dictionary, Devices & Export, Data & Storage, About and Help, with Shortcuts also available on desktop. On phones and tablets there is no Shortcuts tab, since there is no keyboard to use them with, and Devices & Export is called Devices. Modu remembers the tab you used last during a session.
 
 ## General
 
@@ -14,7 +14,6 @@ keeps its data and leaves the remaining tabs evenly spaced. These choices stay
 on this device; turn either control back on to restore the destination.
 Keyboard shortcut numbers stay the same.
 
-![General settings with the Discover and Feeds navigation controls](../screenshots/settings-navigation.png)
 
 ### Reading Goals
 
@@ -34,7 +33,7 @@ See [Reading statistics and goals](statistics.md).
 - **Accent Color.** Choose one of the swatches, or type a six-digit hex color. The default is a lime green, `c6f135`.
 - **Daily Review.** Shows a deck of past highlights for review from Library. Off by default.
 - **Speed Read.** Adds the Speed Read button to the reader. Off by default. See [Reading books, PDFs and comics](reading.md#speed-read).
-- **Text-to-Speech.** Turns text-to-speech on or off. On by default, and not available in the browser demo. See [Listening with text-to-speech and audiobooks](listening.md).
+- **Text-to-Speech.** Turns text-to-speech on or off. On by default, and not available in the development browser fallback. See [Listening with text-to-speech and audiobooks](listening.md).
 - **Vocabulary Lookup.** Lets you save words you look up. On by default. See [Dictionary and vocabulary](dictionary.md).
 
 ### RSS & Articles Retention
@@ -77,29 +76,29 @@ Shows four rows:
 
 1. Open Settings, Data & Storage.
 2. Under Backup & Restore, choose whether to include offline dictionaries (they can be large), then click Create Backup File.
-3. On a computer, choose where to save it. The default name is `theorem-` followed by today's date, with a `.theorem-backup` ending. On Android the file goes to Downloads/Theorem.
+3. On a computer, choose where to save it. The default name is `modu-` followed by today's date, with a `.modu-backup` ending. On Android the file goes to Downloads/Modu.
 
-The backup is one file. It holds your books (the files on this device), covers, shelves, highlights, notes and bookmarks, vocabulary, RSS feeds and saved articles, reading statistics, settings, audiobooks Theorem generated and, if you asked, your dictionaries. Books that arrived by sync but were never downloaded to this device are left out, and the message after saving says how many. Audiobooks you attached from your own folders are not copied.
+The backup is one file. It holds your books (the files on this device), covers, shelves, highlights, notes and bookmarks, vocabulary, RSS feeds and saved articles, reading statistics, settings, audiobooks Modu generated and, if you asked, your dictionaries. Books that arrived by sync but were never downloaded to this device are left out, and the message after saving says how many. Audiobooks you attached from your own folders are not copied.
 
 The backup does not contain this device's sync identity: no device ID, no paired devices and no sync keys. It also leaves out passwords for catalogs you signed in to. Restoring it on another device does not make that device a copy of this one.
 
 ### Restore from a backup
 
 1. Open Settings, Data & Storage.
-2. Under Backup & Restore, click Restore from Backup and pick a `.theorem-backup` file.
-3. Theorem checks the file and shows when it was made and how many books and notes it holds. Click Replace Library to continue.
+2. Under Backup & Restore, click Restore from Backup and pick a `.modu-backup` file.
+3. Modu checks the file and shows when it was made and how many books and notes it holds. Click Replace Library to continue.
 
-Restoring replaces the library on this device; Theorem then reloads. The device keeps its own pairing and catalog sign-ins. The library you had before is kept in Theorem's data folder as `theorem.db.pre-restore` until the next restore. A backup made by a newer version of Theorem cannot be restored until you update.
+Restoring replaces the library on this device; Modu then reloads. The device keeps its own pairing and catalog sign-ins. The library you had before is kept in Modu's data folder as `modu.db.pre-restore` until the next restore. A backup made by a newer version of Modu cannot be restored until you update.
 
 ### Automatic copies
 
-Once a day, and before each update changes the library, Theorem checks its database for damage and keeps a copy of it. The two newest copies are listed under Backup & Restore, each with Restore and Delete controls. Delete asks you to confirm the copy’s date and size; it removes only that copy. Manage exported `.theorem-backup` files with your device’s file manager. They hold the library database (book details, covers, notes, vocabulary, feeds, settings), not the book files, which stay where they are.
+Once a day, and before each update changes the library, Modu checks its database for damage and keeps a copy of it. The two newest copies are listed under Backup & Restore, each with Restore and Delete controls. Delete asks you to confirm the copy’s date and size; it removes only that copy. Manage exported `.modu-backup` files with your device’s file manager. They hold the library database (book details, covers, notes, vocabulary, feeds, settings), not the book files, which stay where they are.
 
-If Theorem finds its database damaged when it starts, or an update cannot convert it, it shows a recovery screen instead of an empty library. From there you can put back one of the automatic copies, restore a backup file, or continue anyway.
+If Modu finds its database damaged when it starts, or an update cannot convert it, it shows a recovery screen instead of an empty library. From there you can put back one of the automatic copies, restore a backup file, or continue anyway.
 
 ### Clear All Data
 
-Clear All Data deletes all your books, highlights, vocabulary and settings from Theorem, and it cannot be undone. Theorem asks you to confirm and then reloads. Your original book files outside Theorem are not touched.
+Clear All Data deletes all your books, highlights, vocabulary and settings from Modu, and it cannot be undone. Modu asks you to confirm and then reloads. Your original book files outside Modu are not touched.
 
 ## Shortcuts tab
 
@@ -107,11 +106,11 @@ This tab lists the app's keyboard shortcuts in read-only groups. Press `Shift+?`
 
 ## About
 
-Shows the version, the build stamp (source commit and date), the license and the author. The Links section has the GitHub repository and Support Theorem (Buy Me Momo).
+Shows the version, the build stamp (source commit and date), the license and the author. The Links section has the GitHub repository.
 
 ## Help
 
-Help & Diagnostics has Check for Updates on desktop, Download Latest Release, Report an Issue and Export Logs in the desktop and Android apps. Log export saves a ZIP you can attach to a bug report; on Android it goes to Downloads/Theorem. See [Install Theorem](install.md#update-theorem) for updates.
+Help & Diagnostics has Download Latest Release, Report an Issue and Export Logs. Modu has no in-app update check. Log export saves a ZIP you can attach to a bug report; on Android it goes to Downloads/Modu. See [Install Modu](install.md#update-modu) for manual updates.
 
 ## Keyboard shortcuts
 
@@ -159,11 +158,11 @@ In a PDF, `j` and `k` also go to the next and previous page, and `Shift+Space` g
 
 ## Use the command line
 
-The desktop apps include a `theorem` command for the terminal.
+The desktop apps include a `modu` command for the terminal.
 
-1. On Linux, open Settings, Devices & Export, and turn on Enable CLI in the Terminal CLI section. Theorem links the command into `~/.local/bin`, which must be on your `PATH`. If the link goes missing, click Repair now. Theorem also re-checks it each time it starts.
-2. Open a terminal and run `theorem --help` to see the commands.
+1. On Linux, open Settings, Devices & Export, and turn on Enable CLI in the Terminal CLI section. Modu links the command into `~/.local/bin`, which must be on your `PATH`. If the link goes missing, click Repair now. Modu also re-checks it each time it starts.
+2. Open a terminal and run `modu --help` to see the commands.
 
-Commands include `search`, `read`, `dict`, `extract`, `library`, `shelf`, `highlights`, `bookmarks`, `feeds`, `opds`, `sync`, `storage`, `stats`, `export` and `open`. Add `--json` for machine-readable output. `theorem tui` opens a read-only text interface for browsing the library and reading chapters. For example, `theorem export --out backup.json` writes a JSON snapshot of the library to a file.
+Commands include `search`, `read`, `dict`, `extract`, `library`, `shelf`, `highlights`, `bookmarks`, `feeds`, `opds`, `sync`, `storage`, `stats`, `export` and `open`. Add `--json` for machine-readable output. `modu tui` opens a read-only text interface for browsing the library and reading chapters. For example, `modu export --out backup.json` writes a JSON snapshot of the library to a file.
 
 The command line is not part of the Android app. The Enable CLI switch appears only on Linux. This guide does not cover setting up the command on macOS or Windows.

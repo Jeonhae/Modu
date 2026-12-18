@@ -32,23 +32,23 @@ a display, driver or app.
 
 ### Isolation
 
-The suite never touches your library or your running Theorem:
+The suite never touches your library or your running Modu:
 
 - each spec gets a temporary `HOME` and `XDG_DATA_HOME`/`XDG_CONFIG_HOME`/`XDG_CACHE_HOME`,
   so the app's data directory is new and empty;
 - the app runs on a private D-Bus session bus (no service activation), so the
-  single-instance plugin cannot find, or hand its arguments to, a Theorem you
+  single-instance plugin cannot find, or hand its arguments to, a Modu you
   have open;
 - it runs on a private headless display (`mutter --headless`, or `Xvfb` with
-  `THEOREM_E2E_DISPLAY=xvfb`), never on your desktop.
+  `MODU_E2E_DISPLAY=xvfb`), never on your desktop.
 - every helper runs in a process group of its own (bus, display, and per spec
   tauri-driver with WebKitWebDriver and the app under it); teardown stops each
   group and waits until it is empty, a restart waits for the old app to exit,
   and each run uses its own display name, so back-to-back runs never race a
   previous one that is still shutting down (`e2e/lib/procs.mjs`).
 
-`THEOREM_E2E_KEEP=1` keeps each spec's temporary folder (app log at
-`home/.local/share/work.fundamentals.theorem/logs/theorem.log`). When a wait
+`MODU_E2E_KEEP=1` keeps each spec's temporary folder (app log at
+`home/.local/share/io.github.jeonhae.modu/logs/modu.log`). When a wait
 times out, the failure prints the screen's accessible outline and saves a
 screenshot to `e2e/.artifacts/`.
 
@@ -108,7 +108,7 @@ contain it.
 | 4 | `04-highlight-workbench-export` | double-click a word, pick a colour → highlight; Workbench shows the highlight, book and author in Highlights, excludes it from Notes, and restores it when returning to Highlights; Settings → Markdown Export → Pick folder → Export now writes a `.md` with the highlight, title and author |
 | 5 | `05-shelves` | Shelves empty; select a book → Add to shelf → new shelf; the shelf lists only that book; survives restart |
 | 6 | `06-folder-scan` | Settings → Data & Storage → Add Library Folder → choose folder → organization chooser; scan with nested books, a book already in the library, an identical copy, a broken `.epub` and a `.txt`: "2 imported, 1 already in your library, 1 could not be imported" naming the broken file; rescanning imports nothing |
-| 7 | `07-backup-restore` | Create Backup File (save dialog, default name `theorem-YYYY-MM-DD.theorem-backup`) → wipe data dir → empty app → Restore from Backup → Replace Library → books and highlight back; a restored book opens |
+| 7 | `07-backup-restore` | Create Backup File (save dialog, default name `modu-YYYY-MM-DD.modu-backup`) → wipe data dir → empty app → Restore from Backup → Replace Library → books and highlight back; a restored book opens |
 | 8 | `08-settings-persist` | theme, daily reading goal and article retention survive a restart |
 
 ## Not covered (gaps)
@@ -140,7 +140,7 @@ GitHub does not build or run the native E2E executable. There is no push,
 nightly or manual hosted E2E job. CI retains frontend/Rust unit tests, lint,
 typechecks, Android compilation checks and security scans. The fast Node helper
 tests for spec selection and WebDriver timeouts still run when E2E files change;
-they do not launch Theorem, a browser or a compositor.
+they do not launch Modu, a browser or a compositor.
 
 Run relevant E2E specs locally while developing, and run the complete local
 `pnpm e2e` suite on the exact final release commit before tagging. Use
@@ -228,7 +228,7 @@ Layout Zoom plan, recorded alongside the coordinate findings in `docs/reader.md`
   15.8 GB RAM, Node v24.15.0, Microsoft Edge 138.0.3351.95 headless
   (`HeadlessChrome/138.0.0.0`, `Edg/138.0.0.0`; ANGLE/Intel Iris Xe D3D11, DPR 1).
   Installed WebView2 Runtime is also 138.0.3351.95. **The Tauri/WebView2 app was NOT
-  launched.** The real Theorem Vite app (`pnpm dev`, browser mode) was opened in Edge
+  launched.** The real Modu Vite app (`pnpm dev`, browser mode) was opened in Edge
   through CDP; a fixture EPUB was imported through the UI and opened in the reader
   (shape in the reproduction recipe below; 1404×801 app viewport, 1440×900 host
   window).
@@ -286,9 +286,8 @@ Using Node v24's global `fetch`/`WebSocket`, fetch
 `http://localhost:1420/`. UI route/selector recipe (ARIA/text only; no test ids):
 
 1. Click `button` with `innerText.trim() === "Skip setup"`; wait for `"Import Books"`.
-2. Dismiss the announcement button whose `aria-label` includes `"Dismiss
-   announcement"` if present; call `Page.setInterceptFileChooserDialog({enabled:
-   true})`, then click `"Import Books"`, wait for `Page.fileChooserOpened`, and call
+2. Call `Page.setInterceptFileChooserDialog({enabled: true})`, then click
+   `"Import Books"`, wait for `Page.fileChooserOpened`, and call
    `DOM.setFileInputFiles({files:[epubPath], backendNodeId})`.
 3. Wait for a `button` whose `aria-label`/innerText includes `"Open Zoom Probe"` and
    click it; wait until
@@ -458,7 +457,7 @@ Not covered by native E2E (recorded limitations; do not infer a pass for these):
   settings control dismisses the selection picker through its document outside-pointer
   handler before Zoom changes; native touch pinch/double-tap WebDriver injection is not
   available through the current mouse-only `webdriver.mjs` pointer helper. The
-  `theorem-reader-stage-transform` dismissal path (selection actions, dictionary, note
+  `modu-reader-stage-transform` dismissal path (selection actions, dictionary, note
   editor, highlight picker) is covered by `tests/reflow-coordinate-consumers.test.tsx`.
 - **Selection-edge auto-pan/turn and Pen/Eraser multi-touch gestures:** mouse/pen
   selection-edge auto-pan versus touch no-auto-turn, two-finger pan/pinch while Pen or
@@ -546,7 +545,7 @@ screenshots/logcat/artifact paths for failures.
    unfinished stroke/preview with no committed ink; touch gestures inside the iframe
    execute once (no duplicate page turns or stray strokes).
 4. **Selection and overlays:** selection handles/rects, dictionary/action popovers,
-   highlight picker, note editor, footnote/Theorem Lens placement and search highlights
+   highlight picker, note editor, footnote/Modu Lens placement and search highlights
    align at 100%, 150% and 200%; touch selection handles may auto-pan but never
    auto-turn a page; starting a zoom/pan dismisses transient overlays while docked
    TOC/search/settings/annotation/Ink panels stay open; mouse/pen selection-edge
@@ -603,7 +602,7 @@ Recorded at commit `650b2ab8b3e07c086b10d787cf05ec147d9e61b7` on branch
 |---|---|---|
 | Rust fmt | `cargo fmt --check` (from `src-tauri/`) | clean, no diff |
 | Rust clippy | `cargo clippy --all-features --all-targets -- -D warnings` | clean (`EXIT=0`); only pre-existing Cargo manifest warnings (`redundant_homepage`, unused manifest dependencies) |
-| Rust tests | `cargo test --workspace --lib --tests` | all passed: `theorem` lib 520 passed / 9 ignored, `folder_import` 4 passed / 1 ignored, `theorem-core` 47 passed, `theorem-sync-core` 11 passed, Android TTS plugin 1 passed, remaining test binaries 0 tests. Total 583 passed, 10 ignored, 0 failed. |
+| Rust tests | `cargo test --workspace --lib --tests` | all passed: `modu` lib 520 passed / 9 ignored, `folder_import` 4 passed / 1 ignored, `modu-core` 47 passed, `modu-sync-core` 11 passed, Android TTS plugin 1 passed, remaining test binaries 0 tests. Total 583 passed, 10 ignored, 0 failed. |
 | JS install | `pnpm install --frozen-lockfile` | lockfile up to date, no changes |
 | Typecheck | `pnpm typecheck` | passed |
 | Design rules | `pnpm check:design` | `[check-design] ok` |

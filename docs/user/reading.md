@@ -2,15 +2,14 @@
 
 Open a book, turn pages, change the theme and text size, search inside it, jump with the table of contents, and use the extra tools for PDFs and comics.
 
-![An EPUB open in a two-page spread in the dark theme, with colored highlights, the reader toolbar at the top and the progress bar at the bottom](../screenshots/reader-dark-highlights.png)
 
 ## Open a book
 
-Click a cover in the Library, or open a file from your file manager. Theorem saves your position for each book and takes you back to it the next time you open that book. Click the arrow at the top left of the reader to return to the Library.
+Click a cover in the Library, or open a file from your file manager. Modu saves your position for each book and takes you back to it the next time you open that book. Click the arrow at the top left of the reader to return to the Library.
 
 This guide writes `Ctrl` for the main shortcut key. On a Mac that is the Command key (`⌘`), for example `⌘F` to search.
 
-Theorem uses one reader for EPUB, MOBI, AZW, AZW3, FB2 and comics, and a separate PDF reader. Most controls are the same in both.
+Modu uses one reader for EPUB, MOBI, AZW, AZW3, FB2 and comics, and a separate PDF reader. Most controls are the same in both.
 
 ## Turn pages and move around
 
@@ -81,7 +80,7 @@ Search finds the exact text you type. It does not guess at similar words.
 
 ## Footnotes and citations
 
-In EPUB and similar books, tap or click a footnote or citation marker to open it in a small pop-up next to the text, instead of jumping to the end notes. This pop-up is called Theorem Lens. From it you can copy the text or jump to the notes section. Scroll or click elsewhere to dismiss it, and you keep your place in the book.
+In EPUB and similar books, tap or click a footnote or citation marker to open it in a small pop-up next to the text, instead of jumping to the end notes. This pop-up is called Modu Lens. From it you can copy the text or jump to the notes section. Scroll or click elsewhere to dismiss it, and you keep your place in the book.
 
 ## Read a PDF
 
@@ -92,12 +91,12 @@ PDFs open in their own reader. Pages always appear as the file draws them, so th
 3. Click Rotate Clockwise to turn the page view.
 4. Open the table of contents and choose the Outline tab for the document outline or the Pages tab for page thumbnails.
 
-Theorem remembers the page, zoom and layout for each PDF.
+Modu remembers the page, zoom and layout for each PDF.
 
 More PDF features:
 
 - **Links.** Links, citations and table of contents entries are clickable. Hover over an internal link to preview its destination without leaving the page. Use `Alt+Left` and `Alt+Right`, or the back and forward buttons, to move through your jump history.
-- **Page labels.** If the PDF numbers its pages with labels such as roman numerals, Theorem shows them and accepts them when you jump to a page.
+- **Page labels.** If the PDF numbers its pages with labels such as roman numerals, Modu shows them and accepts them when you jump to a page.
 - **Search options.** Search also supports match case, whole word and `F3` cycling.
 - **Present.** Press `F5` or choose Present to show one page at a time in full screen. Desktop only.
 - **Print.** Press `Ctrl+P` or choose Print to open the print dialog. Desktop only.
@@ -112,7 +111,7 @@ CBZ and CBR comics open in the same reader.
 1. Open the comic from the Library. Pages are shown one at a time by default.
 2. To read a webtoon or other long comic without page turns, open Reading Settings, choose the Layout tab, and set Mode to Scroll.
 
-Scroll mode shows the comic as one continuous vertical strip. Images fit the reading width and touch edge to edge. Switching back to Paged keeps your place. Theorem reads series and volume information from a `ComicInfo.xml` file when the comic contains one.
+Scroll mode shows the comic as one continuous vertical strip. Images fit the reading width and touch edge to edge. Switching back to Paged keeps your place. Modu reads series and volume information from a `ComicInfo.xml` file when the comic contains one.
 
 ## Speed Read
 

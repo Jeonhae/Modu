@@ -1,6 +1,6 @@
 # Library and Import
 
-Add books and whole folders to Theorem, find them with search and filters, edit their details, and act on many books at once with bulk selection.
+Add books and whole folders to Modu, find them with search and filters, edit their details, and act on many books at once with bulk selection.
 
 ## Add books
 
@@ -8,7 +8,7 @@ Add books and whole folders to Theorem, find them with search and filters, edit 
 2. Click Add Books (Add on a narrow screen).
 3. Select one or more files in the file picker and confirm.
 
-Theorem imports these formats:
+Modu imports these formats:
 
 | Format | File extensions |
 | :--- | :--- |
@@ -18,9 +18,9 @@ Theorem imports these formats:
 | Comics | `.cbz`, `.cbr` |
 | PDF | `.pdf` |
 
-Only DRM-free files open. Theorem copies each imported book into its own storage, reads the title, author and cover from the file, and adds it to the library. Files with the same contents are treated as duplicates, and only the first import is kept. If some files fail to import, a dialog titled Import Errors lists the first three with the reason.
+Only DRM-free files open. Modu copies each imported book into its own storage, reads the title, author and cover from the file, and adds it to the library. Files with the same contents are treated as duplicates, and only the first import is kept. If some files fail to import, a dialog titled Import Errors lists the first three with the reason.
 
-CBR comics are handled inside Theorem. You do not need to install a separate RAR tool.
+CBR comics are handled inside Modu. You do not need to install a separate RAR tool.
 
 ## Import a folder
 
@@ -32,13 +32,13 @@ Use folder import to bring in a whole collection, including its subfolders. On d
    - **Import as a flat library** adds all books together with no folder organization.
 3. Click **Choose folder** and select the folder to scan.
 
-Both options search subfolders and leave your original files where they are. If no supported books are found, Theorem shows No Books Found.
+Both options search subfolders and leave your original files where they are. If no supported books are found, Modu shows No Books Found.
 
 ### Browse by source folder
 
 After a folder import with Preserve folder structure, a Source folders strip appears above the books.
 
-1. Click a folder to show its books. The view includes everything in its subfolders. Folders are listed by name; on Android, two folders with the same name also show where they are (for example `TheoremScan (Books/TheoremScan)`).
+1. Click a folder to show its books. The view includes everything in its subfolders. Folders are listed by name; on Android, two folders with the same name also show where they are (for example `ModuScan (Books/ModuScan)`).
 2. Click a subfolder, or use the breadcrumbs, to move up and down the tree.
 3. Click All library books to leave folder browsing.
 
@@ -84,7 +84,7 @@ A book whose file is not on this device shows a warning badge and the label No f
 
 When a shelf, Favorites or Unshelved filter is active, the page title changes and a Clear filter button appears.
 
-Click the view button in the toolbar to cycle through grid, list and compact layouts. Theorem remembers your choice.
+Click the view button in the toolbar to cycle through grid, list and compact layouts. Modu remembers your choice.
 
 ## Select many books
 

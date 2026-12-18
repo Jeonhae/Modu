@@ -1,22 +1,22 @@
-# Theorem vs the Zotero Reader
+# Modu vs the Zotero Reader
 
-Theorem and the Zotero Reader both annotate PDFs and EPUBs on your device, but they differ on sync, annotation export and what each app is built for.
+Modu and the Zotero Reader both annotate PDFs and EPUBs on your device, but they differ on sync, annotation export and what each app is built for.
 
-Zotero is a research tool for collecting, organising, annotating and citing sources. Its reader is one part of that, attached to items in your Zotero library. Theorem is a reader for ebooks, PDFs, comics and RSS articles that writes highlights as Markdown files. The two overlap on one task: reading and annotating a PDF or EPUB.
+Zotero is a research tool for collecting, organising, annotating and citing sources. Its reader is one part of that, attached to items in your Zotero library. Modu is a reader for ebooks, PDFs, comics and RSS articles that writes highlights as Markdown files. The two overlap on one task: reading and annotating a PDF or EPUB.
 
 ## Short answer
 
-Choose Zotero if your reading is research: you need citations, a bibliography, tags and collections, and your annotations feed into notes and papers. Choose Theorem if you read books and long articles for pleasure or study, want comics and Kindle-format files supported, or want highlights to land as Markdown files in an Obsidian or Logseq folder. Zotero and Theorem can run side by side. See [using both](vs-zotero-reader.md#using-both).
+Choose Zotero if your reading is research: you need citations, a bibliography, tags and collections, and your annotations feed into notes and papers. Choose Modu if you read books and long articles for pleasure or study, want comics and Kindle-format files supported, or want highlights to land as Markdown files in an Obsidian or Logseq folder. Zotero and Modu can run side by side. See [using both](vs-zotero-reader.md#using-both).
 
 ## Comparison table
 
-| Topic | Theorem | Zotero Reader |
+| Topic | Modu | Zotero Reader |
 | :--- | :--- | :--- |
-| Platforms | Linux, macOS, Windows and Android ([install](install.md)) | Windows, macOS, Linux, iOS and Android (Zotero download page) |
+| Platforms | Windows (verified/supported target); Linux, macOS and Android are inherited upstream/out-of-scope/unverified ([install](install.md)) | Windows, macOS, Linux, iOS and Android (Zotero download page) |
 | Formats read | EPUB, MOBI, AZW, AZW3, FB2, PDF, CBZ, CBR ([details](supported-formats.md)) | PDF, EPUB and web page snapshots. MOBI, FB2 and comic formats are not stated |
 | DRM | DRM-free files only | Not stated |
 | Annotation types | Highlights in six colours and notes on every text format; on PDFs also a pen, text notes and an eraser ([PDF guide](annotate-pdfs.md)) | Highlight and underline on PDFs, EPUBs and snapshots; sticky notes on EPUBs and snapshots; text, image and ink annotations in the PDF view |
-| Where annotations live | In Theorem's own library on your device. PDF files are not modified | In the Zotero database, not in the PDF file |
+| Where annotations live | In Modu's own library on your device. PDF files are not modified | In the Zotero database, not in the PDF file |
 | Export of annotations | Markdown files, one per book, in a folder you choose, with Obsidian, Logseq, Minimalist and custom-template styles. Desktop apps only ([how it works](vault-sync.md)) | A PDF with embedded annotations; annotations added to Zotero notes through HTML note templates; annotations included when exporting BibTeX or RIS with files. Markdown export is not stated, and Zotero says it plans other export methods |
 | Dictionary | Offline StarDict and MDict dictionaries and an online English fallback ([dictionary](dictionary.md)) | Not stated |
 | Read aloud | System voices on desktop and Android; an offline neural voice on desktop; not for PDFs ([listening](listening.md)) | Works on PDFs, EPUBs and snapshots. High-quality "Zotero Voices" need an internet connection and a Zotero account; offline it uses system voices at lower quality. Desktop first, then iOS (announced October 2026); the Zotero 9 post said Android was coming soon |
@@ -25,12 +25,12 @@ Choose Zotero if your reading is research: you need citations, a bibliography, t
 | Citations and bibliography | None | Core purpose of Zotero |
 | RSS | Built-in feed reader ([feeds](feeds.md)) | Not stated for the reader |
 | Licence | MIT | AGPL-3.0 |
-| Cost | Free. See the [releases page](https://github.com/fundaments-work/theorem/releases) | Free software with paid storage plans. See Zotero's storage page |
+| Cost | Free. See the [releases page](https://github.com/Jeonhae/Modu/releases) | Free software with paid storage plans. See Zotero's storage page |
 
-## Choose Theorem if
+## Choose Modu if
 
 - You read books, not just papers: Kindle-format files (MOBI, AZW, AZW3), FictionBook and comics are supported alongside EPUB and PDF. See [supported formats](supported-formats.md).
-- You want a highlight in a book to become a Markdown note in your vault without extra steps. In Theorem that happens in the desktop apps a couple of seconds after the change; on Android the phone's highlights reach your vault after a [sync](device-sync.md) to a desktop.
+- You want a highlight in a book to become a Markdown note in your vault without extra steps. In Modu that happens in the desktop apps a couple of seconds after the change; on Android the phone's highlights reach your vault after a [sync](device-sync.md) to a desktop.
 - You want to keep everything on your own devices with no account, including sync between them.
 - You want offline dictionaries and a vocabulary list that exports to Markdown.
 - You want listening that works offline with a neural voice on desktop.
@@ -38,18 +38,18 @@ Choose Zotero if your reading is research: you need citations, a bibliography, t
 ## Choose the Zotero Reader if
 
 - You manage sources for research and need annotations tied to library items, with citations, tags and collections.
-- You want to insert annotations into notes or word-processor documents with citations. Zotero's note templates and word-processor plugins do this; Theorem does not.
-- You want a PDF with the annotations embedded, to share with someone who does not use Zotero. Theorem does not write marks into the PDF.
+- You want to insert annotations into notes or word-processor documents with citations. Zotero's note templates and word-processor plugins do this; Modu does not.
+- You want a PDF with the annotations embedded, to share with someone who does not use Zotero. Modu does not write marks into the PDF.
 - You want to annotate EPUBs and web page snapshots next to your references; Zotero's announcement covers desktop and iOS for this.
 - You are happy to use a Zotero account for sync and cloud-generated reading voices.
 
 ## Using both
 
-Keep papers and citable sources in Zotero and books in Theorem. They do not share annotations: each stores its marks in its own library. If you read a PDF in both, you will have two sets of highlights. Pick one reader per document.
+Keep papers and citable sources in Zotero and books in Modu. They do not share annotations: each stores its marks in its own library. If you read a PDF in both, you will have two sets of highlights. Pick one reader per document.
 
-## Can Theorem export annotations as a PDF?
+## Can Modu export annotations as a PDF?
 
-No. Theorem keeps PDF highlights, pen strokes and text notes in its own library and writes only highlights and notes to Markdown. The original file is left as it was.
+No. Modu keeps PDF highlights, pen strokes and text notes in its own library and writes only highlights and notes to Markdown. The original file is left as it was.
 
 ## Does Zotero export highlights to Markdown?
 
@@ -57,7 +57,7 @@ The Zotero pages checked do not describe a Markdown export. They describe PDF ex
 
 ## Sources
 
-Zotero facts come from zotero.org documentation and blog posts, plus the Zotero source repository. Theorem facts come from the Theorem app and the other pages in this guide.
+Zotero facts come from zotero.org documentation and blog posts, plus the Zotero source repository. Modu facts come from the Modu app and the other pages in this guide.
 
 - [PDF reader documentation](https://www.zotero.org/support/pdf_reader): highlight and underline modes, annotations in notes, annotations in the database.
 - [Annotations in the database](https://www.zotero.org/support/kb/annotations_in_database): annotations are not stored in the PDF file; export to PDF with embedded annotations; BibTeX and RIS option; plans for other export methods.

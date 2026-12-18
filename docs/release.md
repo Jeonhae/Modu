@@ -9,37 +9,52 @@
   gh release edit v<version> --prerelease
   ```
 
+## Scope and verified target
+
+The current verified build target for Modu is a **local Windows build** (`pnpm build`,
+`pnpm tauri build`; `pnpm foliate:check` is also required when changing the reader
+runtime and runs on Windows via Git Bash). Linux, macOS and Android release jobs,
+packaging and native E2E remain inherited upstream work and are **out of scope /
+unverified** for this fork.
+
+Modu signing keys and release secrets are **not configured yet**. Local Windows builds
+are unsigned, the in-app updater is removed, and no `.sig` signatures, `latest.json`
+manifest or landing-page deploy hook are produced. The release workflow's Android job
+still validates signing secrets (`Validate Android signing secrets` exits 1 when they
+are missing), and `publish-release` requires `build-android.result == 'success'` along
+with every other platform build; **tag-triggered publishing is therefore blocked until
+signing secrets are configured or the workflow is adjusted**. Never read, share or
+commit real keys or secrets.
+
 ## Before tagging a release
 
 1. **Merge branches into `main` first**:
    Always merge feature/fix branches into `main` before tagging. Releases and documentation builds depend on commits being present on the `main` branch.
 
-2. **Run full local quality gates**: every step of [Quality Gates](../AGENTS.md#quality-gates-before-every-commit), including `pnpm foliate:check`, Android clippy and `pnpm e2e`.
+2. **Run full local quality gates**: every step of [Quality Gates](../AGENTS.md#quality-gates-before-every-commit) applies to the Windows target, including `pnpm foliate:check` for reader-runtime changes (run it with Git Bash on Windows). Genuinely platform-specific gates (`pnpm e2e`, Android clippy/NDK checks) are inherited upstream/out-of-scope and unverified on Windows.
 
 3. **Bump version in all 5 files**:
    - `package.json` — `version` field
    - `src-tauri/Cargo.toml` — `version` field
    - `src-tauri/tauri.conf.json` — `version` field
-   - `src-tauri/crates/theorem-sync-core/Cargo.toml` — `version` field
-   - `src-tauri/crates/theorem-core/Cargo.toml` — `version` field
+   - `src-tauri/crates/modu-sync-core/Cargo.toml` — `version` field
+   - `src-tauri/crates/modu-core/Cargo.toml` — `version` field
 
 4. **Update `CHANGELOG.md`** with the new version, release date, and detailed change entries.
 
-5. **Regenerate icons** from `public/favicon.svg` (the source used by CI):
+5. **Regenerate icons** from `src-tauri/app-icon.png` (the source used by CI):
    ```bash
-   pnpm tauri icon public/favicon.svg
+   pnpm tauri icon src-tauri/app-icon.png
    ```
 
-6. **Landing page automated rebuild hook**:
-   - Theorem landing page (`theorem-landing`) auto-rebuilds via `.github/workflows/notify-landing.yml` upon release publication using repository secret `CLOUDFLARE_DEPLOY_HOOK_URL`.
-   - The landing build parses `CHANGELOG.md` directly from `main` and updates `https://theorem.fundaments.work/changelog/`.
+6. **Landing page notification**: the former `notify-landing` workflow/action and `CLOUDFLARE_DEPLOY_HOOK_URL` hook were removed. Modu does not trigger a landing rebuild from releases; update the landing page manually if needed.
 
 7. **Tag and push**:
    ```bash
    git tag v<version>
    git push origin v<version>
    ```
-   CI (`release.yml`) triggers on tags matching `v[0-9]+.*`, builds all targets (Linux, macOS Intel & Apple Silicon, Windows, Android), signs artifacts, and publishes to GitHub Releases.
+   CI (`release.yml`) triggers on tags matching `v[0-9]+.*` and builds the workflow's platform targets. Modu signing is not configured yet: the Android job's `Validate Android signing secrets` step exits 1 without secrets, and `publish-release` requires `build-android.result == 'success'` along with the other platform jobs, so tag-triggered publishing is currently blocked until signing secrets are configured or the workflow is adjusted. Windows installers are unsigned; no updater artifacts are produced.
    If the release is a minor/patch version (`X.Y.Z` where `Z > 0`), mark it as a pre-release in GitHub:
    ```bash
    gh release edit v<version> --prerelease
@@ -47,16 +62,24 @@
 
 ## Release CI troubleshooting
 
+**Current signing status blocks publishing.** The Android job runs `Validate Android
+signing secrets` and exits 1 when `ANDROID_KEY_BASE64` (or `ANDROID_KEYSTORE_BASE64`),
+`ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` are not configured. `publish-release`
+requires `needs.build-android.result == 'success'` together with the other platform
+jobs, so a tag push currently cannot publish a release until Android signing secrets
+are configured or the workflow is adjusted. Do not assume a tag produces a published
+unsigned release. This matches the signing-status note in
+[SIGNING-KEYS.md](SIGNING-KEYS.md).
+
 For a new release, the workflow creates a draft and publishes that draft by its
 release ID after the platform jobs succeed. It refuses to start if any published
 release or draft already uses the tag. A failed run can therefore leave a draft
 that blocks a fresh run: inspect the draft and run history, preserve any needed
 assets, and agree on a recovery procedure before deleting or modifying anything.
 Do not rerun against a published tag to replace assets: `publish-release` verifies
-uploaded platform assets (`assertReleaseAssets`) and deterministically builds
-`latest.json` from uploaded `.sig` files (`buildUpdaterManifest`) before clearing
-draft status, while manual asset replacement outside the workflow lacks an
-automated recovery flow.
+uploaded platform assets (`assertReleaseAssets`) before clearing draft status, and
+no `.sig` files or `latest.json` updater manifest are built or accepted. Manual asset
+replacement outside the workflow lacks an automated recovery flow.
 Tag-triggered workflows run the workflow definition at the tagged revision. Old
 tags do not acquire this guard merely because it is added to `main`; do not push
 or rerun an old tag as a recovery shortcut. A manual dispatch must use a reviewed
@@ -91,32 +114,25 @@ ignored by `.gitignore`. Our customizations to these files must be
 committed via the gitignore exceptions at `.gitignore:46-57`.
 
 After running `tauri android init --ci`, CI regenerates these files
-from the template. The `pnpm tauri icon public/favicon.svg` command
+from the template. The `pnpm tauri icon src-tauri/app-icon.png` command
 regenerates platform PNGs but does NOT regenerate the vector drawables
 in `drawable-v24/`. These XML files are our permanent customization.
 
 
 ## Screenshot assets
 
-Before publication, refresh and visually review the screenshots with the private
-`fundaments-agent-harness` workflow in `Screenshots/README.md`. Its capture script
-uses isolated demo data; its export script updates this repo and
-`theorem-landing` locally. It does not deploy either repository.
+The old root and docs screenshot directories and their `fundaments-agent-harness`
+capture workflow were removed for the Modu rebrand. No screenshot placement guide
+or manifest is kept in the repository; refresh screenshots manually if needed
+before a future publication.
 
-`Screenshots/README.md` is the placement guide and contact-sheet index.
-`Screenshots/manifest.json` records the app revision, viewport sizes, public book
-editions, feed URLs and dictionary attribution. Phone assets are responsive
-browser captures; use native device captures for system bars or native dialogs.
-Keep source captures and the full-resolution ZIP in harness state rather than
-committing duplicate archives or book files.
+## Workflow selection and shared builds
 
 Automatic CI runs on pushes and pull requests to `main`; manual CI remains
 available for maintainer-designated release branches before integration. The
 maintainer approved retiring `1.6.1`; the release tag remains. The rebuilt
 desktop assets were not confirmed on the public release. Dependabot version PRs now target `main`. Publishing
 still requires the maintainer’s approval of the release/tag step.
-
-## Workflow selection and shared builds
 
 `scripts/ci-changes.sh` selects web, Rust, Android and workflow checks by changed paths.
 A main push compares against the last successful main CI run rather than the
@@ -166,7 +182,7 @@ platform icons, and uploads both. All native platform jobs restore that artifact
 and use `src-tauri/tauri.ci.conf.json` to bypass the already completed frontend
 hook. Normal local builds retain `pnpm build`. Native jobs install frozen
 frontend dependencies for the Tauri CLI and bundled resources. Release jobs do
-not restore or save Cargo/pnpm caches: signed release builds use fresh dependencies
+not restore or save Cargo/pnpm caches: release builds use fresh dependencies
 and do not populate the default branch cache with a dispatched tag checkout.
 Routine CI retains its caches. This follows the
 [CodeQL cache-poisoning guidance](https://codeql.github.com/codeql-query-help/actions/actions-cache-poisoning-direct-cache/).
@@ -175,18 +191,19 @@ are shared across platforms.
 
 Release runs resolve the requested tag to an immutable commit, use
 that revision for release notes and every platform build, and serialize attempts
-for the same tag without cancelling signing/uploads. Only `X.Y.0` without a
+for the same tag without cancelling builds/uploads. Only `X.Y.0` without a
 suffix is stable; all patch releases are prereleases. A requested tag must resolve
 to a commit already on `origin/main` before any tagged source is built. Each
 desktop build disables parallel per-job updater uploads
-(`uploadUpdaterJson: false`) and checks every installer/signature pattern through
-`scripts/check-release-assets.sh`; the Android job verifies all split APKs and
-`.aab` through `assertAndroidReleaseFiles`. Before clearing draft status,
-`publish-release` verifies the live GitHub Release asset set (`assertReleaseAssets`),
-builds and uploads the single reconciled `latest.json` from all `.sig` assets
-(`buildUpdaterManifest`), and publishes by `release_id`. Patterns stay literal until
-expansion inside the bundle directory, so unmatched patterns cannot silently
-disappear. There is no separate dry-run workflow. The shared-action workflows
+(`uploadUpdaterJson: false`) and checks every installer pattern through
+`scripts/check-release-assets.sh`; no `.sig` signatures are expected, and the
+Android job verifies all split APKs and `.aab` through `assertAndroidReleaseFiles`.
+Before clearing draft status (once all platform jobs, including Android signing,
+succeed), `publish-release` verifies the live GitHub Release asset set
+(`assertReleaseAssets`) and publishes by `release_id`; there is no `latest.json`
+manifest. Patterns stay literal until expansion inside the bundle
+directory, so unmatched patterns cannot silently disappear. There is no separate
+dry-run workflow. The shared-action workflows
 must exist at the selected tag; tags predating these actions need their original
 workflow. No workflow optimization itself grants permission to tag or publish.
 
@@ -208,7 +225,7 @@ and rejecting missing, unknown and lookalike actions before any context access.
 
 ## Documentation and landing notifications
 
-Documentation pushes dispatch only the studio docs refresh. Releases and manual notification requests also refresh the product landing page, through one shared notification action. The release workflow calls it explicitly because releases published using `GITHUB_TOKEN` do not trigger another workflow ([GitHub event rules](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)).
+The upstream `notify-landing` workflow and shared action were removed. Releases and documentation pushes no longer notify or rebuild the landing page or studio docs; there is no automated cross-repo notification hook.
 
 ## Ubuntu GStreamer build dependencies
 

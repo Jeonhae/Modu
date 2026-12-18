@@ -1,6 +1,6 @@
 # Accessibility & Responsive Layout
 
-How Theorem is checked, what the last audit found, and the rules that keep it fixed.
+How Modu is checked, what the last audit found, and the rules that keep it fixed.
 
 ## How it was checked
 

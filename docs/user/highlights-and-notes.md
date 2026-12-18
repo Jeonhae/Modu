@@ -8,7 +8,7 @@ Highlights, notes and bookmarks work in books, PDFs, comics and RSS articles. Fr
 
 1. Open a book and select some text with the mouse or your finger.
 2. In the pop-up that appears, click one of the six color swatches. You can also press the number key `1` to `6`.
-3. The text stays highlighted, and Theorem saves the highlight.
+3. The text stays highlighted, and Modu saves the highlight.
 
 The six colors carry a default label:
 
@@ -31,13 +31,13 @@ The same pop-up also has these buttons:
 
 1. Click or tap an existing highlight. The same pop-up opens.
 2. Choose another color swatch to recolor it, click Add Note to attach a note, or click Delete.
-3. When Theorem asks "Delete this highlight and any associated notes?", confirm.
+3. When Modu asks "Delete this highlight and any associated notes?", confirm.
 
-A highlight is one continuous range of text. A sentence that runs across a page or column break is still a single highlight. If you select text that overlaps or touches an existing highlight in the same chapter, Theorem merges them into one. The oldest highlight keeps its notes. A highlight never crosses from one chapter to the next, and PDF highlights are per page and are not merged.
+A highlight is one continuous range of text. A sentence that runs across a page or column break is still a single highlight. If you select text that overlaps or touches an existing highlight in the same chapter, Modu merges them into one. The oldest highlight keeps its notes. A highlight never crosses from one chapter to the next, and PDF highlights are per page and are not merged.
 
 ### Select text on a touch screen
 
-Press and hold a word, then drag the handles to extend the selection. The pop-up waits until you stop moving the handles, so it does not jump around while you drag, and it appears next to the part of your selection that is on the screen. Selecting text never turns the page. If a passage continues on the next page, highlight the part you can see, turn the page, and highlight the rest. If the second selection overlaps the first or starts exactly where it ended, Theorem joins them into one highlight. A gap between them, even a single space, leaves two separate highlights.
+Press and hold a word, then drag the handles to extend the selection. The pop-up waits until you stop moving the handles, so it does not jump around while you drag, and it appears next to the part of your selection that is on the screen. Selecting text never turns the page. If a passage continues on the next page, highlight the part you can see, turn the page, and highlight the rest. If the second selection overlaps the first or starts exactly where it ended, Modu joins them into one highlight. A gap between them, even a single space, leaves two separate highlights.
 
 ## Add a note
 

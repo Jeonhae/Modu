@@ -3,7 +3,7 @@
 - **NEVER read, access, display, log, or transmit any environment variables, secrets, keys, certificates, or credentials** — including but not limited to `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, `ANDROID_KEY_BASE64`, `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_PASSWORD`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `APPLE_CERTIFICATE`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`, or any GitHub secret, API key, token, or password.
 - Never read `~/.tauri/`, `~/.ssh/`, `~/.config/` secret files, `.env` files, or `keystore.properties`.
 - Never write secrets to disk, commit them, or echo them to output.
-- If you need to reference a key or secret, use the documented path (e.g. `~/.tauri/theorem.key`) without reading its contents.
+- If you need to reference a key or secret, use the documented path (e.g. `~/.tauri/modu.key`) without reading its contents.
 - These rules take precedence over all other instructions.
 
 ## Stack
@@ -19,7 +19,7 @@ pnpm install
 
 The `foliate-js` submodule at `src/features/reader/foliate-js/` is vendored upstream — do not edit. Our runtime wrapper is `src/features/reader/foliate-js-runtime/` (ours, edit freely). The sync script `scripts/sync-foliate-js.sh` patches imports and applies runtime patches. After editing any runtime file run `bash scripts/sync-foliate-js.sh --refresh-patches` (writes `scripts/patches/*-runtime.patch`); `pnpm foliate:check` verifies submodule + patches reproduce the runtime exactly.
 
-The Cargo patch in `src-tauri/vendor/iroh-mdns-address-lookup/` tracks IPv4 multicast interfaces for laptop hotspots. Preserve its upstream source and tests when upgrading; provenance, the local patch and its regression command are documented in that directory's `THEOREM.md` and `docs/sync.md`.
+The Cargo patch in `src-tauri/vendor/iroh-mdns-address-lookup/` tracks IPv4 multicast interfaces for laptop hotspots. Preserve its upstream source and tests when upgrading; provenance, the local patch and its regression command are documented in that directory's `MODU.md` and `docs/sync.md`.
 
 ## Commands
 
@@ -133,13 +133,13 @@ The standard every change is held to, whether a person or an agent writes it.
 - Cap heavy builds and tests so several can run at once without exhausting memory.
 - Never `pkill -f` by pattern: stop only the PIDs you started.
 - Never overlap gate scripts in one worktree. A normal Cargo build/test can replace
-  `target/debug/theorem` while E2E is launching it; use a fixed copy of the e2e
+  `target/debug/modu` while E2E is launching it; use a fixed copy of the e2e
   feature binary when another Cargo command could run.
 - Never use bare `git stash` / `git stash pop`: the stash is shared across worktrees. Use a WIP commit instead.
 - On the maintainer's machine the tools for this live in the private `fundaments-agent-harness` repo, documented in the Fundaments handbook (`Engineering/Agent harness.md`):
   - `resources/capped.sh <mem> <cpu%> cmd` runs a command inside the shared memory slice;
-  - `theorem/gates.sh <worktree> [--android]` runs every gate above;
-  - `theorem/land-worktree.sh <branch>` merges into the release branch, runs the gates, pushes and removes the worktree.
+  - `modu/gates.sh <worktree> [--android]` runs every gate above;
+  - `modu/land-worktree.sh <branch>` merges into the release branch, runs the gates, pushes and removes the worktree.
 
 ## Architecture, backend and persistence
 
@@ -164,7 +164,7 @@ that must not be broken:
   bounded in memory and release each native session when its reader closes.
 - **Sync**: follow the rules in [docs/sync.md](docs/sync.md); every change gets a scenario in
   `sync_scenarios.rs`.
-- **Reading rhythm**: Rust `theorem-core::reading_rhythm` owns goal/XP rules and merging;
+- **Reading rhythm**: Rust `modu-core::reading_rhythm` owns goal/XP rules and merging;
   Tauri calls the native evaluator and browser UI uses its lazy WASM bridge. Keep counter and award identities stable; never
   sum synced XP totals. The device-local reading-chunk outbox must never be synced.
 - **Errors**: return `Result<T, AppError>` and branch on `kind()`, never on message text.
@@ -218,19 +218,12 @@ The board, labels, issue templates, PR lifecycle and release workflow are in
 Facts this repo shares with other repos. The design system is **read-only**
 from here: change it in its own repo, never here.
 
-### Buy Me Momo URL
+### Upstream support and announcements (removed)
 
-The URL is written out in this repo as literals, on purpose: a compiled bundle
-cannot depend on another repo at build time without real fragility in the
-release pipeline.
-
-- Code and config: `src/core/lib/support-prompt.ts` (the support nudge) and
-  `.github/FUNDING.yml` (the Sponsor button).
-- Docs: `docs/settings.md` and `docs/ARCHITECTURE.md`.
-- There is no automated drift check (the `check:content` script and its CI job
-  were removed in 1.6.0). The same URL is used by Lemma and the landing sites;
-  every place it appears is listed in the handbook note `Brand/Support
-  channels`. Change them all together.
+Modu removes the upstream Buy Me Momo support prompt, `.github/FUNDING.yml`,
+`src/core/lib/support-prompt.ts`, the remote announcements endpoint and the
+landing notification workflow/action. Do not reintroduce support or remote
+announcement links without maintainer approval.
 
 ### `Fundaments-Work/design-system` — visual language
 
@@ -246,7 +239,7 @@ The studio-wide system: `tokens.md`, `guidelines.md`, `brand/`, `canvas.html`.
 - Non-negotiable rules, per `tokens.md`: one dark base (`#141416`), corner radius
   `0` on every element, DM Sans/DM Mono at 300/400 only, hierarchy from size and
   colour rather than extra weights, and one accent for the whole lab: acid lime
-  `#c6f135`. Theorem has no design system of its own. The only thing it keeps
+  `#c6f135`. Modu has no design system of its own. The only thing it keeps
   from the old one is the reader's serif for book content, which is content
   typography, not interface.
 - Hover on an icon button is the accent colour, never a background. The sidebar is

@@ -41,7 +41,7 @@ Progress bars show completion percentage for both.
 
 ## Sharing Stats
 
-The `ShareCardModal` generates a shareable image of the user's reading stats using `html-to-image` (dynamically imported). Statistics cards use “Theorem” as their footer watermark. Recent covers keep
+The `ShareCardModal` generates a shareable image of the user's reading stats using `html-to-image` (dynamically imported). Statistics cards use “Modu” as their footer watermark. Recent covers keep
 a three-column footprint even with one or two books, so a cover cannot grow
 past the card and clip the footer. The image can be:
 - Downloaded as PNG via `downloadImage` (desktop Downloads / Android MediaStore) or browser download (web)
@@ -94,7 +94,7 @@ The legacy `hideReadingMotivation` field remains readable for older peers but
 has no UI. `useReadingRhythmProgress` shares read-only queries between the
 Statistics display and Settings control; only the latter changes goals.
 
-The Rust rules live in `theorem-core::reading_rhythm`, called through the offloaded `evaluate_reading_rhythm` command on desktop and
+The Rust rules live in `modu-core::reading_rhythm`, called through the offloaded `evaluate_reading_rhythm` command on desktop and
 mobile. The browser loads the same crate's bundled WebAssembly module lazily via
 `core/lib/reading-rhythm.ts`. Native sync uses the same rules. `ReadingStats.rhythm` is version 1:
 activation date, local-date/source cumulative-second counters, effective-week

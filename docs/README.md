@@ -1,4 +1,4 @@
-# Theorem — Documentation
+# Modu — Documentation
 
 ## Quick Start
 
@@ -31,7 +31,7 @@ Task-oriented guides for readers (install, import, reading, highlights, Discover
 
 | Document | Feature |
 |----------|---------|
-| [reader.md](reader.md) | EPUB/MOBI/PDF/CBR reading, Theorem Lens, search |
+| [reader.md](reader.md) | EPUB/MOBI/PDF/CBR reading, Modu Lens, search |
 | [library.md](library.md) | Book import, organization, search, virtual scrolling |
 | [folder-import.md](folder-import.md) | Importing folders & preserving source-folder structure |
 | [bulk-selection.md](bulk-selection.md) | Bulk selection across filtered results, bulk actions & Undo |
@@ -62,7 +62,7 @@ Task-oriented guides for readers (install, import, reading, highlights, Discover
 | [onboarding.md](onboarding.md) | First-run flow |
 | [android-build.md](android-build.md) | Android build, signing, and CI |
 | [DISTRIBUTION.md](DISTRIBUTION.md) | Packaging and distribution |
-| [SIGNING-KEYS.md](SIGNING-KEYS.md) | Updater and Android signing keys |
+| [SIGNING-KEYS.md](SIGNING-KEYS.md) | Signing key guidance (not configured yet; never read real keys) |
 | [PKGBUILD](PKGBUILD) | Arch Linux PKGBUILD (unofficial) |
 
 ## Design Plans & Research

@@ -1,29 +1,29 @@
 # Supported Ebook, PDF and Comic Formats
 
-Theorem opens DRM-free EPUB, MOBI, AZW, AZW3, FB2, PDF, CBZ and CBR files plus RSS feeds; this page shows what works in each format and on each platform.
+Modu opens DRM-free EPUB, MOBI, AZW, AZW3, FB2, PDF, CBZ and CBR files plus RSS feeds; this page shows what works in each format and on each platform.
 
-This page describes Theorem's current reader behavior. It lists exactly which files Theorem imports, what you can do in each format, and where the desktop and Android apps differ.
+This page describes Modu's current reader behavior. It lists exactly which files Modu imports, what you can do in each format, and where the desktop and Android apps differ.
 
-## Which file types does Theorem open?
+## Which file types does Modu open?
 
-Theorem imports files by extension. These are the supported types:
+Modu imports files by extension. These are the supported types:
 
 | Format | Extensions | Notes |
 | :--- | :--- | :--- |
 | EPUB | `.epub` | Reflowable text |
 | Kindle | `.mobi`, `.azw`, `.azw3` | DRM-free files only |
 | FictionBook | `.fb2`, `.fbz`, `.fb2.zip` | Reflowable text |
-| Comic archives | `.cbz`, `.cbr` | Page images. A CBR (RAR) archive is converted to CBZ when imported, and Theorem does this itself; you do not need a separate RAR tool |
+| Comic archives | `.cbz`, `.cbr` | Page images. A CBR (RAR) archive is converted to CBZ when imported, and Modu does this itself; you do not need a separate RAR tool |
 | PDF | `.pdf` | Opens in its own PDF reader |
 | RSS, Atom and JSON Feed | Feed addresses, not files | Articles open in the same reader as books. See [feeds and articles](feeds.md) |
 
 Not supported: DjVu, TXT, HTML, DOCX, RTF, CHM, XPS and other formats that are not in the table. You can also attach an `.m4b`, `.m4a` or `.mp3` audiobook to a book, but that is a companion file, not a book format. See [listening](listening.md#attach-an-audiobook).
 
-To add files, use Add Books or scan a folder. Steps are in [library and import](library-and-import.md#add-books). Theorem copies each file into its own storage, so the original stays where it was.
+To add files, use Add Books or scan a folder. Steps are in [library and import](library-and-import.md#add-books). Modu copies each file into its own storage, so the original stays where it was.
 
-## Does Theorem open DRM-protected books?
+## Does Modu open DRM-protected books?
 
-No. Only DRM-free files open. Theorem has no code that removes DRM, so books from a store that locks them to an app or device (for example a protected Kindle or Adobe file) are not supported and may fail to import or open. If a store offers a DRM-free download, use that. See [troubleshooting](troubleshooting.md) if a file will not open.
+No. Only DRM-free files open. Modu has no code that removes DRM, so books from a store that locks them to an app or device (for example a protected Kindle or Adobe file) are not supported and may fail to import or open. If a store offers a DRM-free download, use that. See [troubleshooting](troubleshooting.md) if a file will not open.
 
 ## What can I do in each format?
 
@@ -47,11 +47,11 @@ Settings and shortcuts for the reader are in [reading](reading.md). Highlights a
 
 ### PDF notes
 
-- PDF text tools (search, highlight, Define) need text the PDF actually contains. Theorem has no OCR, so on a scanned PDF without a text layer those tools find nothing. The pen and text-note tools still work.
+- PDF text tools (search, highlight, Define) need text the PDF actually contains. Modu has no OCR, so on a scanned PDF without a text layer those tools find nothing. The pen and text-note tools still work.
 - PDF zoom runs from 25 to 500 percent. Layouts are Continuous, Single and Facing.
 - Page labels, such as roman numerals, are shown and accepted when you jump to a page.
 - Files embedded inside a PDF are listed in Book Info with a Save button.
-- Theorem stores PDF highlights, pen strokes and notes in its own library. It does not write them into the PDF file.
+- Modu stores PDF highlights, pen strokes and notes in its own library. It does not write them into the PDF file.
 
 ### Other reader notes
 
@@ -60,13 +60,13 @@ Settings and shortcuts for the reader are in [reading](reading.md). Highlights a
 
 ### Comic notes
 
-- Comics open page by page by default, with a zoom control; Reading Settings → Layout → Mode → Scroll shows a comic as one continuous vertical strip, and switching back to Paged keeps your place. If the archive contains `ComicInfo.xml`, Theorem reads the title, series and issue number (the Title, Series and Number fields) from it.
+- Comics open page by page by default, with a zoom control; Reading Settings → Layout → Mode → Scroll shows a comic as one continuous vertical strip, and switching back to Paged keeps your place. If the archive contains `ComicInfo.xml`, Modu reads the title, series and issue number (the Title, Series and Number fields) from it.
 - Because a CBR is converted at import, the copy in your library is a CBZ.
 - Read aloud, search and Define have no text to work on in comics.
 
 ## What is different on each platform?
 
-The formats are the same on Linux, macOS, Windows and Android. The differences are in the tools around them.
+Windows is the verified/supported target; Linux, macOS and Android are inherited upstream/out-of-scope/unverified. The format support and tool differences on the inherited platforms are described in the table:
 
 | Platform | Open all formats above | PDF Present and Print | System voice for read aloud | Offline neural voice | Generate an audiobook (needs the neural voice) | Markdown export folder |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -78,7 +78,7 @@ The formats are the same on Linux, macOS, Windows and Android. The differences a
 - Neural voice on desktop needs a one-time download of about 400 MB. Intel Macs and ARM Windows or Linux computers are not supported for it. Details are in [listening](listening.md#install-the-neural-voice-desktop).
 - The Android app is installed from an APK file and needs Android 7.0 or newer. See [install](install.md).
 - Open a book in a separate window is desktop only.
-- The browser demo at read.fundaments.work is limited: it has no Markdown export, device sync or text-to-speech, and CBR comics need the desktop or Android app.
+- The browser fallback is development-only (`pnpm dev`), not a published demo: it has no Markdown export, device sync or text-to-speech, and CBR comics need the desktop app.
 
 ## What reaches the Markdown export?
 

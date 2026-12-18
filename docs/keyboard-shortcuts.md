@@ -20,7 +20,7 @@
 | `Ctrl+F` | Focus search bar |
 | `Ctrl+A` | Select all — enters selection mode and selects every book in the current filtered Library view or open shelf (no-op elsewhere, and inside text fields it keeps its normal meaning) |
 | `Shift+?` | Show shortcuts help modal |
-| `Escape` | Handled per-component (Theorem Lens, editors, fullscreen), not globally |
+| `Escape` | Handled per-component (Modu Lens, editors, fullscreen), not globally |
 
 ## Reader
 
@@ -36,7 +36,7 @@
 | `Ctrl+S` | Open reader settings |
 | `Ctrl+A` | Open annotations panel |
 | `F11` | Toggle fullscreen |
-| `Escape` | Exit fullscreen / close Theorem Lens / close panels (component-local) |
+| `Escape` | Exit fullscreen / close Modu Lens / close panels (component-local) |
 
 ## Library
 
