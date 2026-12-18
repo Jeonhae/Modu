@@ -1,3 +1,6 @@
+# Project-local git worktrees
+.worktrees/
+
 # Logs
 logs
 *.log
