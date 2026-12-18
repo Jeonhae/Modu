@@ -62,9 +62,12 @@ describe("Statistics progress bar does not use transition-all", () => {
 // ─── Startup ───
 
 describe("Startup: loader HTML", () => {
-    it("index.html has app title", () => {
+    it("index.html has Modu title, splash, and icon", () => {
         const html = readFileSync(resolve("index.html"), "utf-8");
-        expect(html).toContain("Modu");
+        expect(html).toContain("<title>Modu |");
+        expect(html).toContain("Modu · 墨读");
+        expect(html).toContain("/favicon-48x48.png");
+        expect(html).not.toContain("Theorem");
     });
     it("src/index.css has spinner and root:empty", () => {
         const css = readFileSync(resolve("src/index.css"), "utf-8");

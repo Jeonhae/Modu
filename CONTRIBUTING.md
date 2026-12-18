@@ -108,7 +108,7 @@ pnpm test                                                  # the whole suite
 pnpm build                                                 # includes the startup bundle budget
 ```
 
-Also, when they apply: `pnpm foliate:check` (reader runtime), `pnpm e2e` (user-visible flows, see `docs/testing-e2e.md`), and the sync scenarios `cargo test --lib scenarios::` for sync changes. A bug fix comes with a test that failed before it. See "How we work" in [AGENTS.md](./AGENTS.md) for the full standard.
+Also, when they apply: `pnpm foliate:check` (reader runtime), `pnpm e2e` (user-visible flows, Linux E2E host only — see `docs/testing-e2e.md`; inherited upstream/out-of-scope on Windows), and the sync scenarios `cargo test --lib scenarios::` for sync changes. A bug fix comes with a test that failed before it. See "How we work" in [AGENTS.md](./AGENTS.md) for the full standard.
 
 ### Pull Request Lifecycle
 

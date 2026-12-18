@@ -203,8 +203,6 @@ Modu is an independent fork, not affiliated with or endorsed by Fundaments.
 
 Based on Theorem by Fundamentals.
 
-Made by Jeonhae · Based on Theorem by Fundamentals
-
 ---
 
 ## License

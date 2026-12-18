@@ -42,7 +42,7 @@ three-column, two-row grid with every tab visible (inherited upstream/out-of-sco
 
 ### Data & Storage (id: `storage`)
 - Storage statistics (Books, Highlights & Notes, RSS Articles, Offline Dictionaries)
-- Library Folders (`LibraryFoldersSection.tsx`): Connect external directory trees on desktop or mobile (inherited upstream/out-of-scope), view connected folder book counts, rescan folders for new/modified books, and safely disconnect folders.
+- Library Folders (`LibraryFoldersSection.tsx`): Connect external directory trees on desktop, or on mobile (mobile inherited upstream/out-of-scope), view connected folder book counts, rescan folders for new/modified books, and safely disconnect folders.
 - Backup & Restore (`BackupSection.tsx`): Create Backup File (`.theorem-backup`, optional dictionaries), Restore from Backup (inspect, confirm, replace, reload), and the automatic database copies with Restore and Delete buttons. Deletion asks for confirmation showing the date, app version and size. It removes only that automatic copy, leaving the live library and other backups in place. Exported `.theorem-backup` files are managed through the device's file manager. See [persistence.md](persistence.md#backups-snapshots-and-startup-safety)
 - Clear all data (with warning dialog)
 

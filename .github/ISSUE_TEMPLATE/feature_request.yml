@@ -42,7 +42,7 @@ body:
         - Annotations / Workbench
         - Sync (iroh)
         - Settings
-        - Mobile
+        - Mobile (upstream, out of scope)
         - Desktop (general)
         - Cross-cutting
     validations:
