@@ -443,11 +443,11 @@ mod tests {
     fn kv_and_blob_prefix_operations_match_the_prefix_exactly() {
         let (_dir, store) = migrated_store();
         let keys = [
-            "theorem-stardict:a:ifo",
-            "theorem-stardict:b:idx",
-            "theorem-stardict",
-            "THEOREM-STARDICT:c",
-            "theorem-stardict;next",
+            "modu-stardict:a:ifo",
+            "modu-stardict:b:idx",
+            "modu-stardict",
+            "MODU-STARDICT:c",
+            "modu-stardict;next",
             "100%:a",
             "100x:a",
             "a_b:1",
@@ -472,7 +472,7 @@ mod tests {
                 .with_connection(|c| sqlite_count_kv_by_prefix_inner(c, prefix))
                 .unwrap()
         };
-        assert_eq!(count("theorem-stardict:"), 2);
+        assert_eq!(count("modu-stardict:"), 2);
         assert_eq!(count("100%"), 1);
         assert_eq!(count("a_b"), 1);
         assert_eq!(count("日本"), 3);
@@ -498,12 +498,12 @@ mod tests {
         );
         assert_eq!(
             store
-                .with_connection(|c| sqlite_delete_kv_by_prefix_inner(c, "theorem-stardict:"))
+                .with_connection(|c| sqlite_delete_kv_by_prefix_inner(c, "modu-stardict:"))
                 .unwrap(),
             2
         );
-        assert_eq!(count("THEOREM-STARDICT"), 1, "other case is kept");
-        assert_eq!(count("theorem-stardict"), 2, "neighbours are kept");
+        assert_eq!(count("MODU-STARDICT"), 1, "other case is kept");
+        assert_eq!(count("modu-stardict"), 2, "neighbours are kept");
         assert!(store
             .with_connection(|c| sqlite_get_blob_inner(c, "axb:1"))
             .unwrap()

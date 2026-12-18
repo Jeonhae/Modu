@@ -15,7 +15,7 @@ export const tombstoneEntryKey = (t: DeletionTombstone) => `${TOMBSTONE_KEY_PREF
 export const annotationEntryKey = (a: Annotation) => `anno:${a.bookId || "global"}:${a.id}`;
 
 export const MAX_PENDING_ENTRIES = 2000;
-export const SYNC_PROVISIONED_KV_KEY = "theorem_sync_provisioned";
+export const SYNC_PROVISIONED_KV_KEY = "modu_sync_provisioned";
 export const DOCS_DEBOUNCE_MS = 500;
 export const FULL_HYDRATE_EVERY_MS = 30 * 60_000;
 

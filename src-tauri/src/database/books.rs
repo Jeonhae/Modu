@@ -629,7 +629,7 @@ const FTS_HASH_KV_KEY: &str = "fts:booksHash";
 /// the number of rows changed.
 ///
 /// The source of truth is `book_metadata` (what `sqlite_load_all_books`
-/// returns), never the `zustand:theorem-library` KV blob: on Tauri that blob
+/// returns), never the `zustand:modu-library` KV blob: on Tauri that blob
 /// has persisted `state.books` as an empty array since library store v8, and
 /// reconciling against it wiped the whole index at every startup.
 ///
@@ -921,7 +921,7 @@ mod tests {
         let conn = setup_db();
         sqlite_set_kv_inner(
             &conn,
-            "zustand:theorem-library",
+            "zustand:modu-library",
             r#"{"state":{"books":[],"collections":[],"annotations":[]},"version":8}"#,
         )
         .unwrap();

@@ -285,10 +285,10 @@ pub fn run_v153_database_migrations(connection: &Connection) -> rusqlite::Result
 
     let tx = connection.unchecked_transaction()?;
 
-    // 1. Migrate RSS Feeds & Articles from zustand:theorem-rss
+    // 1. Migrate RSS Feeds & Articles from zustand:modu-rss
     if let Ok(Some(rss_json)) = tx
         .query_row(
-            "SELECT value FROM kv_store WHERE key = 'zustand:theorem-rss'",
+            "SELECT value FROM kv_store WHERE key = 'zustand:modu-rss'",
             [],
             |row| row.get::<_, String>(0),
         )
@@ -395,10 +395,10 @@ pub fn run_v153_database_migrations(connection: &Connection) -> rusqlite::Result
         }
     }
 
-    // 2. Migrate Reading Sessions from zustand:theorem-settings (dailyActivity)
+    // 2. Migrate Reading Sessions from zustand:modu-settings (dailyActivity)
     if let Ok(Some(settings_json)) = tx
         .query_row(
-            "SELECT value FROM kv_store WHERE key = 'zustand:theorem-settings'",
+            "SELECT value FROM kv_store WHERE key = 'zustand:modu-settings'",
             [],
             |row| row.get::<_, String>(0),
         )
@@ -426,10 +426,10 @@ pub fn run_v153_database_migrations(connection: &Connection) -> rusqlite::Result
         }
     }
 
-    // 3. Ensure any books in zustand:theorem-library are indexed into books_fts
+    // 3. Ensure any books in zustand:modu-library are indexed into books_fts
     if let Ok(Some(lib_json)) = tx
         .query_row(
-            "SELECT value FROM kv_store WHERE key = 'zustand:theorem-library'",
+            "SELECT value FROM kv_store WHERE key = 'zustand:modu-library'",
             [],
             |row| row.get::<_, String>(0),
         )
@@ -500,10 +500,10 @@ pub fn run_v154_database_migrations(connection: &Connection) -> rusqlite::Result
         "#,
     )?;
 
-    // Migrate Vocabulary from zustand:theorem-vocabulary
+    // Migrate Vocabulary from zustand:modu-vocabulary
     if let Ok(Some(vocab_json)) = tx
         .query_row(
-            "SELECT value FROM kv_store WHERE key = 'zustand:theorem-vocabulary'",
+            "SELECT value FROM kv_store WHERE key = 'zustand:modu-vocabulary'",
             [],
             |row| row.get::<_, String>(0),
         )
@@ -669,9 +669,9 @@ mod tests {
             }
         }"#;
 
-        sqlite_set_kv_inner(&conn, "zustand:theorem-rss", rss_sample).unwrap();
-        sqlite_set_kv_inner(&conn, "zustand:theorem-settings", settings_sample).unwrap();
-        sqlite_set_kv_inner(&conn, "zustand:theorem-library", lib_sample).unwrap();
+        sqlite_set_kv_inner(&conn, "zustand:modu-rss", rss_sample).unwrap();
+        sqlite_set_kv_inner(&conn, "zustand:modu-settings", settings_sample).unwrap();
+        sqlite_set_kv_inner(&conn, "zustand:modu-library", lib_sample).unwrap();
 
         // Run migrations
         run_v153_database_migrations(&conn).unwrap();
@@ -682,11 +682,11 @@ mod tests {
 
         // Verify immutable backup: original kv values are completely unchanged!
         assert_eq!(
-            sqlite_get_kv_inner(&conn, "zustand:theorem-rss").unwrap(),
+            sqlite_get_kv_inner(&conn, "zustand:modu-rss").unwrap(),
             Some(rss_sample.to_string())
         );
         assert_eq!(
-            sqlite_get_kv_inner(&conn, "zustand:theorem-settings").unwrap(),
+            sqlite_get_kv_inner(&conn, "zustand:modu-settings").unwrap(),
             Some(settings_sample.to_string())
         );
 

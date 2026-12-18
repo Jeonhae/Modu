@@ -878,7 +878,7 @@ mod tests {
 
     fn temp_mp3(name: &str, bytes: &[u8]) -> String {
         let path =
-            std::env::temp_dir().join(format!("theorem-audiobook-{}-{name}", std::process::id()));
+            std::env::temp_dir().join(format!("modu-audiobook-{}-{name}", std::process::id()));
         std::fs::write(&path, bytes).unwrap();
         path.display().to_string()
     }

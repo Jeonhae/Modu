@@ -6,7 +6,7 @@ const COVER_PNG_URL: &str = "data:image/png;base64,iVBORw0KGgo=";
 
 /// The current schema, created the way the app does at startup.
 fn fresh_db(dir: &Path) -> (PathBuf, Connection) {
-    let db_path = dir.join("theorem.db");
+    let db_path = dir.join("modu.db");
     crate::database::run_startup_migrations_at(&db_path).unwrap();
     let conn = Connection::open(&db_path).unwrap();
     (db_path, conn)
@@ -50,7 +50,7 @@ fn seed_legacy(conn: &Connection, dir: &Path) {
     ] {
         conn.execute(
             "INSERT INTO blob_store (key, data) VALUES (?1, ?2)",
-            params![format!("theorem-stardict:d1:{part}"), bytes],
+            params![format!("modu-stardict:d1:{part}"), bytes],
         )
         .unwrap();
     }
@@ -353,7 +353,7 @@ fn legacy_book_reclaim_never_clobbers_a_file_written_meanwhile() {
 #[test]
 fn quiet_wait_returns_once_writes_stop() {
     let tmp = tempfile::tempdir().unwrap();
-    let db = tmp.path().join("theorem.db");
+    let db = tmp.path().join("modu.db");
     std::fs::write(&db, b"x").unwrap();
     let started = Instant::now();
     assert!(wait_until_quiet(
@@ -369,8 +369,8 @@ fn quiet_wait_returns_once_writes_stop() {
 #[test]
 fn quiet_wait_gives_up_while_the_app_keeps_writing() {
     let tmp = tempfile::tempdir().unwrap();
-    let db = tmp.path().join("theorem.db");
-    let wal = tmp.path().join("theorem.db-wal");
+    let db = tmp.path().join("modu.db");
+    let wal = tmp.path().join("modu.db-wal");
     std::fs::write(&db, b"x").unwrap();
     let mut n = 0_u32;
     // Each poll sees a fresh write to the WAL.
@@ -437,7 +437,7 @@ fn maintenance_waits_for_a_guard_that_passed() {
 fn no_maintenance_on_a_damaged_database() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    let db_path = dir.join("theorem.db");
+    let db_path = dir.join("modu.db");
     let garbage = vec![0x5A_u8; 64 * 1024];
     std::fs::write(&db_path, &garbage).unwrap();
 
@@ -465,7 +465,7 @@ fn no_maintenance_after_a_failed_migration() {
 fn startup_migrations_on_a_new_install_create_a_working_database() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    let db_path = dir.join("theorem.db");
+    let db_path = dir.join("modu.db");
     let health = setup_guard(&db_path, dir);
     assert!(may_run_after(&health));
     let conn = Connection::open(&db_path).unwrap();

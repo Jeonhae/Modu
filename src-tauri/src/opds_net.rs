@@ -474,7 +474,7 @@ pub async fn opds_download(
     .await
 }
 
-/// Download a book into its own folder under `<temp>/theorem-opds/`,
+/// Download a book into its own folder under `<temp>/modu-opds/`,
 /// refusing web pages, empty files and files over the size cap.
 /// `on_progress(received, total)` is called at most every 120 ms and once
 /// at the end. The `opds_download` command and the CLI share it.
@@ -584,7 +584,7 @@ pub async fn download_with_origin(
     }
 
     let dir: PathBuf = std::env::temp_dir()
-        .join("theorem-opds")
+        .join("modu-opds")
         .join(uuid::Uuid::new_v4().to_string());
     tokio::fs::create_dir_all(&dir)
         .await
@@ -652,7 +652,7 @@ pub async fn download_with_origin(
 #[tauri::command]
 pub async fn opds_cleanup_download(path: String) -> Result<(), OpdsError> {
     let p = PathBuf::from(&path);
-    let in_tmp = std::env::temp_dir().join("theorem-opds");
+    let in_tmp = std::env::temp_dir().join("modu-opds");
     if !p.starts_with(&in_tmp) {
         return Err(OpdsError::Io {
             message: "Refusing to delete a path outside the download folder.".into(),

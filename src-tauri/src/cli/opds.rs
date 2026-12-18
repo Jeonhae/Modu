@@ -133,7 +133,7 @@ fn opds_download(output: &Output, ctx: &Ctx, url: &str, entry_selector: &str) ->
     let code = ingest_and_register(output, ctx, std::slice::from_ref(&downloaded.path));
     // The library has its own copy now; remove the download folder.
     if let Some(dir) = path.parent() {
-        if dir.starts_with(std::env::temp_dir().join("theorem-opds")) {
+        if dir.starts_with(std::env::temp_dir().join("modu-opds")) {
             let _ = std::fs::remove_dir_all(dir);
         }
     }

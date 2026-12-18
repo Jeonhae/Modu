@@ -343,7 +343,7 @@ mod tests {
         std::fs::write(&cached_bare, b"epub").unwrap();
         let in_library = library.join("Novel.EPUB");
         std::fs::write(&in_library, b"epub").unwrap();
-        let db = data.join("theorem.db");
+        let db = data.join("modu.db");
         std::fs::write(&db, b"sqlite").unwrap();
         let key = data.join("iroh-key");
         std::fs::write(&key, [7u8; 32]).unwrap();
@@ -366,7 +366,7 @@ mod tests {
         assert!(servable_book_path(&library.join("missing.epub"), &data).is_none());
         assert!(servable_book_path(&cache, &data).is_none());
         // Climbing out of book-cache by `..` lands on the database: refused.
-        assert!(servable_book_path(&cache.join("../theorem.db"), &data).is_none());
+        assert!(servable_book_path(&cache.join("../modu.db"), &data).is_none());
     }
 
     #[cfg(unix)]

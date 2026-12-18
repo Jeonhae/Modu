@@ -141,8 +141,8 @@ export function BackupSection() {
 
     const confirmMessage = pending
         ? pending.kind === "file"
-            ? `${describeManifest(pending.manifest)} Restoring replaces the books, highlights, notes, vocabulary, feeds and settings on this device. This device stays paired and signed in to its catalogs. Your current library is kept as theorem.db.pre-restore until the next restore.`
-            : `Put back the copy of your library from ${formatSnapshotDate(pending.snapshot)} (Modu ${pending.snapshot.appVersion}). Changes made since then are replaced. Your current library is kept as theorem.db.pre-restore.`
+            ? `${describeManifest(pending.manifest)} Restoring replaces the books, highlights, notes, vocabulary, feeds and settings on this device. This device stays paired and signed in to its catalogs. Your current library is kept as modu.db.pre-restore until the next restore.`
+            : `Put back the copy of your library from ${formatSnapshotDate(pending.snapshot)} (Modu ${pending.snapshot.appVersion}). Changes made since then are replaced. Your current library is kept as modu.db.pre-restore.`
         : "";
 
     return (

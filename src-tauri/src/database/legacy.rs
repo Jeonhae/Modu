@@ -8,7 +8,7 @@ pub(crate) fn reclaim_legacy_stardict_blobs(
 ) -> Result<usize, AppError> {
     let ifo_keys: Vec<String> = {
         let mut statement = connection
-            .prepare("SELECT key FROM blob_store WHERE key LIKE 'theorem-stardict:%:ifo'")
+            .prepare("SELECT key FROM blob_store WHERE key LIKE 'modu-stardict:%:ifo'")
             .map_err(|e| format!("Failed to prepare stardict query: {e}"))?;
         let rows = statement
             .query_map([], |row| row.get::<_, String>(0))
@@ -35,9 +35,9 @@ pub(crate) fn reclaim_legacy_stardict_blobs(
         let dict_dir = app_data_dir.join("dictionaries").join(dict_id);
 
         if !crate::stardict::is_valid_stardict_dir(&dict_dir) {
-            let idx_key = format!("theorem-stardict:{dict_id}:idx");
-            let dict_key = format!("theorem-stardict:{dict_id}:dict");
-            let syn_key = format!("theorem-stardict:{dict_id}:syn");
+            let idx_key = format!("modu-stardict:{dict_id}:idx");
+            let dict_key = format!("modu-stardict:{dict_id}:dict");
+            let syn_key = format!("modu-stardict:{dict_id}:syn");
 
             let ifo_blob: Option<Vec<u8>> = connection
                 .query_row(
@@ -106,7 +106,7 @@ pub(crate) fn reclaim_legacy_stardict_blobs(
             let deleted = connection
                 .execute(
                     "DELETE FROM blob_store WHERE key LIKE ?1",
-                    params![format!("theorem-stardict:{dict_id}:%")],
+                    params![format!("modu-stardict:{dict_id}:%")],
                 )
                 .map_err(|e| format!("Failed to delete blobs for {dict_id}: {e}"))?;
             reclaimed += deleted;
@@ -279,17 +279,17 @@ mod tests {
 
         conn.execute(
             "INSERT INTO blob_store (key, data) VALUES (?1, ?2)",
-            params!["theorem-stardict:../../escape:ifo", b"ifo"],
+            params!["modu-stardict:../../escape:ifo", b"ifo"],
         )
         .unwrap();
         conn.execute(
             "INSERT INTO blob_store (key, data) VALUES (?1, ?2)",
-            params!["theorem-stardict:../../escape:idx", b"idx"],
+            params!["modu-stardict:../../escape:idx", b"idx"],
         )
         .unwrap();
         conn.execute(
             "INSERT INTO blob_store (key, data) VALUES (?1, ?2)",
-            params!["theorem-stardict:../../escape:dict", b"dict"],
+            params!["modu-stardict:../../escape:dict", b"dict"],
         )
         .unwrap();
 

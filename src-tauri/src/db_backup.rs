@@ -1,11 +1,11 @@
-//! Database safety: streaming `.theorem-backup` archives, restore, rolling
+//! Database safety: streaming `.modu-backup` archives, restore, rolling
 //! automatic snapshots and the startup integrity guard.
 //!
 //! A backup is a zip written straight to disk, entry by entry:
 //!
 //! ```text
 //! manifest.json          format, app version, schema, counts, created_at
-//! theorem.db             consistent SQLite snapshot (online backup API)
+//! modu.db                consistent SQLite snapshot (online backup API)
 //! book-cache/<id>.book   book files, stored (already compressed formats)
 //! audiobooks/...         generated companion audiobooks
 //! dictionaries/...       offline dictionaries, only when asked for
@@ -20,7 +20,7 @@
 //!
 //! Restore validates the manifest, runs `PRAGMA quick_check` on the contained
 //! database, stages everything under `restore-staging/`, keeps the current
-//! database as `theorem.db.pre-restore`, then copies the staged database into
+//! database as `modu.db.pre-restore`, then copies the staged database into
 //! the live one with the online backup API. That works while the connection
 //! pool is open (no process restart, which Tauri cannot do on Android); the
 //! frontend reloads its webview afterwards.
@@ -43,19 +43,19 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-pub const BACKUP_FORMAT: &str = "theorem-backup";
+pub const BACKUP_FORMAT: &str = "modu-backup";
 pub const BACKUP_FORMAT_VERSION: u32 = 1;
-pub const BACKUP_EXTENSION: &str = "theorem-backup";
+pub const BACKUP_EXTENSION: &str = "modu-backup";
 pub const PROGRESS_EVENT: &str = "db-backup-progress";
 
-const DB_FILE_NAME: &str = "theorem.db";
+const DB_FILE_NAME: &str = "modu.db";
 const MANIFEST_ENTRY: &str = "manifest.json";
-const DB_ENTRY: &str = "theorem.db";
+const DB_ENTRY: &str = "modu.db";
 const BOOK_CACHE_DIR: &str = "book-cache";
 const AUDIOBOOKS_DIR: &str = "audiobooks";
 const DICTIONARIES_DIR: &str = "dictionaries";
 const SNAPSHOT_DIR: &str = "db-snapshots";
-const SNAPSHOT_PREFIX: &str = "theorem-";
+const SNAPSHOT_PREFIX: &str = "modu-";
 const SNAPSHOT_SUFFIX: &str = ".db";
 pub const SNAPSHOT_KEEP: usize = 2;
 const HEALTH_FILE: &str = "db-health.json";
@@ -65,9 +65,9 @@ const STAGING_DIR: &str = "restore-staging";
 const BACKUP_TMP_DIR: &str = "backup-tmp";
 const MANIFEST_MAX_BYTES: u64 = 1024 * 1024;
 
-const SETTINGS_KV_KEY: &str = "zustand:theorem-settings";
-const OPDS_KV_KEY: &str = "zustand:theorem-opds";
-const SYNC_PROVISIONED_KV_KEY: &str = "theorem_sync_provisioned";
+const SETTINGS_KV_KEY: &str = "zustand:modu-settings";
+const OPDS_KV_KEY: &str = "zustand:modu-opds";
+const SYNC_PROVISIONED_KV_KEY: &str = "modu_sync_provisioned";
 
 // ─── Manifest ───────────────────────────────────────────────────────────
 
@@ -460,7 +460,7 @@ fn file_options(size: u64, compress: bool) -> zip::write::SimpleFileOptions {
         .large_file(size >= u32::MAX as u64)
 }
 
-/// Write a `.theorem-backup` archive of `live` plus the app's files under
+/// Write a `.modu-backup` archive of `live` plus the app's files under
 /// `app_data_dir` to `out_path`, streaming each entry. The archive is written
 /// to `<out_path>.partial` and renamed when complete.
 #[cfg(test)]
@@ -720,6 +720,13 @@ fn parse_version(v: &str) -> (u64, u64, u64) {
 }
 
 fn open_archive(path: &Path) -> Result<zip::ZipArchive<BufReader<File>>, String> {
+    let is_modu_backup = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(BACKUP_EXTENSION));
+    if !is_modu_backup {
+        return Err("This is not a Modu backup file.".to_string());
+    }
     let file = File::open(path).map_err(|e| format!("Cannot open backup file: {e}"))?;
     zip::ZipArchive::new(BufReader::new(file))
         .map_err(|_| "This is not a Modu backup file (not a valid archive).".to_string())
@@ -943,7 +950,7 @@ pub fn pre_restore_path(live_db: &Path) -> PathBuf {
 
 /// Replace the live database's contents with `src_db`.
 ///
-/// The current database is first kept as `theorem.db.pre-restore`. The copy
+/// The current database is first kept as `modu.db.pre-restore`. The copy
 /// uses the online backup API into the live file, so connections in the pool
 /// stay valid and see the new contents. `pool_open` says whether the app's
 /// pool holds the file open; only when it does not may a live file too
@@ -1434,6 +1441,26 @@ pub struct RestoreResult {
     pub migration_error: Option<Box<str>>,
 }
 
+/// Normalize a backup path so the written file is always restorable.
+///
+/// A path already ending in `.modu-backup` (case-insensitive) is kept exactly
+/// as given, so an uppercase `.MODU-BACKUP` suffix is preserved. Any other
+/// path has `.modu-backup` appended: `library` becomes `library.modu-backup`
+/// and `library.zip` becomes `library.zip.modu-backup`.
+fn normalize_backup_path(path: &Path) -> PathBuf {
+    let has_backup_extension = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(BACKUP_EXTENSION));
+    if has_backup_extension {
+        return path.to_path_buf();
+    }
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".");
+    name.push(BACKUP_EXTENSION);
+    PathBuf::from(name)
+}
+
 pub fn default_backup_file_name(now: chrono::DateTime<chrono::Local>) -> String {
     format!("modu-{}.{BACKUP_EXTENSION}", now.format("%Y-%m-%d"))
 }
@@ -1447,13 +1474,13 @@ fn create_backup_blocking(
     let file_name = default_backup_file_name(chrono::Local::now());
     // Android writes into the app cache first, then streams it to Downloads.
     let (out_path, export_to_downloads) = match output_path {
-        Some(path) if !path.trim().is_empty() => (PathBuf::from(path), false),
+        Some(path) if !path.trim().is_empty() => (normalize_backup_path(Path::new(&path)), false),
         _ if cfg!(target_os = "android") => {
             let cache = app
                 .path()
                 .app_cache_dir()
                 .map_err(|e| format!("Cannot resolve cache folder: {e}"))?;
-            (cache.join(&file_name), true)
+            (normalize_backup_path(&cache.join(&file_name)), true)
         }
         _ => return Err("Choose where to save the backup.".into()),
     };

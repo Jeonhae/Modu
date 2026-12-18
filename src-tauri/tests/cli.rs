@@ -50,7 +50,7 @@ impl Sandbox {
     }
 
     fn db(&self) -> rusqlite::Connection {
-        rusqlite::Connection::open(self.data_dir().join("theorem.db")).expect("open db")
+        rusqlite::Connection::open(self.data_dir().join("modu.db")).expect("open db")
     }
 }
 
@@ -171,7 +171,7 @@ fn count(conn: &rusqlite::Connection, sql: &str, id: &str) -> i64 {
 fn library_kv(sb: &Sandbox) -> Option<serde_json::Value> {
     sb.db()
         .query_row(
-            "SELECT value FROM kv_store WHERE key = 'zustand:theorem-library'",
+            "SELECT value FROM kv_store WHERE key = 'zustand:modu-library'",
             [],
             |r| r.get::<_, String>(0),
         )
@@ -270,7 +270,7 @@ fn seed_app_library(sb: &Sandbox) {
     )
     .unwrap();
     conn.execute(
-        "INSERT OR REPLACE INTO kv_store(key, value) VALUES('zustand:theorem-library', ?1)",
+        "INSERT OR REPLACE INTO kv_store(key, value) VALUES('zustand:modu-library', ?1)",
         [kv.to_string()],
     )
     .unwrap();
@@ -286,7 +286,7 @@ fn runs_without_a_display() {
     assert_ok(&out);
     assert_eq!(json(&out), serde_json::json!([]));
     // The CLI used the app's data folder in the sandbox home.
-    assert!(sb.data_dir().join("theorem.db").is_file());
+    assert!(sb.data_dir().join("modu.db").is_file());
 }
 
 #[test]
@@ -669,7 +669,7 @@ fn writes_are_refused_while_the_app_runs() {
         .create(true)
         .truncate(false)
         .write(true)
-        .open(sb.data_dir().join("theorem-app.lock"))
+        .open(sb.data_dir().join("modu-app.lock"))
         .unwrap();
     lock.try_lock().unwrap();
 
@@ -776,7 +776,7 @@ fn corrupt_library_store_is_an_error_not_a_panic() {
         seed_app_library(&sb);
         sb.db()
             .execute(
-                "UPDATE kv_store SET value = ?1 WHERE key = 'zustand:theorem-library'",
+                "UPDATE kv_store SET value = ?1 WHERE key = 'zustand:modu-library'",
                 [bad],
             )
             .unwrap();
@@ -812,8 +812,8 @@ fn corrupt_settings_and_rss_stores_are_errors_not_panics() {
     seed_app_library(&sb);
     let conn = sb.db();
     for (key, value) in [
-        ("zustand:theorem-settings", r#"{"state": {"stats": "x"}}"#),
-        ("zustand:theorem-rss", r#"{"state": []}"#),
+        ("zustand:modu-settings", r#"{"state": {"stats": "x"}}"#),
+        ("zustand:modu-rss", r#"{"state": []}"#),
     ] {
         conn.execute(
             "INSERT OR REPLACE INTO kv_store(key, value) VALUES(?1, ?2)",
@@ -1104,7 +1104,7 @@ fn stats_show_minutes_as_the_app_counts_them() {
 
     sb.db()
         .execute(
-            "INSERT OR REPLACE INTO kv_store(key, value) VALUES('zustand:theorem-settings', ?1)",
+            "INSERT OR REPLACE INTO kv_store(key, value) VALUES('zustand:modu-settings', ?1)",
             [r#"{"state":{"stats":{"totalReadingTime":125,"currentStreak":1,"longestStreak":4,"booksCompleted":2,"dailyGoal":30}},"version":1}"#],
         )
         .unwrap();
@@ -1183,7 +1183,7 @@ fn data_dir_flag_and_env_var_override_library_location() {
     ]);
     assert_ok(&out);
     assert_eq!(json(&out), serde_json::json!([]));
-    assert!(flag_dir.join("theorem.db").exists());
+    assert!(flag_dir.join("modu.db").exists());
 
     // 2. MODU_DATA_DIR environment variable
     let env_dir = sb.path().join("custom_env_dir");
@@ -1192,7 +1192,7 @@ fn data_dir_flag_and_env_var_override_library_location() {
     let out = cmd.output().expect("run with MODU_DATA_DIR");
     assert_ok(&out);
     assert_eq!(json(&out), serde_json::json!([]));
-    assert!(env_dir.join("theorem.db").exists());
+    assert!(env_dir.join("modu.db").exists());
 }
 
 #[test]

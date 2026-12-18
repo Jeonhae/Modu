@@ -140,7 +140,7 @@ pre {
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="BookId">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
-    <dc:identifier id="BookId">urn:uuid:theorem-article-{}</dc:identifier>
+    <dc:identifier id="BookId">urn:uuid:modu-article-{}</dc:identifier>
     <dc:title>{}</dc:title>
     <dc:creator opf:role="aut">{}</dc:creator>
     <dc:language>en</dc:language>
@@ -173,7 +173,7 @@ pre {
 <!DOCTYPE ncx PUBLIC "-//NISO//DTD ncx 2005-1//EN" "http://www.daisy.org/z3986/2005/ncx-2005-1.dtd">
 <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
   <head>
-    <meta name="dtb:uid" content="urn:uuid:theorem-article"/>
+    <meta name="dtb:uid" content="urn:uuid:modu-article"/>
     <meta name="dtb:depth" content="1"/>
     <meta name="dtb:totalPageCount" content="0"/>
     <meta name="dtb:maxPageNumber" content="0"/>

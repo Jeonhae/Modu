@@ -1018,10 +1018,10 @@ fn export_stardict_from_sqlite(
     dict_id: &str,
     target_dir: &Path,
 ) -> Result<(), String> {
-    let ifo_key = format!("theorem-stardict:{dict_id}:ifo");
-    let idx_key = format!("theorem-stardict:{dict_id}:idx");
-    let dict_key = format!("theorem-stardict:{dict_id}:dict");
-    let syn_key = format!("theorem-stardict:{dict_id}:syn");
+    let ifo_key = format!("modu-stardict:{dict_id}:ifo");
+    let idx_key = format!("modu-stardict:{dict_id}:idx");
+    let dict_key = format!("modu-stardict:{dict_id}:dict");
+    let syn_key = format!("modu-stardict:{dict_id}:syn");
 
     let ifo_blob = crate::database::sqlite_get_blob(app.clone(), ifo_key.clone())?
         .ok_or_else(|| format!("Dictionary {dict_id} not found in storage"))?;
@@ -1111,19 +1111,15 @@ pub async fn stardict_delete(app: AppHandle, dict_id: String) -> Result<(), Stri
     }
 
     // Also delete SQLite legacy entries if present
-    let _ = crate::database::sqlite_delete_kv(
-        app.clone(),
-        format!("theorem-stardict:{dict_id}:manifest"),
-    );
     let _ =
-        crate::database::sqlite_delete_blob(app.clone(), format!("theorem-stardict:{dict_id}:ifo"));
+        crate::database::sqlite_delete_kv(app.clone(), format!("modu-stardict:{dict_id}:manifest"));
     let _ =
-        crate::database::sqlite_delete_blob(app.clone(), format!("theorem-stardict:{dict_id}:idx"));
-    let _ = crate::database::sqlite_delete_blob(
-        app.clone(),
-        format!("theorem-stardict:{dict_id}:dict"),
-    );
-    let _ = crate::database::sqlite_delete_blob(app, format!("theorem-stardict:{dict_id}:syn"));
+        crate::database::sqlite_delete_blob(app.clone(), format!("modu-stardict:{dict_id}:ifo"));
+    let _ =
+        crate::database::sqlite_delete_blob(app.clone(), format!("modu-stardict:{dict_id}:idx"));
+    let _ =
+        crate::database::sqlite_delete_blob(app.clone(), format!("modu-stardict:{dict_id}:dict"));
+    let _ = crate::database::sqlite_delete_blob(app, format!("modu-stardict:{dict_id}:syn"));
 
     Ok(())
 }

@@ -2,6 +2,8 @@
 
 use super::*;
 
+const SETTINGS_KV_KEY: &str = "zustand:modu-settings";
+
 #[derive(Subcommand)]
 pub(super) enum StorageCommand {
     /// Show SQLite storage usage
@@ -94,7 +96,7 @@ fn plural(count: i64, one: &str, many: &str) -> String {
 }
 
 pub(super) fn run_stats(output: &Output, ctx: &Ctx) -> i32 {
-    let raw = match ctx.kv_get("zustand:theorem-settings") {
+    let raw = match ctx.kv_get(SETTINGS_KV_KEY) {
         Ok(raw) => raw,
         Err(e) => return output.error(&e),
     };
@@ -244,5 +246,11 @@ mod tests {
         assert_eq!(format_minutes(f64::NAN), "0 min");
         assert_eq!(plural(1, "day", "days"), "1 day");
         assert_eq!(plural(0, "day", "days"), "0 days");
+    }
+
+    #[test]
+    fn cli_storage_keys_use_modu_names() {
+        assert_eq!(SETTINGS_KV_KEY, "zustand:modu-settings");
+        assert_eq!(LIBRARY_KV_KEY, "zustand:modu-library");
     }
 }

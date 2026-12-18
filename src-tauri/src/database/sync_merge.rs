@@ -1318,7 +1318,7 @@ mod tests {
         let mut entries = std::collections::HashMap::new();
         entries.insert(
             "book:b1".to_string(),
-            r#"{"id":"b1","title":"Dune","filePath":"/home/me/.ssh/id_ed25519","storagePath":"../theorem.db","file_path":"x","syncedWithoutFile":false,"coverPath":"file:///etc/passwd"}"#.to_string(),
+            r#"{"id":"b1","title":"Dune","filePath":"/home/me/.ssh/id_ed25519","storagePath":"../modu.db","file_path":"x","syncedWithoutFile":false,"coverPath":"file:///etc/passwd"}"#.to_string(),
         );
         sqlite_merge_sync_entries_inner(&conn, entries).unwrap();
         let meta: serde_json::Value = serde_json::from_str(
@@ -1539,9 +1539,9 @@ mod tests {
             entries.insert(key.to_string(), r#"{"ok":true}"#.to_string());
         }
         for key in [
-            "zustand:theorem-library",
-            "persist:theorem-settings",
-            "theorem-opds",
+            "zustand:modu-library",
+            "persist:modu-settings",
+            "modu-opds",
             "anything-else",
             "native-import-job:v1",
         ] {
@@ -1559,9 +1559,9 @@ mod tests {
             assert!(kv_value(&conn, key).is_some(), "{key} should sync");
         }
         for key in [
-            "zustand:theorem-library",
-            "persist:theorem-settings",
-            "theorem-opds",
+            "zustand:modu-library",
+            "persist:modu-settings",
+            "modu-opds",
             "anything-else",
             "native-import-job:v1",
         ] {

@@ -1,6 +1,6 @@
 //! "Is the app running?" for the command line.
 //!
-//! The running app holds an exclusive lock on `theorem-app.lock` in its data
+//! The running app holds an exclusive lock on `modu-app.lock` in its data
 //! folder for as long as it runs. A CLI command that changes the library
 //! takes a shared lock on the same file: it fails only while the app holds
 //! the exclusive one, any number of CLI commands can hold the shared lock at
@@ -14,7 +14,7 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;
 use std::sync::OnceLock;
 
-pub const LOCK_FILE: &str = "theorem-app.lock";
+pub const LOCK_FILE: &str = "modu-app.lock";
 
 /// The app's lock, held until the process exits.
 static APP_LOCK: OnceLock<File> = OnceLock::new();
@@ -82,6 +82,14 @@ pub fn check_from_cli(app_data_dir: &Path) -> Result<AppState, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lock_file_uses_the_modu_name() {
+        assert_eq!(LOCK_FILE, "modu-app.lock");
+        let dir = tempfile::tempdir().unwrap();
+        drop(open_lock_file(dir.path()).unwrap());
+        assert!(dir.path().join("modu-app.lock").is_file());
+    }
 
     #[test]
     fn cli_sees_the_app_lock_and_cli_commands_do_not_block_each_other() {

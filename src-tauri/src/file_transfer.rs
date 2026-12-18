@@ -357,7 +357,7 @@ enum BookLookup {
 
 impl FileTransferHandler {
     fn open_read_db(data_dir: &Path) -> Result<rusqlite::Connection, String> {
-        let db_path = data_dir.join("theorem.db");
+        let db_path = data_dir.join("modu.db");
         let conn = rusqlite::Connection::open_with_flags(
             &db_path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -458,7 +458,7 @@ impl FileTransferHandler {
 
         // Check deletion tombstones in library state
         if let Ok(mut stmt) = conn.prepare(
-            "SELECT value FROM kv_store WHERE key IN ('zustand:theorem-library', 'persist:theorem-library') OR key LIKE '%theorem-library'"
+            "SELECT value FROM kv_store WHERE key IN ('zustand:modu-library', 'persist:modu-library') OR key LIKE '%modu-library'"
         ) {
             let rows = stmt.query_map([], |row| row.get::<_, String>(0));
             if let Ok(rows) = rows {
@@ -856,32 +856,38 @@ mod tests {
 
     #[test]
     fn resolve_book_rejects_deleted_book_even_with_leftover_book_cache_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let db_dir = dir.path();
-        crate::database::run_startup_migrations_in(db_dir).unwrap();
-        let store = DataStore::open(db_dir).unwrap();
-        store
-            .with_connection(|conn| {
-                sqlite_set_kv_inner(
-                    conn,
-                    "zustand:theorem-library",
-                    r#"{"state":{"deletionTombstones":[{"entityId":"deleted-book","entityType":"book","deletedAt":"2026-01-01T00:00:00Z"}]}}"#,
-                )
-            })
-            .unwrap();
-        drop(store);
+        for key in [
+            "zustand:modu-library",
+            "persist:modu-library",
+            "other:modu-library",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let db_dir = dir.path();
+            crate::database::run_startup_migrations_in(db_dir).unwrap();
+            let store = DataStore::open(db_dir).unwrap();
+            store
+                .with_connection(|conn| {
+                    sqlite_set_kv_inner(
+                        conn,
+                        key,
+                        r#"{"state":{"deletionTombstones":[{"entityId":"deleted-book","entityType":"book","deletedAt":"2026-01-01T00:00:00Z"}]}}"#,
+                    )
+                })
+                .unwrap();
+            drop(store);
 
-        let cache = db_dir.join("book-cache");
-        std::fs::create_dir_all(&cache).unwrap();
-        std::fs::write(cache.join("deleted-book.book"), b"stale book bytes").unwrap();
+            let cache = db_dir.join("book-cache");
+            std::fs::create_dir_all(&cache).unwrap();
+            std::fs::write(cache.join("deleted-book.book"), b"stale book bytes").unwrap();
 
-        let err = match FileTransferHandler::resolve_book(db_dir, "deleted-book") {
-            Ok(_) => panic!("deleted book with stale cache file must not be served"),
-            Err(e) => e,
-        };
-        assert!(
-            err.contains("PEER_BOOK_DELETED"),
-            "unexpected error for deleted book: {err}"
-        );
+            let err = match FileTransferHandler::resolve_book(db_dir, "deleted-book") {
+                Ok(_) => panic!("deleted book with stale cache file must not be served"),
+                Err(e) => e,
+            };
+            assert!(
+                err.contains("PEER_BOOK_DELETED"),
+                "unexpected error for deleted book under {key}: {err}"
+            );
+        }
     }
 }

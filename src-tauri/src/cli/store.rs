@@ -8,11 +8,11 @@ use super::*;
 // `book-cache/{id}.book`, the cover in `covers` and title/author in
 // `books_fts`. Annotations are `book_annotations` rows. Only shelves
 // (collections) and deletion tombstones are still in the app's persisted KV
-// copy of the library store, `zustand:theorem-library`; its `books` and
+// copy of the library store, `zustand:modu-library`; its `books` and
 // `annotations` lists are left alone (the app only keeps records there that
 // are still waiting to move into SQLite).
 
-pub(super) const LIBRARY_KV_KEY: &str = "zustand:theorem-library";
+pub(super) const LIBRARY_KV_KEY: &str = "zustand:modu-library";
 /// The persisted library store's version in 1.6.0 (`libraryStore.ts`).
 const LIBRARY_KV_VERSION: u64 = 11;
 pub(super) const LIBRARY_STORE: &str = "Library store";
@@ -263,4 +263,14 @@ pub(super) fn update_book<T>(
         tx.commit()?;
         Ok(Ok(value))
     })?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn library_kv_key_uses_modu_name() {
+        assert_eq!(LIBRARY_KV_KEY, "zustand:modu-library");
+    }
 }

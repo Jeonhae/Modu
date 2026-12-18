@@ -265,6 +265,10 @@ describe("Vault Sync — Obsidian Book Highlights & Notes", () => {
             mkdirSync(legacyDir, { recursive: true });
             const legacyFile = join(legacyDir, "old.md");
             writeFileSync(legacyFile, "old theorem note", "utf8");
+            const legacyFlatIndex = join(root, "theorem-highlights.md");
+            writeFileSync(legacyFlatIndex, "old flat index", "utf8");
+            const currentFlatIndex = join(root, "modu-highlights.md");
+            writeFileSync(currentFlatIndex, "stale flat index", "utf8");
 
             const books: Book[] = [
                 {
@@ -298,6 +302,8 @@ describe("Vault Sync — Obsidian Book Highlights & Notes", () => {
                 settings: {
                     enabled: true,
                     vaultPath: root,
+                    highlightsFileName: "modu-highlights.md",
+                    vocabularyFileName: "modu-vocabulary",
                     exportPreset: "obsidian",
                     highlightGrouping: "by_chapter",
                 } as never,
@@ -312,6 +318,8 @@ describe("Vault Sync — Obsidian Book Highlights & Notes", () => {
 
             expect(readFileSync(legacyFile, "utf8")).toBe("old theorem note");
             expect(readdirSync(legacyDir)).toEqual(["old.md"]);
+            expect(readFileSync(legacyFlatIndex, "utf8")).toBe("old flat index");
+            expect(() => readFileSync(currentFlatIndex, "utf8")).toThrow();
             expect(readdirSync(join(root, "Modu", "Books"))).toHaveLength(1);
 
             const page = readFileSync(

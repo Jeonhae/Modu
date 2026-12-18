@@ -89,7 +89,7 @@ fn legacy_rss_kv() -> String {
 /// relational migrations still to do.
 pub(super) fn build_legacy_library(dir: &Path) -> PathBuf {
     use base64::Engine;
-    let db_path = dir.join("theorem.db");
+    let db_path = dir.join("modu.db");
     // Current schema first, then roll the one-shot markers back.
     crate::database::run_schema_migrations_at(&db_path, dir).unwrap();
     let conn = Connection::open(&db_path).unwrap();
@@ -160,12 +160,12 @@ pub(super) fn build_legacy_library(dir: &Path) -> PathBuf {
         for (part, bytes) in parts {
             tx.execute(
                 "INSERT INTO blob_store (key, data) VALUES (?1, ?2)",
-                params![format!("theorem-stardict:dict-1:{part}"), bytes],
+                params![format!("modu-stardict:dict-1:{part}"), bytes],
             )
             .unwrap();
         }
         tx.execute(
-            "INSERT INTO kv_store (key, value) VALUES ('zustand:theorem-rss', ?1)",
+            "INSERT INTO kv_store (key, value) VALUES ('zustand:modu-rss', ?1)",
             params![legacy_rss_kv()],
         )
         .unwrap();
@@ -275,7 +275,7 @@ fn startup_timing_large_library() {
         for cold in [true, false] {
             let dir = tmp.path().join(format!("{name}-{cold}"));
             copy_dir(&base, &dir);
-            let db = dir.join("theorem.db");
+            let db = dir.join("modu.db");
             eprintln!(
                 "{name} ({}):",
                 if cold {

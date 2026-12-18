@@ -476,10 +476,10 @@ export const useSettingsStore = create<SettingsStore>()(
                         ...defaultVaultSettings,
                         ...state.settings.vault,
                     };
-                    if (state.settings.vault.highlightsFileName === "theorem-highlights" || state.settings.vault.highlightsFileName === "theorem-highlights.md") {
+                    if (state.settings.vault.highlightsFileName === "modu-highlights" || state.settings.vault.highlightsFileName === "modu-highlights.md") {
                         state.settings.vault.highlightsFileName = "Books";
                     }
-                    if (state.settings.vault.vocabularyFileName === "theorem-vocabulary.md" || state.settings.vault.vocabularyFileName === "theorem-vocabulary") {
+                    if (state.settings.vault.vocabularyFileName === "modu-vocabulary.md" || state.settings.vault.vocabularyFileName === "modu-vocabulary") {
                         state.settings.vault.vocabularyFileName = "Vocabulary.md";
                     }
                     if (!state.settings.vault.exportPreset) {

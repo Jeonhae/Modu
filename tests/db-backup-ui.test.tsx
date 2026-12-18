@@ -47,7 +47,7 @@ import { readStartupDbHealth, type DbHealth } from "../src/core/lib/db-health";
 import { defaultBackupFileName } from "../src/core/lib/db-backup";
 
 const manifest = {
-    format: "theorem-backup",
+    format: "modu-backup",
     formatVersion: 1,
     appVersion: "1.6.0",
     createdAt: "2026-10-20T08:00:00Z",
@@ -69,7 +69,7 @@ const manifest = {
     totalBytes: 1000,
 };
 
-const snapshot = { name: "theorem-1760000000-v1.6.0.db", createdAt: 1760000000, appVersion: "1.6.0", size: 2048 };
+const snapshot = { name: "modu-1760000000-v1.6.0.db", createdAt: 1760000000, appVersion: "1.6.0", size: 2048 };
 
 type Handler = (args?: Record<string, unknown>) => unknown;
 let handlers: Record<string, Handler>;
@@ -106,7 +106,7 @@ beforeEach(() => {
     handlers = {
         db_list_snapshots: () => [snapshot],
         db_backup_inspect: () => manifest,
-        db_backup_create: () => ({ location: "/tmp/x.theorem-backup", manifest, size: 4096 }),
+        db_backup_create: () => ({ location: "/tmp/x.modu-backup", manifest, size: 4096 }),
         db_backup_restore: () => ({ manifest, filesRestored: 11, migrationError: null }),
         db_restore_snapshot: () => ({ manifest: null, filesRestored: 0, migrationError: null }),
         db_health_dismiss: () => undefined,
@@ -135,15 +135,16 @@ describe("Settings backup section", () => {
     });
 
     it("saves a backup where the user chose, with dictionaries only when asked", async () => {
-        h.save.mockResolvedValue("/home/me/theorem.theorem-backup");
+        h.save.mockResolvedValue("/home/me/library.modu-backup");
         render(<BackupSection />);
         await flush();
 
         await click(button("Create Backup File"));
         expect(h.save).toHaveBeenCalledTimes(1);
-        expect(h.save.mock.calls[0][0].defaultPath).toMatch(/^modu-\d{4}-\d{2}-\d{2}\.theorem-backup$/);
+        expect(h.save.mock.calls[0][0].defaultPath).toMatch(/^modu-\d{4}-\d{2}-\d{2}\.modu-backup$/);
+        expect(h.save.mock.calls[0][0].filters).toEqual([{ name: "Modu Backup", extensions: ["modu-backup"] }]);
         expect(calls("db_backup_create")).toEqual([
-            ["db_backup_create", { outputPath: "/home/me/theorem.theorem-backup", includeDictionaries: false }],
+            ["db_backup_create", { outputPath: "/home/me/library.modu-backup", includeDictionaries: false }],
         ]);
         expect(document.body.textContent).toContain("Backup Saved");
         expect(document.body.textContent).toContain("1 book is not on this device");
@@ -152,7 +153,7 @@ describe("Settings backup section", () => {
         await click(button("On"));
         await click(button("Create Backup File"));
         expect(calls("db_backup_create")[1][1]).toEqual({
-            outputPath: "/home/me/theorem.theorem-backup",
+            outputPath: "/home/me/library.modu-backup",
             includeDictionaries: true,
         });
     });
@@ -176,7 +177,7 @@ describe("Settings backup section", () => {
     });
 
     it("reports a failed backup", async () => {
-        h.save.mockResolvedValue("/x.theorem-backup");
+        h.save.mockResolvedValue("/x.modu-backup");
         handlers.db_backup_create = () => {
             throw "Cannot write backup: disk full";
         };
@@ -188,11 +189,11 @@ describe("Settings backup section", () => {
     });
 
     it("asks before restoring, then replaces the library with writes suspended and reloads", async () => {
-        h.open.mockResolvedValue("/home/me/old.theorem-backup");
+        h.open.mockResolvedValue("/home/me/old.modu-backup");
         let suspendedDuringRestore: boolean | null = null;
         handlers.db_backup_restore = (args) => {
             suspendedDuringRestore = isPersistenceSuspended();
-            expect(args).toEqual({ path: "/home/me/old.theorem-backup" });
+            expect(args).toEqual({ path: "/home/me/old.modu-backup" });
             return { manifest, filesRestored: 11, migrationError: null };
         };
         localStorage.setItem("theorem-unload:theorem-library", "{}");
@@ -201,12 +202,14 @@ describe("Settings backup section", () => {
         await flush();
 
         await click(button("Restore from Backup"));
-        expect(calls("db_backup_inspect")).toEqual([["db_backup_inspect", { path: "/home/me/old.theorem-backup" }]]);
+        expect(h.open.mock.calls[0][0].filters).toEqual([{ name: "Modu Backup", extensions: ["modu-backup"] }]);
+        expect(calls("db_backup_inspect")).toEqual([["db_backup_inspect", { path: "/home/me/old.modu-backup" }]]);
         expect(calls("db_backup_restore")).toHaveLength(0);
         const text = document.body.textContent ?? "";
         expect(text).toContain("12 books");
         expect(text).toContain("Modu 1.6.0");
         expect(text).toContain("replaces");
+        expect(text).toContain("modu.db.pre-restore");
 
         await click(button("Replace Library"));
         expect(calls("db_backup_restore")).toHaveLength(1);
@@ -218,7 +221,7 @@ describe("Settings backup section", () => {
     });
 
     it("cancelling the confirmation restores nothing", async () => {
-        h.open.mockResolvedValue("/home/me/old.theorem-backup");
+        h.open.mockResolvedValue("/home/me/old.modu-backup");
         render(<BackupSection />);
         await flush();
         await click(button("Restore from Backup"));
@@ -240,8 +243,23 @@ describe("Settings backup section", () => {
         expect(document.body.textContent).not.toContain("Replace Library");
     });
 
+    it("rejects an old .theorem-backup file before asking", async () => {
+        h.open.mockResolvedValue("/home/me/old.theorem-backup");
+        handlers.db_backup_inspect = (args) => {
+            expect(args).toEqual({ path: "/home/me/old.theorem-backup" });
+            throw "This is not a Modu backup file.";
+        };
+        render(<BackupSection />);
+        await flush();
+        await click(button("Restore from Backup"));
+        expect(calls("db_backup_inspect")).toEqual([["db_backup_inspect", { path: "/home/me/old.theorem-backup" }]]);
+        expect(document.body.textContent).toContain("Cannot Restore This File");
+        expect(document.body.textContent).toContain("not a Modu backup");
+        expect(document.body.textContent).not.toContain("Replace Library");
+    });
+
     it("a failed restore resumes persistence and keeps the app running", async () => {
-        h.open.mockResolvedValue("/b.theorem-backup");
+        h.open.mockResolvedValue("/b.modu-backup");
         handlers.db_backup_restore = () => {
             throw "The backup's database is damaged";
         };
@@ -260,6 +278,7 @@ describe("Settings backup section", () => {
         await flush();
         await click(button(/Restore the copy from/));
         expect(document.body.textContent).toContain("Restore Automatic Copy");
+        expect(document.body.textContent).toContain("modu.db.pre-restore");
         await click(button("Replace Library"));
         expect(calls("db_restore_snapshot")).toEqual([["db_restore_snapshot", { name: snapshot.name }]]);
         expect(h.reload).toHaveBeenCalledTimes(1);
@@ -299,16 +318,16 @@ describe("Settings backup section", () => {
     it("materializes an Android content URI before inspecting it", async () => {
         h.mobile = true;
         h.open.mockResolvedValue("content://downloads/42");
-        handlers.materialize_android_content_uri = () => "/data/import/restore.theorem-backup";
+        handlers.materialize_android_content_uri = () => "/data/import/restore.modu-backup";
         render(<BackupSection />);
         await flush();
         await click(button("Restore from Backup"));
         expect(h.open.mock.calls[0][0].filters).toBeUndefined();
         expect(calls("materialize_android_content_uri")[0][1]).toEqual({
             uri: "content://downloads/42",
-            fileName: "restore.theorem-backup",
+            fileName: "restore.modu-backup",
         });
-        expect(calls("db_backup_inspect")[0][1]).toEqual({ path: "/data/import/restore.theorem-backup" });
+        expect(calls("db_backup_inspect")[0][1]).toEqual({ path: "/data/import/restore.modu-backup" });
     });
 
     it("explains that backups need the app in a browser", async () => {
@@ -366,14 +385,14 @@ describe("startup recovery screen", () => {
     });
 
     it("restores from a backup file after confirming", async () => {
-        h.open.mockResolvedValue("/b.theorem-backup");
+        h.open.mockResolvedValue("/b.modu-backup");
         render(<DatabaseRecovery health={{ ...corrupt, snapshots: [] }} />);
         await flush();
         expect(document.body.textContent).not.toContain("Automatic copies");
         await click(button("Restore from Backup File"));
         expect(calls("db_backup_restore")).toHaveLength(0);
         await click(button("Replace Library"));
-        expect(calls("db_backup_restore")).toEqual([["db_backup_restore", { path: "/b.theorem-backup" }]]);
+        expect(calls("db_backup_restore")).toEqual([["db_backup_restore", { path: "/b.modu-backup" }]]);
         expect(h.reload).toHaveBeenCalledTimes(1);
     });
 
@@ -395,7 +414,7 @@ describe("startup recovery screen", () => {
 
 describe("helpers", () => {
     it("names backups by local date", () => {
-        expect(defaultBackupFileName(new Date(2026, 0, 5, 23, 30))).toBe("modu-2026-01-05.theorem-backup");
+        expect(defaultBackupFileName(new Date(2026, 0, 5, 23, 30))).toBe("modu-2026-01-05.modu-backup");
     });
 
     it("clearUnloadSnapshots removes only unload snapshots", () => {

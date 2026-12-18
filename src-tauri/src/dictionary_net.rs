@@ -107,7 +107,7 @@ pub(crate) async fn download_and_extract_stardict(
         let name = "English Wiktionary (MDX)".to_string();
         let lang = "en".to_string();
 
-        let manifest_key = format!("theorem-stardict:{id}:manifest");
+        let manifest_key = format!("modu-stardict:{id}:manifest");
         let manifest = serde_json::json!({
             "id": id,
             "name": name,
@@ -164,7 +164,7 @@ pub(crate) async fn download_and_extract_stardict(
         .saturating_add(dict.len() as u64)
         .saturating_add(syn.as_ref().map_or(0, |s| s.len() as u64));
 
-    let manifest_key = format!("theorem-stardict:{id}:manifest");
+    let manifest_key = format!("modu-stardict:{id}:manifest");
     let manifest = serde_json::json!({
         "id": id,
         "name": name,

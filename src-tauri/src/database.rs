@@ -49,7 +49,7 @@ type DbPool = Pool<SqliteConnectionManager>;
 
 static DB_POOL: OnceLock<DbPool> = OnceLock::new();
 
-const DB_FILE_NAME: &str = "theorem.db";
+const DB_FILE_NAME: &str = "modu.db";
 const MATERIALIZED_BOOK_CACHE_DIR: &str = "book-cache";
 
 fn app_data_dir_of(app: &AppHandle) -> Result<PathBuf, String> {
@@ -206,15 +206,15 @@ where
             }
         }
     } else {
-        connection.execute_batch("SAVEPOINT theorem_atomic_write;")?;
+        connection.execute_batch("SAVEPOINT modu_atomic_write;")?;
         match operation() {
             Ok(value) => {
-                connection.execute_batch("RELEASE SAVEPOINT theorem_atomic_write;")?;
+                connection.execute_batch("RELEASE SAVEPOINT modu_atomic_write;")?;
                 Ok(value)
             }
             Err(err) => {
                 let _ = connection.execute_batch(
-                    "ROLLBACK TO SAVEPOINT theorem_atomic_write; RELEASE SAVEPOINT theorem_atomic_write;",
+                    "ROLLBACK TO SAVEPOINT modu_atomic_write; RELEASE SAVEPOINT modu_atomic_write;",
                 );
                 Err(err)
             }
@@ -251,6 +251,16 @@ where
 mod tests {
     use super::*;
     use crate::database::test_support::*;
+
+    #[test]
+    fn database_file_name_uses_the_modu_name() {
+        assert_eq!(DB_FILE_NAME, "modu.db");
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            database_path_in(dir.path()).unwrap(),
+            dir.path().join("modu.db")
+        );
+    }
 
     /// Production connections enforce foreign keys: the bundled SQLite is
     /// built with SQLITE_DEFAULT_FOREIGN_KEYS=1 and nothing turns them off.
@@ -350,7 +360,7 @@ mod tests {
                     )?;
                 }
                 for i in 0..5_000 {
-                    let prefix = ["theorem-stardict:", "zustand:", "theorem-rss-", "reader:"][i % 4];
+                    let prefix = ["modu-stardict:", "zustand:", "modu-rss-", "reader:"][i % 4];
                     sqlite_set_kv_inner(c, &format!("{prefix}{i}"), "v")?;
                     sqlite_set_blob_inner(c, &format!("{prefix}{i}"), b"data")?;
                 }
@@ -372,10 +382,10 @@ mod tests {
                 .unwrap();
         };
         time("kv count by prefix", 200, &|c| {
-            sqlite_count_kv_by_prefix_inner(c, "theorem-stardict:").unwrap();
+            sqlite_count_kv_by_prefix_inner(c, "modu-stardict:").unwrap();
         });
         time("blob stats by prefix", 200, &|c| {
-            sqlite_get_blob_stats_inner(c, Some("theorem-stardict:".into())).unwrap();
+            sqlite_get_blob_stats_inner(c, Some("modu-stardict:".into())).unwrap();
         });
         time("books window first page (50)", 100, &|c| {
             sqlite_query_books_window_inner(c, 50, 0).unwrap();

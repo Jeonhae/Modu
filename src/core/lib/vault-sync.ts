@@ -636,12 +636,12 @@ export async function syncVaultMarkdownSnapshot({
     }
 
     const rawHighlightsFolder = settings.highlightsFileName?.trim();
-    const highlightsFolder = (rawHighlightsFolder && rawHighlightsFolder !== "theorem-highlights" && rawHighlightsFolder !== "theorem-highlights.md")
+    const highlightsFolder = (rawHighlightsFolder && rawHighlightsFolder !== "modu-highlights" && rawHighlightsFolder !== "modu-highlights.md")
         ? normalizeFolderName(removeMarkdownExtension(rawHighlightsFolder), DEFAULT_HIGHLIGHTS_FOLDER_NAME)
         : DEFAULT_HIGHLIGHTS_FOLDER_NAME;
 
     const rawVocabFile = settings.vocabularyFileName?.trim();
-    const vocabularyFileName = (rawVocabFile && rawVocabFile !== "theorem-vocabulary.md" && rawVocabFile !== "theorem-vocabulary")
+    const vocabularyFileName = (rawVocabFile && rawVocabFile !== "modu-vocabulary.md" && rawVocabFile !== "modu-vocabulary")
         ? normalizeMarkdownFileName(rawVocabFile, DEFAULT_VOCABULARY_FILE_NAME)
         : DEFAULT_VOCABULARY_FILE_NAME;
 
@@ -757,7 +757,7 @@ export async function syncVaultMarkdownSnapshot({
         await fs.mkdir(pagesDirectoryPath, { recursive: true });
 
         // Clean up legacy flat index if present
-        const legacyHighlightsIndexPath = joinPath(vaultPath, "theorem-highlights.md");
+        const legacyHighlightsIndexPath = joinPath(vaultPath, "modu-highlights.md");
         try { await fs.remove(legacyHighlightsIndexPath); } catch {}
 
         const BATCH_SIZE = 16;

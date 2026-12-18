@@ -282,7 +282,7 @@ pub fn spawn_startup_maintenance(app: &tauri::AppHandle) {
             if !report.vacuum_pending {
                 return;
             }
-            let db_path = dir.join("theorem.db");
+            let db_path = dir.join("modu.db");
             if !wait_until_quiet(
                 &db_path,
                 QUIET_FOR,

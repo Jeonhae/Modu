@@ -970,7 +970,7 @@ pub mod desktop {
     /// so no two different inputs hash the same bytes.
     pub fn cache_key(text: &str, voice: &str, speed: f32, lang: &str) -> String {
         let mut hasher = Sha256::new();
-        hasher.update(b"theorem-tts-cache");
+        hasher.update(b"modu-tts-cache");
         hasher.update(CACHE_FORMAT_VERSION.to_le_bytes());
         for field in [crate::tts_model::ASSETS_TAG, lang, voice, text] {
             hasher.update((field.len() as u64).to_le_bytes());
@@ -1397,7 +1397,7 @@ pub mod desktop {
         fn cache_trim_evicts_the_least_recently_used_entry() {
             use std::time::{Duration, SystemTime};
             let dir = std::env::temp_dir().join(format!(
-                "theorem-tts-cache-test-{}-{:?}",
+                "modu-tts-cache-test-{}-{:?}",
                 std::process::id(),
                 std::thread::current().id()
             ));
@@ -1451,7 +1451,7 @@ pub mod desktop {
 
         fn temp_cache_dir(tag: &str) -> PathBuf {
             let dir = std::env::temp_dir().join(format!(
-                "theorem-tts-{tag}-{}-{:?}",
+                "modu-tts-{tag}-{}-{:?}",
                 std::process::id(),
                 std::thread::current().id()
             ));
@@ -1638,7 +1638,7 @@ pub mod desktop {
         #[test]
         fn trim_cache_skips_protected_paths_under_concurrent_runs() {
             let dir =
-                std::env::temp_dir().join(format!("theorem-tts-trim-test-{}", std::process::id()));
+                std::env::temp_dir().join(format!("modu-tts-trim-test-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
 

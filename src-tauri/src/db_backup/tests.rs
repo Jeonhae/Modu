@@ -3,6 +3,17 @@ use std::io::{Seek, SeekFrom};
 
 const VERSION: &str = "1.6.0";
 
+#[test]
+fn modu_backup_and_database_names_are_stable() {
+    assert_eq!(BACKUP_FORMAT, "modu-backup");
+    assert_eq!(BACKUP_EXTENSION, "modu-backup");
+    assert_eq!(DB_FILE_NAME, "modu.db");
+    assert_eq!(SNAPSHOT_PREFIX, "modu-");
+    assert_eq!(SETTINGS_KV_KEY, "zustand:modu-settings");
+    assert_eq!(OPDS_KV_KEY, "zustand:modu-opds");
+    assert_eq!(SYNC_PROVISIONED_KV_KEY, "modu_sync_provisioned");
+}
+
 fn options(include_dictionaries: bool) -> BackupOptions {
     BackupOptions {
         include_dictionaries,
@@ -65,7 +76,7 @@ fn opds_json(password: &str) -> String {
 /// A device's app data dir with a library of `books` books.
 fn make_device(dir: &Path, books: usize, device_id: &str, secret: &str) -> PathBuf {
     fs::create_dir_all(dir.join("book-cache")).unwrap();
-    let db_path = dir.join("theorem.db");
+    let db_path = dir.join("modu.db");
     let conn = Connection::open(&db_path).unwrap();
     conn.execute_batch(SCHEMA).unwrap();
     for i in 0..books {
@@ -148,7 +159,7 @@ fn archive_entries(path: &Path) -> Vec<String> {
 }
 
 fn backup_of(device: &Path, out: &Path, include_dictionaries: bool) -> BackupManifest {
-    let conn = Connection::open(device.join("theorem.db")).unwrap();
+    let conn = Connection::open(device.join("modu.db")).unwrap();
     write_backup(
         &conn,
         device,
@@ -208,7 +219,7 @@ fn backup_then_restore_reproduces_rows_and_files_on_another_device() {
     fs::write(a.join("dictionaries/en/dict.idx"), b"idx").unwrap();
     let live_b = make_device(&b, 2, "bbb", "secret-b");
 
-    let out = tmp.path().join("out/backup.theorem-backup");
+    let out = tmp.path().join("out/backup.modu-backup");
     let manifest = backup_of(&a, &out, true);
     assert_eq!(&*manifest.format, BACKUP_FORMAT);
     assert_eq!(manifest.counts.books, 5);
@@ -234,7 +245,7 @@ fn backup_then_restore_reproduces_rows_and_files_on_another_device() {
     replace_live_database(&staged.db_path, &live_b, true, false).unwrap();
 
     let restored = Connection::open(&live_b).unwrap();
-    let original = Connection::open(a.join("theorem.db")).unwrap();
+    let original = Connection::open(a.join("modu.db")).unwrap();
     assert_eq!(titles(&restored), titles(&original));
     let cover: Vec<u8> = restored
         .query_row(
@@ -273,14 +284,14 @@ fn restore_preserves_annotation_json_with_ink_and_unknown_fields() {
     make_device(&a, 1, "aaa", "secret-a");
     let ink = r#"{"id":"aaa-book-0-a","bookId":"aaa-book-0","type":"note","location":"pdf:page:1","createdAt":"2026-12-15T00:00:00.000Z","updatedAt":"2026-12-15T00:00:00.200Z","baseUpdatedAt":"2026-12-15T00:00:00.000Z","ink":{"version":1,"kind":"page","color":"blue","widthLevel":2,"pageNumber":1,"points":[{"x":0.1,"y":0.2}]},"futureInkField":{"kept":true}}"#;
     {
-        let conn = Connection::open(a.join("theorem.db")).unwrap();
+        let conn = Connection::open(a.join("modu.db")).unwrap();
         conn.execute(
             "UPDATE book_annotations SET annotation_json = ?1 WHERE id = 'aaa-book-0-a'",
             params![ink],
         )
         .unwrap();
     }
-    let out = tmp.path().join("ink.theorem-backup");
+    let out = tmp.path().join("ink.modu-backup");
     let manifest = backup_of(&a, &out, false);
     assert_eq!(manifest.counts.annotations, 1);
 
@@ -307,7 +318,7 @@ fn restore_keeps_this_devices_identity_and_catalog_sign_ins() {
     let b = tmp.path().join("b");
     make_device(&a, 1, "aaa", "secret-a");
     let live_b = make_device(&b, 1, "bbb", "secret-b");
-    let out = tmp.path().join("x.theorem-backup");
+    let out = tmp.path().join("x.modu-backup");
     backup_of(&a, &out, false);
 
     let staged = stage_backup(&out, &b.join(STAGING_DIR), VERSION, &mut no_progress()).unwrap();
@@ -339,7 +350,7 @@ fn restore_into_a_database_held_open_by_other_connections() {
     let b = tmp.path().join("b");
     make_device(&a, 3, "aaa", "s");
     let live_b = make_device(&b, 1, "bbb", "s");
-    let out = tmp.path().join("x.theorem-backup");
+    let out = tmp.path().join("x.modu-backup");
     backup_of(&a, &out, false);
 
     // Stands in for the app's pool.
@@ -363,7 +374,7 @@ fn empty_library_round_trips() {
     let b = tmp.path().join("b");
     make_device(&a, 0, "aaa", "s");
     let live_b = make_device(&b, 2, "bbb", "s");
-    let out = tmp.path().join("x.theorem-backup");
+    let out = tmp.path().join("x.modu-backup");
     let manifest = backup_of(&a, &out, false);
     assert_eq!(manifest.counts.books, 0);
     assert_eq!(manifest.counts.book_files, 0);
@@ -381,7 +392,7 @@ fn missing_book_files_are_counted_not_fatal() {
     fs::remove_file(a.join("book-cache/aaa-book-1.book")).unwrap();
     // A stray file that belongs to no book is not backed up.
     fs::write(a.join("book-cache/orphan.book"), b"x").unwrap();
-    let out = tmp.path().join("x.theorem-backup");
+    let out = tmp.path().join("x.modu-backup");
     let manifest = backup_of(&a, &out, false);
     assert_eq!(manifest.counts.book_files, 2);
     assert_eq!(manifest.counts.missing_book_files, 1);
@@ -395,7 +406,7 @@ fn dictionaries_only_when_asked() {
     make_device(&a, 1, "aaa", "s");
     fs::create_dir_all(a.join("dictionaries/en")).unwrap();
     fs::write(a.join("dictionaries/en/dict.idx"), b"idx").unwrap();
-    let out = tmp.path().join("x.theorem-backup");
+    let out = tmp.path().join("x.modu-backup");
     let manifest = backup_of(&a, &out, false);
     assert!(!manifest.includes_dictionaries);
     assert_eq!(manifest.counts.dictionary_files, 0);
@@ -413,7 +424,7 @@ fn backup_excludes_device_identity() {
     make_device(&a, 2, "aaa", "TOP-SECRET-TICKET");
     {
         // An older settings row, since replaced, still sits in a free page.
-        let conn = Connection::open(a.join("theorem.db")).unwrap();
+        let conn = Connection::open(a.join("modu.db")).unwrap();
         conn.execute_batch("PRAGMA secure_delete = OFF;").unwrap();
         conn.execute(
             "INSERT INTO kv_store (key, value) VALUES ('old', ?1)",
@@ -423,7 +434,7 @@ fn backup_excludes_device_identity() {
         conn.execute("DELETE FROM kv_store WHERE key = 'old'", [])
             .unwrap();
     }
-    let out = tmp.path().join("x.theorem-backup");
+    let out = tmp.path().join("x.modu-backup");
     backup_of(&a, &out, true);
 
     let entries = archive_entries(&out);
@@ -455,7 +466,7 @@ fn backup_excludes_device_identity() {
     assert_eq!(kv(&conn, SYNC_PROVISIONED_KV_KEY), None);
 
     // The live database itself is untouched.
-    let live = Connection::open(a.join("theorem.db")).unwrap();
+    let live = Connection::open(a.join("modu.db")).unwrap();
     assert!(kv(&live, SETTINGS_KV_KEY)
         .unwrap()
         .contains("TOP-SECRET-TICKET"));
@@ -500,18 +511,18 @@ fn assert_rejected(path: &Path, staging: &Path, needle: &str) {
 fn rejects_files_that_are_not_backups() {
     let tmp = tempfile::tempdir().unwrap();
     let staging = tmp.path().join("staging");
-    let junk = tmp.path().join("junk.theorem-backup");
+    let junk = tmp.path().join("junk.modu-backup");
     fs::write(&junk, b"definitely not a zip").unwrap();
     assert_rejected(&junk, &staging, "not a modu backup");
 
-    let empty = tmp.path().join("empty.theorem-backup");
+    let empty = tmp.path().join("empty.modu-backup");
     fs::write(&empty, b"").unwrap();
     assert_rejected(&empty, &staging, "not a modu backup");
 
-    let no_manifest = tmp.path().join("nomanifest.theorem-backup");
+    let no_manifest = tmp.path().join("nomanifest.modu-backup");
     let mut writer = zip::ZipWriter::new(File::create(&no_manifest).unwrap());
     writer
-        .start_file("theorem.db", zip::write::SimpleFileOptions::default())
+        .start_file("modu.db", zip::write::SimpleFileOptions::default())
         .unwrap();
     writer.write_all(b"x").unwrap();
     writer.finish().unwrap();
@@ -520,11 +531,98 @@ fn rejects_files_that_are_not_backups() {
 }
 
 #[test]
+fn rejects_old_theorem_backup_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = tmp.path().join("a");
+    make_device(&a, 1, "aaa", "s");
+    let good = tmp.path().join("good.modu-backup");
+    backup_of(&a, &good, false);
+    let staging = tmp.path().join("staging");
+
+    // Old extension is rejected even when the archive contents are valid.
+    let old_extension = tmp.path().join("old.theorem-backup");
+    fs::copy(&good, &old_extension).unwrap();
+    assert_rejected(&old_extension, &staging, "not a modu backup");
+    assert!(inspect_backup(&old_extension, VERSION).is_err());
+
+    // A genuine old-format archive is rejected too, even with the new extension.
+    let old_format = tmp.path().join("old-format.modu-backup");
+    rewrite_archive(&good, &old_format, |name, data| {
+        if name == MANIFEST_ENTRY {
+            let mut m: serde_json::Value = serde_json::from_slice(&data).unwrap();
+            m["format"] = "theorem-backup".into();
+            Some((name.to_string(), serde_json::to_vec(&m).unwrap()))
+        } else {
+            Some((name.to_string(), data))
+        }
+    });
+    assert_rejected(&old_format, &staging, "not a modu backup");
+    assert!(inspect_backup(&old_format, VERSION).is_err());
+}
+
+#[test]
+fn normalizes_backup_paths_to_modu_extension() {
+    assert_eq!(
+        normalize_backup_path(Path::new("/tmp/library")),
+        PathBuf::from("/tmp/library.modu-backup")
+    );
+    assert_eq!(
+        normalize_backup_path(Path::new("/tmp/library.zip")),
+        PathBuf::from("/tmp/library.zip.modu-backup")
+    );
+    assert_eq!(
+        normalize_backup_path(Path::new("/tmp/library.MODU-BACKUP")),
+        PathBuf::from("/tmp/library.MODU-BACKUP")
+    );
+    assert_eq!(
+        normalize_backup_path(Path::new("/tmp/library.Modu-Backup")),
+        PathBuf::from("/tmp/library.Modu-Backup")
+    );
+    assert_eq!(
+        normalize_backup_path(Path::new("/tmp/library.modu-backup")),
+        PathBuf::from("/tmp/library.modu-backup")
+    );
+}
+
+#[test]
+fn accepts_uppercase_modu_backup_extension_and_rejects_missing_or_other_extensions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = tmp.path().join("a");
+    make_device(&a, 1, "aaa", "s");
+    let good = tmp.path().join("library.MODU-BACKUP");
+    let manifest = backup_of(&a, &good, false);
+    assert_eq!(&*manifest.format, BACKUP_FORMAT);
+    assert!(inspect_backup(&good, VERSION).is_ok());
+    let staged = stage_backup(
+        &good,
+        &tmp.path().join("staging"),
+        VERSION,
+        &mut no_progress(),
+    )
+    .unwrap();
+    assert_eq!(staged.manifest, manifest);
+
+    let reject_staging = tmp.path().join("reject-staging");
+    for (label, name) in [
+        ("extensionless", "library"),
+        ("other extension", "library.zip"),
+    ] {
+        let path = tmp.path().join(name);
+        fs::copy(&good, &path).unwrap();
+        assert_rejected(&path, &reject_staging, "not a modu backup");
+        assert!(
+            inspect_backup(&path, VERSION).is_err(),
+            "{label} backup path must be rejected"
+        );
+    }
+}
+
+#[test]
 fn rejects_corrupt_or_foreign_manifests() {
     let tmp = tempfile::tempdir().unwrap();
     let a = tmp.path().join("a");
     make_device(&a, 2, "aaa", "s");
-    let good = tmp.path().join("good.theorem-backup");
+    let good = tmp.path().join("good.modu-backup");
     backup_of(&a, &good, false);
     assert!(inspect_backup(&good, VERSION).is_ok());
     let staging = tmp.path().join("staging");
@@ -594,7 +692,7 @@ fn rejects_corrupt_or_foreign_manifests() {
         ),
     ];
     for (label, edit, needle) in cases {
-        let bad = tmp.path().join(format!("{label}.theorem-backup"));
+        let bad = tmp.path().join(format!("{label}.modu-backup"));
         rewrite_archive(&good, &bad, |name, data| {
             if name == MANIFEST_ENTRY {
                 let value: serde_json::Value = serde_json::from_slice(&data).unwrap();
@@ -607,7 +705,7 @@ fn rejects_corrupt_or_foreign_manifests() {
     }
 
     // Older backups restore.
-    let older = tmp.path().join("older.theorem-backup");
+    let older = tmp.path().join("older.modu-backup");
     rewrite_archive(&good, &older, |name, data| {
         if name == MANIFEST_ENTRY {
             let mut m: serde_json::Value = serde_json::from_slice(&data).unwrap();
@@ -625,11 +723,11 @@ fn rejects_a_damaged_database_inside_the_backup() {
     let tmp = tempfile::tempdir().unwrap();
     let a = tmp.path().join("a");
     make_device(&a, 40, "aaa", "s");
-    let good = tmp.path().join("good.theorem-backup");
+    let good = tmp.path().join("good.modu-backup");
     backup_of(&a, &good, false);
     let staging = tmp.path().join("staging");
 
-    let damaged = tmp.path().join("damaged.theorem-backup");
+    let damaged = tmp.path().join("damaged.modu-backup");
     rewrite_archive(&good, &damaged, |name, mut data| {
         if name == DB_ENTRY {
             for offset in (4096..data.len()).step_by(4096) {
@@ -642,7 +740,7 @@ fn rejects_a_damaged_database_inside_the_backup() {
     });
     assert_rejected(&damaged, &staging, "damaged");
 
-    let truncated_db = tmp.path().join("truncated.theorem-backup");
+    let truncated_db = tmp.path().join("truncated.modu-backup");
     rewrite_archive(&good, &truncated_db, |name, data| {
         if name == DB_ENTRY {
             Some((name.to_string(), data[..100].to_vec()))
@@ -652,13 +750,13 @@ fn rejects_a_damaged_database_inside_the_backup() {
     });
     assert!(stage_backup(&truncated_db, &staging, VERSION, &mut no_progress()).is_err());
 
-    let no_db = tmp.path().join("nodb.theorem-backup");
+    let no_db = tmp.path().join("nodb.modu-backup");
     rewrite_archive(&good, &no_db, |name, data| {
         (name != DB_ENTRY).then(|| (name.to_string(), data))
     });
     assert_rejected(&no_db, &staging, "no library database");
 
-    let foreign_db = tmp.path().join("foreign.theorem-backup");
+    let foreign_db = tmp.path().join("foreign.modu-backup");
     let other = tmp.path().join("other.db");
     {
         let conn = Connection::open(&other).unwrap();
@@ -681,10 +779,10 @@ fn rejects_a_truncated_archive() {
     let tmp = tempfile::tempdir().unwrap();
     let a = tmp.path().join("a");
     make_device(&a, 3, "aaa", "s");
-    let good = tmp.path().join("good.theorem-backup");
+    let good = tmp.path().join("good.modu-backup");
     backup_of(&a, &good, false);
     let bytes = fs::read(&good).unwrap();
-    let cut = tmp.path().join("cut.theorem-backup");
+    let cut = tmp.path().join("cut.modu-backup");
     fs::write(&cut, &bytes[..bytes.len() / 2]).unwrap();
     assert!(stage_backup(
         &cut,
@@ -700,9 +798,9 @@ fn ignores_entries_outside_the_restorable_folders() {
     let tmp = tempfile::tempdir().unwrap();
     let a = tmp.path().join("a");
     make_device(&a, 1, "aaa", "s");
-    let good = tmp.path().join("good.theorem-backup");
+    let good = tmp.path().join("good.modu-backup");
     backup_of(&a, &good, false);
-    let evil = tmp.path().join("evil.theorem-backup");
+    let evil = tmp.path().join("evil.modu-backup");
     rewrite_archive(&good, &evil, |name, data| Some((name.to_string(), data)));
     // Append hostile entries.
     {
@@ -767,7 +865,7 @@ fn restorable_entry_paths() {
         "audiobooks/a\\..\\x",
         "audiobooks/C:/x",
         "/etc/passwd",
-        "theorem.db-wal",
+        "modu.db-wal",
         "iroh-docs/docs.redb",
         "models/x",
     ] {
@@ -829,15 +927,16 @@ fn snapshots_rotate_keeping_the_newest_two() {
 fn snapshot_names_are_validated() {
     let tmp = tempfile::tempdir().unwrap();
     for bad in [
-        "../theorem.db",
-        "theorem.db",
-        "theorem-x-v1.db",
-        "theorem-1-v1/../x.db",
+        "../modu.db",
+        "modu.db",
+        "modu-x-v1.db",
+        "modu-1-v1/../x.db",
+        "theorem-1-v1.6.0.db",
     ] {
         assert!(snapshot_path(tmp.path(), bad).is_err(), "{bad} accepted");
     }
     assert!(
-        snapshot_path(tmp.path(), "theorem-5-v1.6.0.db").is_err(),
+        snapshot_path(tmp.path(), "modu-5-v1.6.0.db").is_err(),
         "missing file"
     );
 }
@@ -866,17 +965,19 @@ fn deleting_a_snapshot_preserves_the_live_database_and_other_copies() {
 fn deleting_snapshots_rejects_paths_directories_and_partial_files() {
     let tmp = tempfile::tempdir().unwrap();
     fs::create_dir_all(snapshot_dir(tmp.path())).unwrap();
-    let live = tmp.path().join("theorem.db");
+    let live = tmp.path().join("modu.db");
     fs::write(&live, b"keep live data").unwrap();
-    let directory = snapshot_dir(tmp.path()).join("theorem-1-v1.6.0.db");
+    let directory = snapshot_dir(tmp.path()).join("modu-1-v1.6.0.db");
     fs::create_dir(&directory).unwrap();
     for name in [
         "",
-        "theorem.db",
+        "modu.db",
+        "../modu.db",
+        "/modu-1-v1.db",
+        "modu-1-v1/../../modu.db",
         "../theorem.db",
-        "/theorem-1-v1.db",
-        "theorem-1-v1/../../theorem.db",
-        "theorem-1-v1.db.partial",
+        "modu-1-v1.db.partial",
+        "modu-1-v1.6.0.db",
         "theorem-1-v1.6.0.db",
     ] {
         assert_eq!(
@@ -894,9 +995,9 @@ fn deleting_snapshots_rejects_paths_directories_and_partial_files() {
 fn deleting_snapshots_rejects_symlinks() {
     let tmp = tempfile::tempdir().unwrap();
     fs::create_dir_all(snapshot_dir(tmp.path())).unwrap();
-    let outside = tmp.path().join("theorem.db");
+    let outside = tmp.path().join("modu.db");
     fs::write(&outside, b"keep").unwrap();
-    let name = "theorem-1-v1.6.0.db";
+    let name = "modu-1-v1.6.0.db";
     std::os::unix::fs::symlink(&outside, snapshot_dir(tmp.path()).join(name)).unwrap();
     assert_eq!(
         delete_snapshot(tmp.path(), name).unwrap_err().kind(),
@@ -1057,7 +1158,7 @@ fn a_corrupt_database_on_a_same_version_start_defers_nothing() {
 #[test]
 fn guard_on_a_fresh_install_just_migrates() {
     let tmp = tempfile::tempdir().unwrap();
-    let db = tmp.path().join("theorem.db");
+    let db = tmp.path().join("modu.db");
     let mut migrated = false;
     let health = startup_guard_at(&db, tmp.path(), VERSION, 1, || {
         migrated = true;
@@ -1203,7 +1304,7 @@ fn reading_rhythm_and_pending_chunks_survive_repeated_backup_restore() {
     )
     .unwrap();
     drop(conn);
-    let out = tmp.path().join("reading.theorem-backup");
+    let out = tmp.path().join("reading.modu-backup");
     backup_of(&a, &out, false);
     let b = tmp.path().join("b");
     let live_b = make_device(&b, 0, "b", "");

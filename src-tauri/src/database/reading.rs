@@ -23,7 +23,7 @@ pub fn check_goal_reminder_inner(
         rusqlite::Error::InvalidParameterName(msg.to_string())
     }
 
-    let json_str = match sqlite_get_kv_inner(connection, "zustand:theorem-settings")? {
+    let json_str = match sqlite_get_kv_inner(connection, "zustand:modu-settings")? {
         Some(s) => s,
         None => return Ok(None),
     };

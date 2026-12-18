@@ -11,12 +11,12 @@ import {
 import type { DbSnapshotInfo } from "./db-health";
 
 /**
- * Frontend side of `src-tauri/src/db_backup.rs`: `.theorem-backup` archives,
+ * Frontend side of `src-tauri/src/db_backup.rs`: `.modu-backup` archives,
  * restore, and the automatic database snapshots. All file work happens in
  * Rust; nothing here holds a book or the database in memory.
  */
 
-export const BACKUP_EXTENSION = "theorem-backup";
+export const BACKUP_EXTENSION = "modu-backup";
 export const BACKUP_PROGRESS_EVENT = "db-backup-progress";
 
 export interface BackupCounts {
@@ -74,7 +74,7 @@ export function defaultBackupFileName(date = new Date()): string {
 
 /**
  * Write a backup. Desktop asks where to save it; Android streams it into
- * Downloads/Theorem. Returns `null` when the user cancels the save dialog.
+ * Downloads/Modu. Returns `null` when the user cancels the save dialog.
  */
 export async function createBackup(options: { includeDictionaries: boolean }): Promise<BackupResult | null> {
     let outputPath: string | null = null;
@@ -100,7 +100,7 @@ export async function pickBackupFile(): Promise<string | null> {
     const picked = await showOpenFileDialog({
         title: "Restore from Backup",
         multiple: false,
-        // Android's picker filters by MIME type and knows no .theorem-backup.
+        // Android's picker filters by MIME type and knows no .modu-backup.
         filters: mobile ? undefined : [{ name: "Modu Backup", extensions: [BACKUP_EXTENSION] }],
     });
     const path = Array.isArray(picked) ? picked[0] : picked;
@@ -129,7 +129,7 @@ export function deleteSnapshot(name: string): Promise<void> {
 /**
  * Replace the library, then reload so every store hydrates from the restored
  * database. Pending writes go to the old database first (it is kept as
- * `theorem.db.pre-restore`); after that nothing in memory may be written.
+ * `modu.db.pre-restore`); after that nothing in memory may be written.
  */
 async function replaceDatabase(run: () => Promise<RestoreResult>): Promise<RestoreResult> {
     await flushAllPersistence();
