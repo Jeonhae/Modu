@@ -156,6 +156,7 @@ const BookReaderPage = memo(function BookReaderPage() {
     const readerRef = useRef<ReaderViewportHandle>(null);
     const pdfReaderRef = useRef<PDFJsEngineRef>(null);
     const loadedBookIdRef = useRef<string | null>(null);
+    const coverExtractionInFlightRef = useRef(new Map<string, Promise<void>>());
     const toolbarContainerRef = useRef<HTMLDivElement>(null);
     const toolbarHeight = useToolbarHeight(toolbarContainerRef, {
         defaultHeight: 56,
@@ -583,75 +584,92 @@ const BookReaderPage = memo(function BookReaderPage() {
         preloadedSource?: Blob | Uint8Array,
     ) => {
         if (!bookId) return;
-        const book = getBook(bookId);
-        if (!book) return;
+        // The PDF engine reports onLoad twice (quick first page, then metadata);
+        // both calls must share one extraction per book rather than racing on
+        // getBookData's pending ArrayBuffer and transferring a detached buffer.
+        const inFlight = coverExtractionInFlightRef.current.get(bookId);
+        if (inFlight) return inFlight;
 
-        // Native comic import already extracted the cover on disk. A fallback
-        // cover must not trigger a second, whole-archive read in the reader.
-        if (isTauri() && book.format === 'cbz' && book.coverExtractionDone) return;
-        const hasRealCover = !!book.coverPath && !isFallbackCover(book.coverPath);
-        if (hasRealCover && book.coverExtractionDone) {
-            return;
-        }
+        const run = (async () => {
+            const book = getBook(bookId);
+            if (!book) return;
 
-        let loadedByteLength: number | undefined;
-        try {
-            let data: ArrayBuffer | undefined;
-            if (preloadedSource instanceof Blob) {
-                data = await preloadedSource.arrayBuffer().catch(() => undefined);
-            } else if (preloadedSource instanceof Uint8Array) {
-                const buffer = preloadedSource.buffer as ArrayBuffer;
-                data = buffer.slice(
-                    preloadedSource.byteOffset,
-                    preloadedSource.byteOffset + preloadedSource.byteLength,
-                );
-            } else {
-                const storagePath = book.storagePath || book.filePath;
-                data = (await getBookData(book.id, storagePath)) ?? undefined;
-            }
-            if (!data) {
+            // Native comic import already extracted the cover on disk. A fallback
+            // cover must not trigger a second, whole-archive read in the reader.
+            if (isTauri() && book.format === 'cbz' && book.coverExtractionDone) return;
+            const hasRealCover = !!book.coverPath && !isFallbackCover(book.coverPath);
+            if (hasRealCover && book.coverExtractionDone) {
                 return;
             }
-            loadedByteLength = data.byteLength;
 
-            const filename = ensureFilenameForFormat(
-                extractFilenameFromPath(book.filePath),
-                book.format,
-            );
+            let loadedByteLength: number | undefined;
+            try {
+                let data: ArrayBuffer | undefined;
+                if (preloadedSource instanceof Blob) {
+                    data = await preloadedSource.arrayBuffer().catch(() => undefined);
+                } else if (preloadedSource instanceof Uint8Array) {
+                    const buffer = preloadedSource.buffer as ArrayBuffer;
+                    data = buffer.slice(
+                        preloadedSource.byteOffset,
+                        preloadedSource.byteOffset + preloadedSource.byteLength,
+                    );
+                } else {
+                    const storagePath = book.storagePath || book.filePath;
+                    data = (await getBookData(book.id, storagePath)) ?? undefined;
+                }
+                if (!data) {
+                    return;
+                }
+                loadedByteLength = data.byteLength;
 
-            const metadata = await extractMetadata(data, book.format, filename, book.id, {
-                allowFallbackCover: !hasRealCover,
-                metadataTimeoutMs: 12000,
-                coverTimeoutMs: 8000,
-            });
-
-            const updates: Partial<Book> = {};
-            if (metadata.coverDataUrl) {
-                updates.coverPath = metadata.coverDataUrl;
-            } else if (!book.coverPath) {
-                const { buildFallbackCoverSvg } = await import('../../core/lib/cover-extractor');
-                const fallbackSvg = buildFallbackCoverSvg(
-                    metadata.title || book.title,
-                    metadata.author || book.author || 'Unknown Author',
+                const filename = ensureFilenameForFormat(
+                    extractFilenameFromPath(book.filePath),
+                    book.format,
                 );
-                const blob = new Blob([fallbackSvg], { type: 'image/svg+xml' });
-                const dataUrl = await saveCoverImage(book.id, blob);
-                updates.coverPath = dataUrl;
-            }
 
-            if (shouldUseExtractedTitle(book.title, metadata.title, book.filePath)) {
-                updates.title = metadata.title;
-            }
-            if (shouldUseExtractedAuthor(book.author, metadata.author)) {
-                updates.author = metadata.author;
-            }
-            updates.coverExtractionDone = true;
+                const metadata = await extractMetadata(data, book.format, filename, book.id, {
+                    allowFallbackCover: !hasRealCover,
+                    metadataTimeoutMs: 12000,
+                    coverTimeoutMs: 8000,
+                });
 
-            if (Object.keys(updates).length > 0) {
-                updateBook(book.id, updates);
+                const updates: Partial<Book> = {};
+                if (metadata.coverDataUrl) {
+                    updates.coverPath = metadata.coverDataUrl;
+                } else if (!book.coverPath) {
+                    const { buildFallbackCoverSvg } = await import('../../core/lib/cover-extractor');
+                    const fallbackSvg = buildFallbackCoverSvg(
+                        metadata.title || book.title,
+                        metadata.author || book.author || 'Unknown Author',
+                    );
+                    const blob = new Blob([fallbackSvg], { type: 'image/svg+xml' });
+                    const dataUrl = await saveCoverImage(book.id, blob);
+                    updates.coverPath = dataUrl;
+                }
+
+                if (shouldUseExtractedTitle(book.title, metadata.title, book.filePath)) {
+                    updates.title = metadata.title;
+                }
+                if (shouldUseExtractedAuthor(book.author, metadata.author)) {
+                    updates.author = metadata.author;
+                }
+                updates.coverExtractionDone = true;
+
+                if (Object.keys(updates).length > 0) {
+                    updateBook(book.id, updates);
+                }
+            } catch (error) {
+                void logWarn(`[${book.format.toUpperCase()}] cover extraction failed format=${book.format} size=${loadedByteLength ?? "unknown"} error=${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`);
             }
-        } catch (error) {
-            void logWarn(`[${book.format.toUpperCase()}] cover extraction failed format=${book.format} size=${loadedByteLength ?? "unknown"} error=${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`);
+        })();
+
+        coverExtractionInFlightRef.current.set(bookId, run);
+        try {
+            await run;
+        } finally {
+            if (coverExtractionInFlightRef.current.get(bookId) === run) {
+                coverExtractionInFlightRef.current.delete(bookId);
+            }
         }
     }, [getBook, updateBook]);
 
