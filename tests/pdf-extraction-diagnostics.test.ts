@@ -49,4 +49,55 @@ describe("PDF extraction diagnostics", () => {
         expect(entry).toContain("size=64");
         expect(entry).toContain("error=plain failure");
     });
+
+    it("logs the original size after PDF.js transfers the input buffer away", async () => {
+        const input = new ArrayBuffer(96);
+        mocks.getDocument.mockImplementationOnce((options: { data: Uint8Array }) => {
+            structuredClone(options.data.buffer, { transfer: [options.data.buffer] });
+            return { promise: Promise.reject(new Error("bad structure")) };
+        });
+
+        const result = await extractMetadata(input, "pdf", "broken.pdf", undefined, {
+            allowFallbackCover: false,
+        });
+
+        expect(result.title).toBe("broken");
+        expect(input.byteLength).toBe(0);
+        expect(mocks.logWarn).toHaveBeenCalledTimes(1);
+        const entry = mocks.logWarn.mock.calls[0][0] as string;
+        expect(entry).toMatch(/^\[PDF\] extraction failed /);
+        expect(entry).toContain("size=96");
+        expect(entry).toContain("error=Error: bad structure");
+    });
+
+    it("logs PDF cover failure with the original size and cleans up page and document", async () => {
+        const pageCleanup = vi.fn();
+        const pdfCleanup = vi.fn();
+        const page = {
+            cleanup: pageCleanup,
+            getViewport: () => {
+                throw new Error("render failed");
+            },
+        };
+        const pdf = {
+            getMetadata: vi.fn(async () => ({ info: { Title: "Recovered", Author: "Smoke Author" } })),
+            getPage: vi.fn(async () => page),
+            cleanup: pdfCleanup,
+        };
+        mocks.getDocument.mockReturnValue({ promise: Promise.resolve(pdf) });
+
+        const result = await extractMetadata(new ArrayBuffer(256), "pdf", "fallback.pdf", undefined, {
+            allowFallbackCover: false,
+        });
+
+        expect(result.title).toBe("Recovered");
+        expect(result.author).toBe("Smoke Author");
+        expect(mocks.logWarn).toHaveBeenCalledTimes(1);
+        const entry = mocks.logWarn.mock.calls[0][0] as string;
+        expect(entry).toMatch(/^\[PDF\] cover extraction failed /);
+        expect(entry).toContain("size=256");
+        expect(entry).toContain("error=Error: render failed");
+        expect(pageCleanup).toHaveBeenCalledTimes(1);
+        expect(pdfCleanup).toHaveBeenCalledTimes(1);
+    });
 });

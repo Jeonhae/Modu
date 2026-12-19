@@ -488,6 +488,7 @@ export async function extractMetadata(
     };
 
     if (format === 'pdf') {
+        const pdfByteLength = data.byteLength;
         try {
             const pdfjsLib = await getConfiguredPdfJs();
 
@@ -518,8 +519,10 @@ export async function extractMetadata(
             result.title = stripBookExtension(result.title);
             result.author = (metaInfo?.Author as string) || '';
 
+            let coverPage: { cleanup: () => void } | null = null;
             try {
                 const page = await withTimeout(pdf.getPage(1), coverTimeoutMs, 'opening PDF page for cover');
+                coverPage = page;
                 const viewport = page.getViewport({ scale: isMobile() ? 0.3 : 0.5 });
                 const canvas = document.createElement('canvas');
                 const ctx = canvas.getContext('2d');
@@ -557,9 +560,10 @@ export async function extractMetadata(
                         result.coverDataUrl = await blobToDataUrl(downsampled);
                     }
                 }
-
-                page.cleanup();
             } catch (coverError) {
+                void logWarn(`[PDF] cover extraction failed size=${pdfByteLength} error=${coverError instanceof Error ? `${coverError.name}: ${coverError.message}` : String(coverError)}`);
+            } finally {
+                coverPage?.cleanup();
             }
 
             pdf.cleanup();
@@ -568,7 +572,7 @@ export async function extractMetadata(
             }
             return result;
         } catch (pdfError) {
-            void logWarn(`[PDF] extraction failed size=${data.byteLength} error=${pdfError instanceof Error ? `${pdfError.name}: ${pdfError.message}` : String(pdfError)}`);
+            void logWarn(`[PDF] extraction failed size=${pdfByteLength} error=${pdfError instanceof Error ? `${pdfError.name}: ${pdfError.message}` : String(pdfError)}`);
             result.title = filename.replace(/\.[^/.]+$/, '');
             if (allowFallbackCover) {
                 result.coverDataUrl = await createAndPersistFallbackCover(result.title, result.author || 'Unknown Author', bookId);
