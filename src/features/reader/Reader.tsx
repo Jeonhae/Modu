@@ -49,6 +49,7 @@ import { BookInfoPopover } from "./components/BookInfoPopover";
 import { ReaderNavbar } from "./components/progress/ReaderNavbar";
 import { ReaderViewport } from "./components/ReaderViewport";
 import { resolvePdfDisplayTitle } from "./engines/pdf-display-title";
+import { isMissingPdfBookError } from "./engines/pdf/pdf-load-failure";
 import { HighlightColorPicker } from "./components/highlights/HighlightColorPicker";
 import { NoteEditor } from "./components/highlights/NoteEditor";
 const PDFReader = lazy(() => import("./components/PDFReader"));
@@ -664,11 +665,7 @@ const BookReaderPage = memo(function BookReaderPage() {
 
     const handlePdfError = useCallback((err: Error) => {
         const book = currentBookId ? getBook(currentBookId) : null;
-        const kind = (err as { kind?: unknown })?.kind;
-        const isMissing = kind === 'not_found'
-            || err.name === 'MissingPDFException'
-            || err.message.toLowerCase().includes('not found')
-            || err.message.toLowerCase().includes('no such file');
+        const isMissing = isMissingPdfBookError(err);
         if (book?.syncedWithoutFile && isMissing) {
             setLoadError('This book was synced from another device, but its file could not be downloaded. Try pairing with the source device or reopening later.');
             loadedBookIdRef.current = null;

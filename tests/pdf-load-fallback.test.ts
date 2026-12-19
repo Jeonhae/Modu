@@ -110,4 +110,11 @@ describe("stage aggregation and synced-book compatibility", () => {
         expect(isMissingPdfBookError(new PdfLoadError("engine_failure", "not found no such file"))).toBe(false);
         expect(isMissingPdfBookError(new PdfLoadError("empty", "not found"))).toBe(false);
     });
+
+    it("uses reason rather than wording for synced-book missing errors", () => {
+        const missing = new PdfLoadError("missing_or_unreadable", "generic failure text");
+        const engine = new PdfLoadError("engine_failure", "not found no such file MissingPDFException");
+        expect(isMissingPdfBookError(missing)).toBe(true);
+        expect(isMissingPdfBookError(engine)).toBe(false);
+    });
 });
