@@ -14,6 +14,7 @@ import {
     isPlaceholderMetadataTitle,
 } from "../../core/lib/cover-extractor";
 import { extractFilenameFromPath, ensureFilenameForFormat } from "../../core/lib/import";
+import { logWarn } from "../../core/lib/debug";
 import { isTauri, isTauriDesktop, isTauriMobile, useAndroidBackButton } from "../../core/lib/env";
 import { sqliteShrinkMemory } from "../../core/lib/sqlite-storage";
 import { registerPrePersistFlush } from "../../core/lib/persist-storage";
@@ -593,6 +594,7 @@ const BookReaderPage = memo(function BookReaderPage() {
             return;
         }
 
+        let loadedByteLength: number | undefined;
         try {
             let data: ArrayBuffer | undefined;
             if (preloadedSource instanceof Blob) {
@@ -610,6 +612,7 @@ const BookReaderPage = memo(function BookReaderPage() {
             if (!data) {
                 return;
             }
+            loadedByteLength = data.byteLength;
 
             const filename = ensureFilenameForFormat(
                 extractFilenameFromPath(book.filePath),
@@ -648,6 +651,7 @@ const BookReaderPage = memo(function BookReaderPage() {
                 updateBook(book.id, updates);
             }
         } catch (error) {
+            void logWarn(`[${book.format.toUpperCase()}] cover extraction failed format=${book.format} size=${loadedByteLength ?? "unknown"} error=${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`);
         }
     }, [getBook, updateBook]);
 

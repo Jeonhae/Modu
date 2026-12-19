@@ -1206,7 +1206,11 @@ export const PDFJsEngine = memo(forwardRef<PDFJsEngineRef, PDFJsEngineProps>(
                                 };
                                 setCachedPdfDocumentInfo(infoCacheKey, finalInfo);
                                 callbacksRef.current.onLoad?.(finalInfo);
-                            } catch (metadataError) {  }
+                            } catch (metadataError) {
+                                if (!cancelled) {
+                                    void logWarn(`[PDF] metadata extraction failed size=${dataByteLength ?? "unknown"} error=${formatPdfError(metadataError)}`);
+                                }
+                            }
                         })();
                     } else if (!cancelled) {
                         const cached = getCachedPdfDocumentInfo(infoCacheKey, totalPageCount);

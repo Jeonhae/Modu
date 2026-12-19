@@ -2,6 +2,7 @@
 import type { BookFormat } from '../types';
 import { saveCoverImage, downsampleCoverImage } from './storage';
 import { getConfiguredPdfJs, getSharedPdfJsWorker, PDFJS_ASSET_OPTIONS } from './pdfjs-runtime';
+import { logWarn } from './debug';
 import { normalizeAuthor } from './utils';
 import { isMobile, isTauri } from './env';
 import { openWebBook } from './reader-runtime-bridge';
@@ -567,6 +568,7 @@ export async function extractMetadata(
             }
             return result;
         } catch (pdfError) {
+            void logWarn(`[PDF] extraction failed size=${data.byteLength} error=${pdfError instanceof Error ? `${pdfError.name}: ${pdfError.message}` : String(pdfError)}`);
             result.title = filename.replace(/\.[^/.]+$/, '');
             if (allowFallbackCover) {
                 result.coverDataUrl = await createAndPersistFallbackCover(result.title, result.author || 'Unknown Author', bookId);
