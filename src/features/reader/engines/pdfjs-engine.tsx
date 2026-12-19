@@ -15,6 +15,16 @@ import { cn } from "../../../core/lib/utils";
 import { isTauri, isWebKitBrowserEngine } from "../../../core/lib/env";
 import { configurePdfJsWorker, getSharedPdfJsWorker, PDFJS_ASSET_OPTIONS } from "../../../core/lib/pdfjs-runtime";
 import { isPlaceholderMetadataTitle } from "../../../core/lib/cover-extractor";
+import { toUint8Array, type TauriBinary } from "../../../core/lib/tauri-bytes";
+import { logWarn } from "../../../core/lib/debug";
+import {
+    classifyPdfLoadFailure,
+    isPdfLoadError,
+    PdfLoadError,
+    summarizePdfStageFailures,
+    type PdfLoadStageFailure,
+    type PdfSourceFacts,
+} from "./pdf/pdf-load-failure";
 import { pdfFileNameStem } from "./pdf-display-title";
 import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
 import { Dropdown, PageLoader } from "../../../ui";
@@ -193,6 +203,10 @@ export interface PDFJsEngineRef {
  * relying on a coincidental re-render.
  */
 const PENDING_SCROLL_RETRY_MS = 1200;
+
+function formatPdfError(error: unknown): string {
+    return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+}
 
 
 
@@ -831,11 +845,37 @@ export const PDFJsEngine = memo(forwardRef<PDFJsEngineRef, PDFJsEngineProps>(
                 if (requiresProvidedData && !pdfData) {
                     // `isLoading` starts true, so bail out through the normal error
                     // path or the spinner would never go away.
-                    setError("PDF data was not provided. Please reopen the book.");
+                    const failure = classifyPdfLoadFailure({ stages: [], source: { kind: "none" } });
+                    const error = new PdfLoadError(failure.reason, failure.userMessage);
+                    void logWarn(`[PDF] load failed reason=${failure.reason} error=${formatPdfError(error)}`);
+                    setError(error.message);
                     setIsInitialRenderStabilizing(false);
                     setIsLoading(false);
+                    callbacksRef.current.onError?.(error);
                     return;
                 }
+
+                const stageFailures: PdfLoadStageFailure[] = [];
+                let prefetchedFileSize: number | undefined;
+                const resolveSourceFacts = async (): Promise<PdfSourceFacts> => {
+                    if (pdfData) return { kind: "memory", byteLength: pdfData.byteLength };
+                    if (prefetchedFileSize !== undefined) return { kind: "file", size: prefetchedFileSize };
+                    if (pdfPath && !isVirtualPath) {
+                        try {
+                            const size = await invoke<number>("read_pdf_file_size", { path: pdfPath });
+                            return { kind: "file", size };
+                        } catch {
+                            return { kind: "probe_failed" };
+                        }
+                    }
+                    return { kind: "none" };
+                };
+                const discardCancelledPdf = (pdf: PDFDocumentProxy) => {
+                    pdf.cleanup();
+                    try { void (pdf as any)?.destroy?.(); } catch {}
+                    try { void loadingTaskRef.current?.destroy(); } catch {}
+                    loadingTaskRef.current = null;
+                };
 
                 try {
                     setError(null); setPages([]);
@@ -882,11 +922,9 @@ export const PDFJsEngine = memo(forwardRef<PDFJsEngineRef, PDFJsEngineProps>(
                             .catch(() => null);
                     }
 
-                    let data: Uint8Array | undefined;
                     let dataByteLength: number | undefined;
                     if (pdfData) {
-                        data = pdfData;
-                        dataByteLength = data.byteLength;
+                        dataByteLength = pdfData.byteLength;
                     } else if (!canUseDirectAssetUrl) {
                         throw new Error("PDF data not provided. Please ensure the book is properly loaded.");
                     }
@@ -894,6 +932,7 @@ export const PDFJsEngine = memo(forwardRef<PDFJsEngineRef, PDFJsEngineProps>(
                     // Wait for the Rust pre-fetch to complete (it runs in <5ms on disk).
                     const prefetched = await prefetchPromise;
                     if (cancelled) return;
+                    prefetchedFileSize = prefetched?.file_size_bytes;
 
                     // The zoom *mode* must decide the opening zoom, not the saved numeric zoom.
                     // "Fit width"/"fit page" are viewport-relative, so honouring the raw
@@ -975,51 +1014,80 @@ export const PDFJsEngine = memo(forwardRef<PDFJsEngineRef, PDFJsEngineProps>(
                             });
                             loadingTaskRef.current = task;
                             pdf = await task.promise;
+                            if (cancelled) { discardCancelledPdf(pdf); return; }
                         } catch (urlLoadError) {
+                            if (cancelled) return;
+                            stageFailures.push({ stage: "direct_asset", error: urlLoadError });
                             try {
                                 const fileSize = await invoke<number>("read_pdf_file_size", { path: pdfPath });
+                                if (cancelled) return;
                                 dataByteLength = fileSize;
                                 activeRangeTransport?.abort();
-                                activeRangeTransport = new TauriPdfRangeTransport(pdfPath, fileSize);
+                                const transport = new TauriPdfRangeTransport(pdfPath, fileSize);
+                                activeRangeTransport = transport;
                                 const task = pdfjsLib.getDocument({
                                     ...commonPdfOptions,
-                                    range: activeRangeTransport,
+                                    range: transport,
                                     rangeChunkSize: preferredRangeChunkSize,
                                     disableStream: true,
                                     disableAutoFetch: true,
                                 });
                                 loadingTaskRef.current = task;
-                                pdf = await task.promise;
+                                try {
+                                    pdf = await Promise.race([task.promise, transport.failed]);
+                                    if (cancelled) { discardCancelledPdf(pdf); return; }
+                                } catch (rangeTaskError) {
+                                    transport.abort();
+                                    if (loadingTaskRef.current === task) loadingTaskRef.current = null;
+                                    try { await task.destroy(); } catch {}
+                                    if (cancelled) return;
+                                    throw rangeTaskError;
+                                }
                             } catch (rangeLoadError) {
-                                const fallbackData = await invoke<Uint8Array>("read_pdf_file", { path: pdfPath });
-                                dataByteLength = fallbackData.byteLength;
-                                const task = pdfjsLib.getDocument({
-                                    ...commonPdfOptions,
-                                    data: toSerializablePdfData(fallbackData),
-                                    disableAutoFetch: true,
-                                    disableStream: true,
-                                });
-                                loadingTaskRef.current = task;
-                                pdf = await task.promise;
+                                if (cancelled) return;
+                                stageFailures.push({ stage: "native_range", error: rangeLoadError });
+                                try {
+                                    const fallbackData = await invoke<TauriBinary>("read_pdf_file", { path: pdfPath });
+                                    if (cancelled) return;
+                                    const fallbackBytes = toUint8Array(fallbackData);
+                                    dataByteLength = fallbackBytes.byteLength;
+                                    if (fallbackBytes.byteLength === 0) {
+                                        throw new Error("Native PDF file read returned zero bytes.");
+                                    }
+                                    const task = pdfjsLib.getDocument({
+                                        ...commonPdfOptions,
+                                        data: toSerializablePdfData(fallbackBytes),
+                                        disableAutoFetch: true,
+                                        disableStream: true,
+                                    });
+                                    loadingTaskRef.current = task;
+                                    pdf = await task.promise;
+                                    if (cancelled) { discardCancelledPdf(pdf); return; }
+                                } catch (fileLoadError) {
+                                    if (cancelled) return;
+                                    stageFailures.push({ stage: "native_file", error: fileLoadError });
+                                    throw fileLoadError;
+                                }
                             }
                         }
                     } else {
+                        if (!pdfData) {
+                            throw new Error("PDF data not provided. Please ensure the book is properly loaded.");
+                        }
                         const task = pdfjsLib.getDocument({
                             ...commonPdfOptions,
-                            data: toSerializablePdfData(data as Uint8Array),
+                            data: toSerializablePdfData(pdfData),
                             disableAutoFetch: true,
                             disableStream: true,
                         });
                         loadingTaskRef.current = task;
                         pdf = await task.promise;
+                        if (cancelled) { discardCancelledPdf(pdf); return; }
                     }
 
                     loadedPdf = pdf;
                     if (cancelled) {
-                        pdf.cleanup();
-                        try { void (pdf as any)?.destroy?.(); } catch {}
-                        try { void loadingTaskRef.current?.destroy(); } catch {}
-                        loadingTaskRef.current = null;
+                        discardCancelledPdf(pdf);
                         return;
                     }
 
@@ -1145,14 +1213,26 @@ export const PDFJsEngine = memo(forwardRef<PDFJsEngineRef, PDFJsEngineProps>(
                         setPageLabels(cached?.pageLabels ?? null);
                     }
                 } catch (err) {
-                    if (!cancelled) {
-                        const errorMsg = err instanceof Error ? err.message : "Failed to load PDF";
-                        setError(errorMsg);
-                        setIsInitialRenderStabilizing(false);
-                        if (loadingGraceTimerRef.current) { clearTimeout(loadingGraceTimerRef.current); loadingGraceTimerRef.current = null; }
-                        callbacksRef.current.onError?.(err instanceof Error ? err : new Error(errorMsg));
-                        setIsLoading(false);
+                    if (cancelled) return;
+                    let failure: { reason: PdfLoadError["reason"]; userMessage: string };
+                    if (isPdfLoadError(err)) {
+                        failure = { reason: err.reason, userMessage: err.message };
+                    } else {
+                        const source = await resolveSourceFacts();
+                        if (cancelled) return;
+                        failure = classifyPdfLoadFailure({ stages: stageFailures, source });
                     }
+                    if (cancelled) return;
+                    for (const stageFailure of stageFailures) {
+                        void logWarn(`[PDF] load stage failed stage=${stageFailure.stage} error=${formatPdfError(stageFailure.error)}`);
+                    }
+                    void logWarn(`[PDF] load failed reason=${failure.reason} ${summarizePdfStageFailures(stageFailures)}`);
+                    const pdfError = isPdfLoadError(err) ? err : new PdfLoadError(failure.reason, failure.userMessage, err);
+                    setError(pdfError.message);
+                    setIsInitialRenderStabilizing(false);
+                    if (loadingGraceTimerRef.current) { clearTimeout(loadingGraceTimerRef.current); loadingGraceTimerRef.current = null; }
+                    callbacksRef.current.onError?.(pdfError);
+                    setIsLoading(false);
                 }
             };
 
