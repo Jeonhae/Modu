@@ -170,6 +170,7 @@ Reader.tsx
 ```
 
 PDF.js is loaded on demand when the first PDF opens (only the reader chunk is prewarmed at idle; `prewarmPdfJsRuntime()` is still available and reuses a shared `PDFWorker` singleton). To optimize rendering smoothness and prevent memory bloat on large documents:
+
 1. **Thread Worker Lifecycle**: `PDFWorker` is maintained as a persistent singleton (`getSharedPdfJsWorker`), eliminating the ~200 ms script re-parse cost across document opens and cover extractions.
 2. **Text Layer Zoom Stability**: Text layers follow `--total-scale-factor` via CSS, preserving selectable text and DOM nodes across zoom operations without teardown or selection loss; only the visible canvas redraws sharp after zooming settles.
 3. **Pure Arithmetic Page Layout**: Continuous page layout is computed analytically without querying DOM node offsets (`offsetTop`/`offsetHeight`), eliminating forced synchronous layout thrashing on documents with hundreds of pages.
@@ -184,6 +185,8 @@ PDF.js is loaded on demand when the first PDF opens (only the reader chunk is pr
 10. **Canvas Theme Filters**: Dark mode (`.pdf-theme-dark` with CSS invert and hue rotation) and Sepia mode (`.pdf-theme-sepia` with warm tint) apply seamless eye-comfort filters to fixed-layout PDF canvases without re-rasterizing vector layers.
 11. **Logical Page Labels**: PDF.js `getPageLabels()` extracts publisher-defined roman numerals or appendix numbering (e.g. `iv (4 / 120)`). Labels are displayed in floating pills, formatted in titlebars, and resolved directly in page jump inputs (`goTo(target)`).
 12. **Rich Metadata**: Extracts PDF `creator`, `producer`, `pdfVersion`, and physical `pageSize` dimensions in the book info popover.
+
+**Runtime compatibility and failure diagnostics:** PDF.js is loaded from the `legacy` build (`pdfjs-dist/legacy/build/*`) for both the main module and worker; the legacy build bundles the compatibility polyfills required to run on the Windows WebView2 138.0.3351.95+ baseline (WebView2 138 lacks newer builtins). Runtime value imports in `src` (excluding the vendored `foliate-js` submodule) are guarded by `node scripts/check-pdfjs-imports.mjs` in `pnpm build`, while the worker URL, packaged worker resources, and Foliate wrapper import paths are configured separately. For a Tauri library PDF with a local path, opening tries the direct asset URL, then normalized native byte ranges, then a normalized whole-file fallback (provided-data and browser paths differ); Tauri `ArrayBuffer` responses preserve exact bytes, range failures reject promptly via the loading-task race, and failures classify into `empty`, `missing_or_unreadable`, `engine_failure`, or `data_not_provided` with stage diagnostics. Import-time and background PDF metadata/cover extraction failures are logged. CBR cover extraction, `%PDF-` header pre-validation, and the Foliate PDF wrapper's pre-existing resource/CSS paths remain out of scope; the Foliate wrapper uses legacy paths for import/path consistency only and is not the app's library PDF-open path.
 
 ## Annotations & O(1) Indexing
 
