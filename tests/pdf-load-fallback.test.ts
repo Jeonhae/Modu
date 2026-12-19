@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+    PDF_LOAD_FAILURE_REASONS,
     PdfLoadError,
     classifyPdfLoadFailure,
     isMissingPdfBookError,
@@ -49,6 +50,18 @@ describe("PdfLoadError", () => {
         expect(isPdfLoadError(error)).toBe(true);
         expect(isPdfLoadError(new Error("plain"))).toBe(false);
     });
+
+    it("rejects PdfLoadError-shaped objects with an unknown reason", () => {
+        const bogus = Object.assign(new Error("x"), { name: "PdfLoadError", reason: "bogus" });
+        expect(isPdfLoadError(bogus)).toBe(false);
+        for (const reason of PDF_LOAD_FAILURE_REASONS) {
+            const shaped = Object.assign(new Error("x"), { name: "PdfLoadError", reason });
+            expect(isPdfLoadError(shaped)).toBe(true);
+            expect(isPdfLoadError(new PdfLoadError(reason, "message"))).toBe(true);
+        }
+        expect(isPdfLoadError(Object.assign(new Error("x"), { name: "PdfLoadError", reason: 42 }))).toBe(false);
+        expect(isPdfLoadError({ name: "PdfLoadError", reason: "empty" })).toBe(false);
+    });
 });
 
 describe("stage aggregation and synced-book compatibility", () => {
@@ -69,10 +82,32 @@ describe("stage aggregation and synced-book compatibility", () => {
         expect(isMissingPdfBookError(new PdfLoadError("engine_failure", "PDF engine could not open this file (10 bytes)."))).toBe(false);
     });
 
+    it("recognizes structured command errors carrying kind not_found", () => {
+        expect(isMissingPdfBookError({ kind: "not_found", message: "The file could not be opened." })).toBe(true);
+        const withKind = Object.assign(new Error("whatever"), { kind: "not_found" });
+        expect(isMissingPdfBookError(withKind)).toBe(true);
+        expect(isMissingPdfBookError({ kind: "io", message: "not found" })).toBe(false);
+    });
+
     it("preserves legacy MissingPDFException recognition", () => {
         const legacy = new Error("whatever");
         legacy.name = "MissingPDFException";
         expect(isMissingPdfBookError(legacy)).toBe(true);
         expect(isMissingPdfBookError(new Error("unrelated"))).toBe(false);
+    });
+
+    it("preserves legacy message wording recognition", () => {
+        expect(isMissingPdfBookError(new Error("The PDF was not found on disk"))).toBe(true);
+        expect(isMissingPdfBookError(new Error("No such file or directory"))).toBe(true);
+        expect(isMissingPdfBookError(new Error("NOT FOUND"))).toBe(true);
+        expect(isMissingPdfBookError(new Error("Permission denied"))).toBe(false);
+    });
+
+    it("rejects non-error values and gives PdfLoadError reason precedence", () => {
+        expect(isMissingPdfBookError(null)).toBe(false);
+        expect(isMissingPdfBookError(undefined)).toBe(false);
+        expect(isMissingPdfBookError("not found")).toBe(false);
+        expect(isMissingPdfBookError(new PdfLoadError("engine_failure", "not found no such file"))).toBe(false);
+        expect(isMissingPdfBookError(new PdfLoadError("empty", "not found"))).toBe(false);
     });
 });

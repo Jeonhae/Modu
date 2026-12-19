@@ -1,8 +1,15 @@
-export type PdfLoadFailureReason =
-    | "empty"
-    | "missing_or_unreadable"
-    | "engine_failure"
-    | "data_not_provided";
+import { errorKind } from "../../../../core/lib/error-kind";
+
+export const PDF_LOAD_FAILURE_REASONS = [
+    "empty",
+    "missing_or_unreadable",
+    "engine_failure",
+    "data_not_provided",
+] as const;
+
+export type PdfLoadFailureReason = (typeof PDF_LOAD_FAILURE_REASONS)[number];
+
+const PDF_LOAD_FAILURE_REASON_SET: ReadonlySet<string> = new Set(PDF_LOAD_FAILURE_REASONS);
 
 export type PdfLoadStage = "direct_asset" | "native_range" | "native_file";
 
@@ -40,9 +47,10 @@ export class PdfLoadError extends Error {
 }
 
 export function isPdfLoadError(error: unknown): error is PdfLoadError {
-    return error instanceof Error
-        && error.name === "PdfLoadError"
-        && typeof (error as { reason?: unknown }).reason === "string";
+    if (error instanceof PdfLoadError) return true;
+    if (!(error instanceof Error) || error.name !== "PdfLoadError") return false;
+    const reason = (error as { reason?: unknown }).reason;
+    return typeof reason === "string" && PDF_LOAD_FAILURE_REASON_SET.has(reason);
 }
 
 export function summarizePdfStageFailures(stages: readonly PdfLoadStageFailure[]): string {
@@ -87,10 +95,15 @@ export function classifyPdfLoadFailure({ source }: PdfLoadFailureInput): PdfLoad
 
 export function isMissingPdfBookError(error: unknown): boolean {
     if (isPdfLoadError(error)) return error.reason === "missing_or_unreadable";
+    // Structured command error: either a plain `{ kind, message }` object or an
+    // Error carrying a `kind` property.
+    if (error && typeof error === "object" && errorKind(error) === "not_found") return true;
+    // Migration shim: keep recognizing legacy PDF.js / platform errors (and
+    // their message wording) that predate `PdfLoadError`. Do not extend this
+    // matching beyond the existing names and phrases.
     if (!(error instanceof Error)) return false;
-    const kind = (error as { kind?: unknown }).kind;
-    return kind === "not_found"
-        || error.name === "MissingPDFException"
-        || error.message.toLowerCase().includes("not found")
-        || error.message.toLowerCase().includes("no such file");
+    const message = error.message.toLowerCase();
+    return error.name === "MissingPDFException"
+        || message.includes("not found")
+        || message.includes("no such file");
 }
