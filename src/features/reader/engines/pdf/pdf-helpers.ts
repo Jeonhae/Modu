@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import * as pdfjsLib from "pdfjs-dist";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import { isTauri, isWebKitBrowserEngine } from "../../../../core/lib/env";
+import { toUint8Array, type TauriBinary } from "../../../../core/lib/tauri-bytes";
 import type { Annotation, PdfZoomMode, TocItem } from "../../../../core/types";
 import type { PdfAttachmentInfo } from "../pdf-attachments";
 import { resolvePdfDestTarget } from "../pdf-links";
@@ -804,10 +805,11 @@ export async function buildPdfToc(pdfDocument: PDFDocumentProxy): Promise<{ tocI
     return { tocItems: [], hasOutline: false };
 }
 
-export function toSerializablePdfData(data: Uint8Array): Uint8Array {
-    if (data.byteOffset === 0 && data.byteLength === data.buffer.byteLength) return data;
-    if (!isWebKitBrowserEngine()) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-    return new Uint8Array(data);
+export function toSerializablePdfData(data: TauriBinary): Uint8Array {
+    const bytes = toUint8Array(data);
+    if (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) return bytes;
+    if (!isWebKitBrowserEngine()) return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return new Uint8Array(bytes);
 }
 
 export function getPreferredPdfRangeChunkSize(): number {
