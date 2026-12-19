@@ -870,11 +870,15 @@ export const PDFJsEngine = memo(forwardRef<PDFJsEngineRef, PDFJsEngineProps>(
                     }
                     return { kind: "none" };
                 };
-                const discardCancelledPdf = (pdf: PDFDocumentProxy) => {
+                const discardCancelledPdf = (
+                    pdf: PDFDocumentProxy,
+                    task: ReturnType<typeof pdfjsLib.getDocument> | null,
+                ) => {
                     pdf.cleanup();
                     try { void (pdf as any)?.destroy?.(); } catch {}
-                    try { void loadingTaskRef.current?.destroy(); } catch {}
-                    loadingTaskRef.current = null;
+                    try { void task?.destroy(); } catch {}
+                    // A newer effect may already own loadingTaskRef; never destroy it here.
+                    if (task && loadingTaskRef.current === task) loadingTaskRef.current = null;
                 };
 
                 try {
@@ -1002,6 +1006,7 @@ export const PDFJsEngine = memo(forwardRef<PDFJsEngineRef, PDFJsEngineProps>(
                     const preferredRangeChunkSize = getPreferredPdfRangeChunkSize();
 
                     let pdf: PDFDocumentProxy;
+                    let loadedTask: ReturnType<typeof pdfjsLib.getDocument> | null = null;
                     if (canUseDirectAssetUrl) {
                         try {
                             const directUrl = convertFileSrc(pdfPath);
@@ -1013,8 +1018,9 @@ export const PDFJsEngine = memo(forwardRef<PDFJsEngineRef, PDFJsEngineProps>(
                                 disableStream: true,
                             });
                             loadingTaskRef.current = task;
+                            loadedTask = task;
                             pdf = await task.promise;
-                            if (cancelled) { discardCancelledPdf(pdf); return; }
+                            if (cancelled) { discardCancelledPdf(pdf, task); return; }
                         } catch (urlLoadError) {
                             if (cancelled) return;
                             stageFailures.push({ stage: "direct_asset", error: urlLoadError });
@@ -1033,9 +1039,10 @@ export const PDFJsEngine = memo(forwardRef<PDFJsEngineRef, PDFJsEngineProps>(
                                     disableAutoFetch: true,
                                 });
                                 loadingTaskRef.current = task;
+                                loadedTask = task;
                                 try {
                                     pdf = await Promise.race([task.promise, transport.failed]);
-                                    if (cancelled) { discardCancelledPdf(pdf); return; }
+                                    if (cancelled) { discardCancelledPdf(pdf, task); return; }
                                 } catch (rangeTaskError) {
                                     transport.abort();
                                     if (loadingTaskRef.current === task) loadingTaskRef.current = null;
@@ -1061,8 +1068,9 @@ export const PDFJsEngine = memo(forwardRef<PDFJsEngineRef, PDFJsEngineProps>(
                                         disableStream: true,
                                     });
                                     loadingTaskRef.current = task;
+                                    loadedTask = task;
                                     pdf = await task.promise;
-                                    if (cancelled) { discardCancelledPdf(pdf); return; }
+                                    if (cancelled) { discardCancelledPdf(pdf, task); return; }
                                 } catch (fileLoadError) {
                                     if (cancelled) return;
                                     stageFailures.push({ stage: "native_file", error: fileLoadError });
@@ -1081,13 +1089,14 @@ export const PDFJsEngine = memo(forwardRef<PDFJsEngineRef, PDFJsEngineProps>(
                             disableStream: true,
                         });
                         loadingTaskRef.current = task;
+                        loadedTask = task;
                         pdf = await task.promise;
-                        if (cancelled) { discardCancelledPdf(pdf); return; }
+                        if (cancelled) { discardCancelledPdf(pdf, task); return; }
                     }
 
                     loadedPdf = pdf;
                     if (cancelled) {
-                        discardCancelledPdf(pdf);
+                        discardCancelledPdf(pdf, loadedTask);
                         return;
                     }
 
