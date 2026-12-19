@@ -724,9 +724,18 @@ pub(crate) fn read_pdf_file_size(path: String) -> Result<u64, crate::error::AppE
     } else {
         PathBuf::from(&path)
     };
-    fs::metadata(&target)
-        .map(|metadata| metadata.len())
-        .map_err(|e| pdf_io_err(format!("Failed to read PDF file metadata '{target:?}'"), e))
+    let metadata = fs::metadata(&target)
+        .map_err(|e| pdf_io_err(format!("Failed to read PDF file metadata '{target:?}'"), e))?;
+    if !metadata.is_file() {
+        return Err(pdf_io_err(
+            format!("Failed to read PDF file metadata '{target:?}'"),
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "path is not a regular file",
+            ),
+        ));
+    }
+    Ok(metadata.len())
 }
 
 pub(crate) fn read_pdf_range(
@@ -980,6 +989,19 @@ mod tests {
     use flate2::write::ZlibEncoder;
     use flate2::Compression;
     use std::io::Write;
+
+    #[test]
+    fn pdf_size_probe_rejects_non_file_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = read_pdf_file_size(dir.path().to_string_lossy().into_owned()).unwrap_err();
+        assert_eq!(err.kind(), crate::error::ErrorKind::Io);
+
+        let file = tempfile::NamedTempFile::new().unwrap();
+        assert_eq!(
+            read_pdf_file_size(file.path().to_string_lossy().into_owned()).unwrap(),
+            0
+        );
+    }
 
     #[test]
     fn xref_stream_with_png_predictor_and_objstm_resolves_exact_page_count() {
