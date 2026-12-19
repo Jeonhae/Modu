@@ -3,13 +3,73 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 
-function restoreProperty(
-    target: object,
-    key: string,
-    descriptor: PropertyDescriptor | undefined,
+type OwnPropertySnapshot = Map<PropertyKey, PropertyDescriptor>;
+
+function snapshotOwnProperties(target: object): OwnPropertySnapshot {
+    const snapshot: OwnPropertySnapshot = new Map();
+    for (const key of Reflect.ownKeys(target)) {
+        const descriptor = Object.getOwnPropertyDescriptor(target, key);
+        if (descriptor) snapshot.set(key, descriptor);
+    }
+    return snapshot;
+}
+
+function descriptorsMatch(
+    current: PropertyDescriptor | undefined,
+    saved: PropertyDescriptor,
+): boolean {
+    return (
+        current !== undefined &&
+        current.configurable === saved.configurable &&
+        current.enumerable === saved.enumerable &&
+        current.writable === saved.writable &&
+        Object.is(current.value, saved.value) &&
+        current.get === saved.get &&
+        current.set === saved.set
+    );
+}
+
+function restoreOwnProperties(target: object, snapshot: OwnPropertySnapshot): void {
+    for (const key of Reflect.ownKeys(target)) {
+        if (snapshot.has(key)) continue;
+        // Never remove runner-owned internals that may appear lazily.
+        if (typeof key === "string" && key.startsWith("__vitest")) continue;
+        Reflect.deleteProperty(target, key);
+    }
+    for (const [key, saved] of snapshot) {
+        const current = Object.getOwnPropertyDescriptor(target, key);
+        if (!descriptorsMatch(current, saved)) Object.defineProperty(target, key, saved);
+    }
+}
+
+// Legacy PDF.js runs core-js polyfills on import, adding or replacing methods on
+// several shared prototypes and globals beyond the builtins deleted here.
+function snapshotCompatibilityGlobals() {
+    const iteratorPrototype =
+        typeof Iterator === "function" ? Iterator.prototype : undefined;
+    return {
+        globalThis: snapshotOwnProperties(globalThis),
+        uint8ArrayPrototype: snapshotOwnProperties(Uint8Array.prototype),
+        mapPrototype: snapshotOwnProperties(Map.prototype),
+        weakMapPrototype: snapshotOwnProperties(WeakMap.prototype),
+        math: snapshotOwnProperties(Math),
+        iteratorPrototype: iteratorPrototype
+            ? { target: iteratorPrototype, snapshot: snapshotOwnProperties(iteratorPrototype) }
+            : undefined,
+    };
+}
+
+function restoreCompatibilityGlobals(
+    saved: ReturnType<typeof snapshotCompatibilityGlobals>,
 ): void {
-    if (descriptor) Object.defineProperty(target, key, descriptor);
-    else delete (target as Record<string, unknown>)[key];
+    restoreOwnProperties(globalThis, saved.globalThis);
+    restoreOwnProperties(Uint8Array.prototype, saved.uint8ArrayPrototype);
+    restoreOwnProperties(Map.prototype, saved.mapPrototype);
+    restoreOwnProperties(WeakMap.prototype, saved.weakMapPrototype);
+    restoreOwnProperties(Math, saved.math);
+    if (saved.iteratorPrototype) {
+        restoreOwnProperties(saved.iteratorPrototype.target, saved.iteratorPrototype.snapshot);
+    }
 }
 
 describe("pdfjs-runtime", () => {
@@ -40,9 +100,7 @@ describe("pdfjs-runtime", () => {
     });
 
     it("loads a fixture PDF when modern WebView2 builtins are missing", async () => {
-        const savedToHex = Object.getOwnPropertyDescriptor(Uint8Array.prototype, "toHex");
-        const savedMapGetOrInsert = Object.getOwnPropertyDescriptor(Map.prototype, "getOrInsertComputed");
-        const savedWeakMapGetOrInsert = Object.getOwnPropertyDescriptor(WeakMap.prototype, "getOrInsertComputed");
+        const savedGlobals = snapshotCompatibilityGlobals();
         try {
             delete (Uint8Array.prototype as unknown as Record<string, unknown>).toHex;
             delete (Map.prototype as unknown as Record<string, unknown>).getOrInsertComputed;
@@ -72,14 +130,13 @@ describe("pdfjs-runtime", () => {
                 const ops = await page.getOperatorList();
                 expect(ops.fnArray.length).toBeGreaterThan(0);
                 const metadata = await doc.getMetadata();
-                expect(typeof metadata.info).toBe("object");
+                expect(metadata.info).toBeTruthy();
             } finally {
                 await task.destroy();
             }
         } finally {
-            restoreProperty(Uint8Array.prototype, "toHex", savedToHex);
-            restoreProperty(Map.prototype, "getOrInsertComputed", savedMapGetOrInsert);
-            restoreProperty(WeakMap.prototype, "getOrInsertComputed", savedWeakMapGetOrInsert);
+            restoreCompatibilityGlobals(savedGlobals);
+            vi.resetModules();
         }
     });
 });
