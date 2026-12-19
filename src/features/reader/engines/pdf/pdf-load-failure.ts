@@ -96,8 +96,13 @@ export function classifyPdfLoadFailure({ source }: PdfLoadFailureInput): PdfLoad
 export function isMissingPdfBookError(error: unknown): boolean {
     if (isPdfLoadError(error)) return error.reason === "missing_or_unreadable";
     // Structured command error: either a plain `{ kind, message }` object or an
-    // Error carrying a `kind` property.
-    if (error && typeof error === "object" && errorKind(error) === "not_found") return true;
+    // Error carrying a `kind` property. A present kind decides the answer, so an
+    // `io`/`invalid_input` error whose wording happens to mention "not found"
+    // is not mistaken for a missing book.
+    if (error && typeof error === "object") {
+        const kind = errorKind(error);
+        if (kind !== undefined) return kind === "not_found";
+    }
     // Migration shim: keep recognizing legacy PDF.js / platform errors (and
     // their message wording) that predate `PdfLoadError`. Do not extend this
     // matching beyond the existing names and phrases.

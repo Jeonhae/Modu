@@ -87,6 +87,11 @@ describe("stage aggregation and synced-book compatibility", () => {
         const withKind = Object.assign(new Error("whatever"), { kind: "not_found" });
         expect(isMissingPdfBookError(withKind)).toBe(true);
         expect(isMissingPdfBookError({ kind: "io", message: "not found" })).toBe(false);
+        const errorWithIo = Object.assign(new Error("The PDF was not found on disk"), { kind: "io" });
+        expect(isMissingPdfBookError(errorWithIo)).toBe(false);
+        const legacyMissing = new Error("whatever");
+        legacyMissing.name = "MissingPDFException";
+        expect(isMissingPdfBookError(legacyMissing)).toBe(true);
     });
 
     it("preserves legacy MissingPDFException recognition", () => {
