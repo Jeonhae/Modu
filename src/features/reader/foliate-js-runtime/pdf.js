@@ -1,6 +1,6 @@
-const pdfjsPath = path => new URL("pdfjs-dist/build/" + path, import.meta.url).toString()
+const pdfjsPath = path => new URL("pdfjs-dist/legacy/build/" + path, import.meta.url).toString()
 
-import 'pdfjs-dist'
+import 'pdfjs-dist/legacy/build/pdf.mjs'
 const pdfjsLib = globalThis.pdfjsLib
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsPath('pdf.worker.mjs')
 
