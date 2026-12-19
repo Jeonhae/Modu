@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Guard: runtime PDF.js value imports must use the legacy build so Windows
- * WebView2 138 retains the required polyfills. Type-only imports from
+ * Guard: runtime PDF.js value imports must use the legacy build, whose
+ * bundled polyfills support Windows WebView2 138. Type-only imports from
  * "pdfjs-dist" and any import from "pdfjs-dist/legacy/..." are allowed.
  *
  * Parsing uses Vite's exported AST parser (OXC) instead of line regexes so
@@ -17,7 +17,7 @@ import { parseAst } from "vite";
 const ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..");
 const SRC = join(ROOT, "src");
 const SKIP = ["features/reader/foliate-js/"];
-const SOURCE_EXT = /\.(?:ts|tsx|js|jsx|mjs|cjs)$/;
+const SOURCE_EXT = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 const DECLARATION_EXT = /\.d\.[cm]?ts$/;
 
 function walk(dir, out = []) {
