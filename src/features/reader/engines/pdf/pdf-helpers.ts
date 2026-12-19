@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import * as pdfjsLib from "pdfjs-dist";
+import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import { isTauri, isWebKitBrowserEngine } from "../../../../core/lib/env";
 import { toUint8Array, type TauriBinary } from "../../../../core/lib/tauri-bytes";

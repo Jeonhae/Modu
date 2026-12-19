@@ -16,7 +16,7 @@ import { isTauri, isWebKitBrowserEngine } from "../../../core/lib/env";
 import { configurePdfJsWorker, getSharedPdfJsWorker, PDFJS_ASSET_OPTIONS } from "../../../core/lib/pdfjs-runtime";
 import { isPlaceholderMetadataTitle } from "../../../core/lib/cover-extractor";
 import { pdfFileNameStem } from "./pdf-display-title";
-import * as pdfjsLib from "pdfjs-dist";
+import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
 import { Dropdown, PageLoader } from "../../../ui";
 import { AlertCircle, ChevronLeft, ChevronRight } from "lucide-react";
 import { buildPdfSearchPattern, findPdfTextMatches, normalizeSearchText, pdfSearchExcerpt, pdfSearchLocation } from "./pdf-search";

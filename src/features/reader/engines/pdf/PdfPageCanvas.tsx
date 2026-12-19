@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { TextLayer, type PDFPageProxy } from "pdfjs-dist";
+import { TextLayer } from "pdfjs-dist/legacy/build/pdf.mjs";
+import type { PDFPageProxy } from "pdfjs-dist";
 import type { Annotation, HighlightColor } from "../../../../core/types";
 import { PDFAnnotationLayer } from "../../components/PDFAnnotationLayer";
 import { PDFLinkLayer } from "../../components/PDFLinkLayer";

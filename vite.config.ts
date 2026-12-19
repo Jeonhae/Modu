@@ -87,8 +87,8 @@ export default defineConfig(async () => ({
             "./src/features/reader/foliate-js/view.js",
         ],
         include: [
-            // Pre-bundle PDF.js for better performance
-            "pdfjs-dist",
+            // Pre-bundle legacy PDF.js for WebView2 138+ compatibility
+            "pdfjs-dist/legacy/build/pdf.mjs",
         ],
     },
 

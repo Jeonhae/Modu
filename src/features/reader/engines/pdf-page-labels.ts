@@ -7,7 +7,7 @@
  * number, like Firefox's viewer does for non-numeric labels.
  */
 
-import { PDFDateString } from "pdfjs-dist";
+import { PDFDateString } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 /** PDF date (`D:YYYYMMDDHHmmSS+hh'mm'`) → Date; `undefined` when absent/invalid. */
 export function parsePdfDate(value: unknown): Date | undefined {

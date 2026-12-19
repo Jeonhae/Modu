@@ -1,6 +1,6 @@
-import pdfjsWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
+import pdfjsWorkerUrl from "pdfjs-dist/legacy/build/pdf.worker.mjs?url";
 
-type PdfJsModule = typeof import("pdfjs-dist");
+type PdfJsModule = typeof import("pdfjs-dist/legacy/build/pdf.mjs");
 type PdfJsWorkerConfigurableModule = Pick<PdfJsModule, "GlobalWorkerOptions">;
 
 const PDFJS_WORKER_URL = pdfjsWorkerUrl;
@@ -46,7 +46,7 @@ export function getSharedPdfJsWorker(module: PdfJsModule): InstanceType<PdfJsMod
 
 export async function getConfiguredPdfJs(): Promise<PdfJsModule> {
     if (!configuredPdfJsModulePromise) {
-        configuredPdfJsModulePromise = import("pdfjs-dist").then((module) => {
+        configuredPdfJsModulePromise = import("pdfjs-dist/legacy/build/pdf.mjs").then((module) => {
             configurePdfJsWorker(module);
             return module;
         });
