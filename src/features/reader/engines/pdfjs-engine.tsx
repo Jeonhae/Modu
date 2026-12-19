@@ -1164,8 +1164,9 @@ export const PDFJsEngine = memo(forwardRef<PDFJsEngineRef, PDFJsEngineProps>(
                         initialPages.forEach((p) => p.cleanup());
                         pdf.cleanup();
                         try { void (pdf as any)?.destroy?.(); } catch {}
-                        try { void loadingTaskRef.current?.destroy(); } catch {}
-                        loadingTaskRef.current = null;
+                        try { void loadedTask?.destroy(); } catch {}
+                        // A newer effect may already own loadingTaskRef; never destroy it here.
+                        if (loadedTask && loadingTaskRef.current === loadedTask) loadingTaskRef.current = null;
                     }
 
                     if (!cancelled && !getCachedPdfDocumentInfo(infoCacheKey, totalPageCount)) {
