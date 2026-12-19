@@ -96,6 +96,7 @@ describe("pdfjs-runtime", () => {
         expect(worker2).toBe(worker1);
         (worker1 as unknown as { destroyed: boolean }).destroyed = true;
         const worker3 = getSharedPdfJsWorker(mockModule);
+        expect(worker3).toBeInstanceOf(MockWorker);
         expect(worker3).not.toBe(worker1);
     });
 
