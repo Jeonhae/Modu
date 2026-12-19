@@ -44,6 +44,7 @@ The Cargo patch in `src-tauri/vendor/iroh-mdns-address-lookup/` tracks IPv4 mult
 | E2E smoke | `pnpm e2e --smoke` (`--list` previews selected files) |
 | End-to-end (real app) | `pnpm e2e:build` once, then `pnpm e2e [spec-word]` (Linux; see `docs/testing-e2e.md`) |
 | Foliate runtime | `pnpm foliate:check` |
+| PDF.js import guard | `node --test scripts/check-pdfjs-imports.test.mjs` (CI web job; `pnpm build` runs `scripts/check-pdfjs-imports.mjs`) |
 | Rust release build | `cd src-tauri && cargo build --release` |
 
 Root `pnpm` commands run from repo root. Cargo commands run from `src-tauri/`. `pnpm build` runs typecheck first. Clippy with `--all-features` builds the `e2e` feature, which embeds `dist/`: run `pnpm build` once first in a fresh checkout.
@@ -73,7 +74,7 @@ If clippy is noisy, try `cargo clippy --fix --lib` first, then read what it chan
 
 CI includes a Windows job for the native import journal, ingestion and archive-cancellation regressions when Rust paths change; keep it in the `CI result` aggregate.
 
-CI (`ci.yml`) runs automatically on `main` pushes and pull requests targeting `main`; use manual CI for any maintainer-designated release branch before integration. Relevant paths select web, Rust, Android and workflow checks. GitHub does not build or run native E2E and has no E2E schedule or manual mode. Keep local `pnpm e2e` coverage and run the full suite on the exact final release commit before tagging. Fast Node helper tests for E2E tooling still run in CI. Push selection compares against the last successful main run so cancelled runs cannot lose coverage. `node --test scripts/ci-changes.test.mjs scripts/release-tag.test.mjs scripts/check-release-assets.test.mjs e2e/lib/specs.test.mjs e2e/lib/webdriver.test.mjs` checks workflow selection and local harness logic. See `docs/release.md` for shared artifacts and release build rules.
+CI (`ci.yml`) runs automatically on `main` pushes and pull requests targeting `main`; use manual CI for any maintainer-designated release branch before integration. Relevant paths select web, Rust, Android and workflow checks. GitHub does not build or run native E2E and has no E2E schedule or manual mode. Keep local `pnpm e2e` coverage and run the full suite on the exact final release commit before tagging. Fast Node helper tests for E2E tooling still run in CI. Push selection compares against the last successful main run so cancelled runs cannot lose coverage. `node --test scripts/ci-changes.test.mjs scripts/release-tag.test.mjs scripts/check-release-assets.test.mjs e2e/lib/specs.test.mjs e2e/lib/webdriver.test.mjs` checks workflow selection and local harness logic. The web job also runs `node --test scripts/check-pdfjs-imports.test.mjs` and the `scripts/check-pdfjs-imports.mjs` guard. See `docs/release.md` for shared artifacts and release build rules.
 
 CodeQL's Java/Kotlin job uses `.github/codeql/android` to compile our two Android
 plugin libraries against the locked Tauri Android API and run

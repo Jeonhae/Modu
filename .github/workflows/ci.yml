@@ -96,9 +96,12 @@ jobs:
       - name: Foliate runtime matches the submodule and patches
         run: pnpm foliate:check
 
+      - name: PDF.js import guard tests
+        run: node --test scripts/check-pdfjs-imports.test.mjs
+
       # `pnpm build` re-runs typecheck, which already ran above.
       - name: Build
-        run: pnpm exec vite build && node scripts/verify-pdfjs-assets.mjs && node scripts/check-startup-bundle.mjs
+        run: pnpm exec vite build && node scripts/verify-pdfjs-assets.mjs && node scripts/check-pdfjs-imports.mjs && node scripts/check-startup-bundle.mjs
 
       - name: Share frontend with native checks
         uses: actions/upload-artifact@v7
