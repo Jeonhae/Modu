@@ -822,11 +822,21 @@ export class TauriPdfRangeTransport extends pdfjsLib.PDFDataRangeTransport {
     private aborted = false;
     private loadedBytes = 0;
     private readonly path: string;
+    private readonly failure: Promise<never>;
+    private rejectFailure!: (reason?: unknown) => void;
 
     constructor(path: string, length: number) {
         super(length, null, false);
         this.path = path;
+        this.failure = new Promise<never>((_, reject) => {
+            this.rejectFailure = reject;
+        });
+        this.failure.catch(() => {});
         this.transportReady(() => {});
+    }
+
+    get failed(): Promise<never> {
+        return this.failure;
     }
 
     override requestDataRange(begin: number, end: number): void {
@@ -839,16 +849,23 @@ export class TauriPdfRangeTransport extends pdfjsLib.PDFDataRangeTransport {
             return;
         }
 
-        void invoke<Uint8Array>("read_pdf_range", { path: this.path, offset: safeBegin, length })
+        void invoke<TauriBinary>("read_pdf_range", { path: this.path, offset: safeBegin, length })
             .then((chunk) => {
                 if (this.aborted) return;
-                const normalizedChunk = toSerializablePdfData(chunk);
-                this.loadedBytes = Math.min(this.length, Math.max(this.loadedBytes, safeBegin + normalizedChunk.byteLength));
+                const normalizedChunk = toUint8Array(chunk);
+                if (normalizedChunk.byteLength === 0) {
+                    throw new Error(`PDF range read returned no bytes for offset ${safeBegin} length ${length}`);
+                }
+                this.loadedBytes = Math.min(
+                    this.length,
+                    Math.max(this.loadedBytes, safeBegin + normalizedChunk.byteLength),
+                );
                 this.onDataRange(safeBegin, normalizedChunk);
             })
-            .catch(() => {
+            .catch((error) => {
                 if (this.aborted) return;
                 this.abort();
+                this.rejectFailure(error);
             });
     }
 
