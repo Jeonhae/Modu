@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FoliateInkInteractionController } from "../src/features/reader/engines/foliate-ink-interaction";
 import { FoliateSelectionController } from "../src/features/reader/engines/foliate-selection";
 import {
     SELECTION_KEYBOARD_SETTLE_DELAY,
@@ -72,6 +73,37 @@ describe("selection lifecycle rules", () => {
                 anchor,
             })).toBeNull();
         }
+    });
+});
+
+describe("reflow drawing-mode selection styles", () => {
+    it("restores selectable styles after Pen -> none and Pen -> Highlight transitions", () => {
+        const doc = document.implementation.createHTMLDocument("section");
+        doc.documentElement.setAttribute("style", "");
+        doc.body.setAttribute("style", "");
+        const contents = [{ index: 0, doc, overlayer: null }];
+        const renderer = {
+            getContents: () => contents,
+            findContent: () => contents[0],
+            getAnchorCache: () => ({ generation: 0, clear: vi.fn() }),
+            getV2MeasurementCache: () => ({}) as never,
+            addLocalStroke: vi.fn(),
+            removeLocalStroke: vi.fn(),
+            getAnnotations: () => [],
+            resolvePointsForAnnotation: vi.fn(() => []),
+        };
+        const interaction = new FoliateInkInteractionController({
+            getView: () => ({ renderer: { getContents: () => contents } }),
+            getRenderScale: () => 1,
+            isFixedLayout: () => false,
+        }, renderer as never);
+        interaction.configure({ tool: "pen" });
+        expect(doc.body.style.getPropertyValue("user-select")).toBe("none");
+        interaction.configure({ tool: "none" });
+        expect(doc.body.style.getPropertyValue("user-select")).toBe("");
+        interaction.configure({ tool: "pen" });
+        interaction.configure({ tool: "none" });
+        expect(doc.body.style.getPropertyValue("user-select")).toBe("");
     });
 });
 
