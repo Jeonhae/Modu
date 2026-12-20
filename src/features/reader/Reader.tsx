@@ -1496,6 +1496,8 @@ const BookReaderPage = memo(function BookReaderPage() {
         handlePdfCopy,
         reflowSelection,
         clearReflowSelection,
+        handleSelectionInteractionStart,
+        handleSelectionDragConfirmed,
         closeHighlightPopover,
         handleReflowDefine,
         handleReflowCopy,
@@ -2330,6 +2332,8 @@ const BookReaderPage = memo(function BookReaderPage() {
                         onLocationsSaved={handleLocationsSaved}
                         onTextSelected={handleTextSelected}
                         onTextSelectionCleared={clearReflowSelection}
+                        onSelectionInteractionStart={handleSelectionInteractionStart}
+                        onSelectionDragConfirmed={handleSelectionDragConfirmed}
                         onHighlightActivated={handleHighlightActivated}
                         onViewportTap={handleViewportTap}
                         shouldForceViewportTap={shouldForceViewportTap}

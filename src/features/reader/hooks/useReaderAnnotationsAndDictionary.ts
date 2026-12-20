@@ -15,6 +15,7 @@ import {
 import type { ReaderAnnotationTool } from "./useReaderAnnotationController";
 import { usePdfTextSelection } from "./index";
 import { extractSectionIndex } from "../lib/reader-page-helpers";
+import { matchesSelectionIdentity, selectionIdentityKey } from "../lib/selection-lifecycle";
 
 export interface UseReaderAnnotationsAndDictionaryParams {
     activeDocId: string | null;
@@ -123,8 +124,7 @@ export function useReaderAnnotationsAndDictionary({
         openHighlightPopover(existing, selection.position);
     }, [activeDocId, activeTool, getBookAnnotations, openHighlightPopover]);
 
-    const closeHighlightPopover = useCallback(() => {
-        selectionInteractionSeqRef.current += 1;
+    const resetTransientSelectionUi = useCallback(() => {
         setShowColorPicker(false);
         setColorPickerMode("actions");
         setDictionaryOrigin("existing-highlight");
@@ -139,8 +139,22 @@ export function useReaderAnnotationsAndDictionary({
         setDictionaryLookupLoading(false);
         setDictionaryLookupSaved(false);
         setReflowSelection(null);
+    }, []);
+
+    const handleSelectionInteractionStart = useCallback(() => {
+        selectionInteractionSeqRef.current += 1;
+        setReflowSelection(null);
+    }, []);
+
+    const handleSelectionDragConfirmed = useCallback(() => {
+        resetTransientSelectionUi();
+    }, [resetTransientSelectionUi]);
+
+    const closeHighlightPopover = useCallback(() => {
+        selectionInteractionSeqRef.current += 1;
+        resetTransientSelectionUi();
         readerRef.current?.clearSelection?.();
-    }, [readerRef]);
+    }, [readerRef, resetTransientSelectionUi]);
 
     const clearReflowSelection = useCallback(() => {
         setReflowSelection(null);
@@ -419,7 +433,8 @@ export function useReaderAnnotationsAndDictionary({
         if (activeTool === "highlight") {
             if (!activeDocId) return;
             const now = Date.now();
-            const key = `${activeDocId}::${cfi}::${text}`;
+            const identity = { sectionIndex: selection.sectionIndex, cfi, text };
+            const key = `${activeDocId}::${selectionIdentityKey(identity)}`;
             const last = lastHighlightCreationRef.current;
             if (last && last.key === key && (last.inFlight || now - last.at < 500)) return;
 
@@ -435,18 +450,18 @@ export function useReaderAnnotationsAndDictionary({
             }
 
             lastHighlightCreationRef.current = { key, inFlight: true, at: now };
-            const created = await createHighlightForSelection(
-                { cfi, text },
-                activeHighlightColor,
-            );
-            if (created) {
-                if (lastHighlightCreationRef.current?.key === key) {
-                    lastHighlightCreationRef.current = { key, inFlight: false, at: Date.now() };
-                }
-            } else if (lastHighlightCreationRef.current?.key === key) {
-                lastHighlightCreationRef.current = null;
+            const created = await createHighlightForSelection({ cfi, text }, activeHighlightColor);
+            if (lastHighlightCreationRef.current?.key === key) {
+                lastHighlightCreationRef.current = created
+                    ? { key, inFlight: false, at: Date.now() }
+                    : null;
             }
-            if (selectionInteractionSeqRef.current === interactionId) {
+            if (!created) {
+                return;
+            }
+            if (selectionInteractionSeqRef.current !== interactionId) return;
+            const live = readerRef.current?.getSelectionFromDocument?.() ?? null;
+            if (matchesSelectionIdentity(live, identity)) {
                 closeHighlightPopover();
             }
             return;
@@ -741,6 +756,8 @@ export function useReaderAnnotationsAndDictionary({
         handlePdfCopy,
         reflowSelection,
         clearReflowSelection,
+        handleSelectionInteractionStart,
+        handleSelectionDragConfirmed,
         closeHighlightPopover,
         handleReflowDefine,
         handleReflowCopy,
