@@ -461,7 +461,7 @@ export function useReaderAnnotationsAndDictionary({
                 return;
             }
             if (selectionInteractionSeqRef.current !== interactionId) return;
-            const live = readerRef.current?.getSelectionFromDocument?.() ?? null;
+            const live = readerRef.current?.getSelectionFromDocument?.(identity.sectionIndex) ?? null;
             if (matchesSelectionIdentity(live, identity)) {
                 closeHighlightPopover();
             }

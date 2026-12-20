@@ -2728,8 +2728,8 @@ export class FoliateEngine {
         }
     }
 
-    getSelectionFromDocument(): { text: string; cfi: string; sectionIndex: number; range: Range } | null {
-        return this.selectionController.getSelectionFromDocument();
+    getSelectionFromDocument(sectionIndex?: number): { text: string; cfi: string; sectionIndex: number; range: Range } | null {
+        return this.selectionController.getSelectionFromDocument(sectionIndex);
     }
 
     setupIframeSelectionListener(callback: (selection: ReaderTextSelection) => void): void {

@@ -220,6 +220,8 @@ function makeSelectionControllerHarness(options: { failRangeAnchor?: boolean } =
     return {
         controller,
         doc,
+        iframe,
+        ownerDoc,
         callback,
         onSelectionCleared,
         onSelectionInteractionStart,
@@ -246,24 +248,44 @@ function runFallbackSelectionScript(
     getSelection: () => any,
     options: { cfi?: string; setSelectionNavLockUntil?: (until: number) => void } = {},
 ) {
-    const frame = { getBoundingClientRect: () => new DOMRect(0, 0, 400, 600) };
+    const frame = {
+        getBoundingClientRect: () => new DOMRect(0, 0, 400, 600),
+    } as any;
     const winListeners = new Map<string, Array<(event: any) => void>>();
+    const parentWinListeners = new Map<string, Array<(event: any) => void>>();
+    const parentDocListeners = new Map<string, Array<(event: any) => void>>();
+    const addListener = (map: Map<string, Array<(event: any) => void>>, type: string, handler: (event: any) => void) => {
+        const list = map.get(type) ?? [];
+        list.push(handler);
+        map.set(type, list);
+    };
+    const removeListener = (map: Map<string, Array<(event: any) => void>>, type: string, handler: (event: any) => void) => {
+        const list = map.get(type);
+        if (!list) return;
+        const index = list.indexOf(handler);
+        if (index >= 0) list.splice(index, 1);
+        if (list.length === 0) map.delete(type);
+    };
+    const parentDocument: any = {
+        visibilityState: "visible",
+        activeElement: null,
+        hasFocus: () => true,
+        addEventListener: (type: string, handler: (event: any) => void) => addListener(parentDocListeners, type, handler),
+        removeEventListener: (type: string, handler: (event: any) => void) => removeListener(parentDocListeners, type, handler),
+    };
+    const parentWindow: any = {
+        document: parentDocument,
+        hasFocus: () => true,
+        postMessage: vi.fn(),
+        addEventListener: (type: string, handler: (event: any) => void) => addListener(parentWinListeners, type, handler),
+        removeEventListener: (type: string, handler: (event: any) => void) => removeListener(parentWinListeners, type, handler),
+    };
     const win: any = {
         frameElement: frame,
         matchMedia: () => ({ matches: false }),
-        parent: { postMessage: vi.fn() },
-        addEventListener: (type: string, handler: (event: any) => void) => {
-            const list = winListeners.get(type) ?? [];
-            list.push(handler);
-            winListeners.set(type, list);
-        },
-        removeEventListener: (type: string, handler: (event: any) => void) => {
-            const list = winListeners.get(type);
-            if (!list) return;
-            const index = list.indexOf(handler);
-            if (index >= 0) list.splice(index, 1);
-            if (list.length === 0) winListeners.delete(type);
-        },
+        parent: parentWindow,
+        addEventListener: (type: string, handler: (event: any) => void) => addListener(winListeners, type, handler),
+        removeEventListener: (type: string, handler: (event: any) => void) => removeListener(winListeners, type, handler),
     };
     Object.defineProperty(doc, "defaultView", { configurable: true, value: win });
     Object.defineProperty(doc, "getSelection", { configurable: true, value: getSelection });
@@ -283,10 +305,24 @@ function runFallbackSelectionScript(
         const event = new Event(type);
         for (const handler of winListeners.get(type) ?? []) handler(event);
     };
+    const fireParentWin = (type: string, props: Record<string, unknown> = {}) => {
+        const event = new Event(type);
+        Object.assign(event, props);
+        for (const handler of parentWinListeners.get(type) ?? []) handler(event);
+    };
+    const fireParentDoc = (type: string) => {
+        const event = new Event(type);
+        for (const handler of parentDocListeners.get(type) ?? []) handler(event);
+    };
     return {
         controller,
         win,
+        frame,
+        parentDocument,
+        parentWindow,
         fireWin,
+        fireParentWin,
+        fireParentDoc,
         postMessage: win.parent.postMessage as ReturnType<typeof vi.fn>,
     };
 }
@@ -307,6 +343,119 @@ function dispatchFallbackKey(doc: Document, type: "keydown" | "keyup", key: stri
     const event = new Event(type, { bubbles: true });
     Object.assign(event, { key, shiftKey: false, ctrlKey: false, ...props });
     doc.dispatchEvent(event);
+}
+
+function makeTwoSectionHarness() {
+    const ownerWinListeners = new Map<string, Array<(event: any) => void>>();
+    const ownerDocListeners = new Map<string, Array<(event: any) => void>>();
+    const add = (map: Map<string, Array<(event: any) => void>>, type: string, handler: (event: any) => void) => {
+        const list = map.get(type) ?? [];
+        list.push(handler);
+        map.set(type, list);
+    };
+    const remove = (map: Map<string, Array<(event: any) => void>>, type: string, handler: (event: any) => void) => {
+        const list = map.get(type);
+        if (!list) return;
+        const index = list.indexOf(handler);
+        if (index >= 0) list.splice(index, 1);
+        if (list.length === 0) map.delete(type);
+    };
+    const countMap = (map: Map<string, Array<(event: any) => void>>) =>
+        [...map.values()].reduce((total, list) => total + list.length, 0);
+    const ownerWin: any = {
+        addEventListener: (type: string, handler: (event: any) => void) => add(ownerWinListeners, type, handler),
+        removeEventListener: (type: string, handler: (event: any) => void) => remove(ownerWinListeners, type, handler),
+    };
+    const ownerDoc: any = {
+        visibilityState: "visible",
+        defaultView: ownerWin,
+        addEventListener: (type: string, handler: (event: any) => void) => add(ownerDocListeners, type, handler),
+        removeEventListener: (type: string, handler: (event: any) => void) => remove(ownerDocListeners, type, handler),
+    };
+    const makeSection = (name: string) => {
+        const doc = document.implementation.createHTMLDocument(name);
+        const docListeners = new Map<string, Array<(event: any) => void>>();
+        const winListeners = new Map<string, Array<(event: any) => void>>();
+        const range = { cloneRange: () => range, getClientRects: () => [new DOMRect(10, 20, 30, 10)], getBoundingClientRect: () => new DOMRect(10, 20, 30, 10) };
+        let selection: any = { isCollapsed: true, rangeCount: 0, toString: () => "", getRangeAt: () => range };
+        Object.defineProperty(doc, "getSelection", { configurable: true, value: () => selection });
+        Object.defineProperty(doc, "addEventListener", {
+            configurable: true,
+            value: (type: string, handler: (event: any) => void) => add(docListeners, type, handler),
+        });
+        Object.defineProperty(doc, "removeEventListener", {
+            configurable: true,
+            value: (type: string, handler: (event: any) => void) => remove(docListeners, type, handler),
+        });
+        const iframe = {
+            contentDocument: doc,
+            contentWindow: null as any,
+            ownerDocument: ownerDoc,
+            getBoundingClientRect: () => new DOMRect(100, 50, 600, 900),
+        } as unknown as HTMLIFrameElement;
+        const win: any = {
+            frameElement: iframe,
+            addEventListener: (type: string, handler: (event: any) => void) => add(winListeners, type, handler),
+            removeEventListener: (type: string, handler: (event: any) => void) => remove(winListeners, type, handler),
+            matchMedia: () => ({ matches: false }),
+        };
+        (iframe as any).contentWindow = win;
+        Object.defineProperty(doc, "defaultView", { configurable: true, value: win });
+        const fireDoc = (type: string, event: any = {}) => {
+            for (const handler of docListeners.get(type) ?? []) handler(event);
+        };
+        const fireWin = (type: string, event: any = {}) => {
+            for (const handler of winListeners.get(type) ?? []) handler(event);
+        };
+        const setSelection = (text: string) => {
+            selection = text
+                ? { isCollapsed: false, rangeCount: 1, toString: () => text, getRangeAt: () => range }
+                : { isCollapsed: true, rangeCount: 0, toString: () => "", getRangeAt: () => range };
+            fireDoc("selectionchange");
+        };
+        return {
+            doc,
+            win,
+            iframe,
+            fireDoc,
+            fireWin,
+            setSelection,
+            docListenerCount: () => countMap(docListeners),
+            winListenerCount: () => countMap(winListeners),
+        };
+    };
+    const first = makeSection("first");
+    const second = makeSection("second");
+    const contents = [{ index: 0, doc: first.doc }, { index: 1, doc: second.doc }];
+    const callback = vi.fn();
+    const controller = new FoliateSelectionController({
+        getView: () => ({ renderer: { getContents: () => contents } }),
+        getBook: () => ({}),
+        getViewScale: () => 1,
+        getCFIFromRange: (index: number) => `cfi-${index}`,
+        pendingTimeouts: new Set(),
+        setSelectionNavLockUntil: () => {},
+        getLastAnnotationActivatedAt: () => 0,
+    });
+    controller.setupIframeSelectionListener(callback);
+    return {
+        controller,
+        callback,
+        contents,
+        first,
+        second,
+        ownerDoc,
+        ownerWin,
+        ownerListenerCount: () => countMap(ownerWinListeners) + countMap(ownerDocListeners),
+        ownerWinListenerCount: () => countMap(ownerWinListeners),
+        ownerDocListenerCount: () => countMap(ownerDocListeners),
+        fireOwnerWin: (type: string, event: any = {}) => {
+            for (const handler of ownerWinListeners.get(type) ?? []) handler(event);
+        },
+        fireOwnerDoc: (type: string, event: any = {}) => {
+            for (const handler of ownerDocListeners.get(type) ?? []) handler(event);
+        },
+    };
 }
 
 afterEach(() => {
@@ -351,15 +500,20 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         const h = makeSelectionControllerHarness();
         h.fireWin("touchstart", { changedTouches: [{ clientX: 10, clientY: 20 }] });
         h.fireWin("touchend", { changedTouches: [{ clientX: 10, clientY: 20 }] });
+        h.setSelection("hello");
         h.fireWin("mouseup", { clientX: 10, clientY: 20 });
         vi.advanceTimersByTime(20);
         expect(h.callback).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(300);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        expect(h.callback.mock.calls[0][0]).toMatchObject({ text: "hello" });
 
         h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 2, clientX: 10, clientY: 20 });
-        h.setSelection("hello");
+        h.setSelection("world");
         h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 2, clientX: 40, clientY: 20 });
         vi.advanceTimersByTime(20);
-        expect(h.callback).toHaveBeenCalledTimes(1);
+        expect(h.callback).toHaveBeenCalledTimes(2);
+        expect(h.callback.mock.calls[1][0]).toMatchObject({ text: "world" });
     });
 
     it("uses touch settle for native handle drags after touchend and starts one interaction per drag", () => {
@@ -725,16 +879,19 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         expect(h.onSelectionDragConfirmed).toHaveBeenCalledTimes(1);
     });
 
-    it("clears a pending long-press probe after its windows so later selectionchange is not hijacked", () => {
+    it("uses touch settle for a selection appearing after the long-press cancel probe window", () => {
         const h = makeSelectionControllerHarness();
         h.fireWin("touchstart", { changedTouches: [{ clientX: 10, clientY: 20 }] });
         h.fireWin("touchcancel", { changedTouches: [{ clientX: 10, clientY: 20 }] });
         vi.advanceTimersByTime(120);
         const starts = h.onSelectionInteractionStart.mock.calls.length;
         h.setSelection("hello");
-        vi.advanceTimersByTime(20);
-        expect(h.onSelectionInteractionStart.mock.calls.length).toBe(starts);
+        expect(h.onSelectionInteractionStart.mock.calls.length).toBe(starts + 1);
+        vi.advanceTimersByTime(100);
+        expect(h.callback).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(200);
         expect(h.callback).toHaveBeenCalledTimes(1);
+        expect(h.callback.mock.calls[0][0]).toMatchObject({ text: "hello" });
     });
 
     it("cancels pending mouse, keyboard, and touch captures when a new pointerdown starts", () => {
@@ -911,7 +1068,7 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         vi.advanceTimersByTime(500);
         expect(h.onSelectionCleared).not.toHaveBeenCalled();
         h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 2, clientX: 40, clientY: 20 });
-        vi.advanceTimersByTime(20);
+        vi.advanceTimersByTime(450);
         expect(h.onSelectionCleared).toHaveBeenCalledTimes(1);
         h.setSelection("", true);
         vi.advanceTimersByTime(100);
@@ -925,7 +1082,7 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 4, clientX: 40, clientY: 20 });
         h.setSelection("", true);
         h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 4, clientX: 40, clientY: 20 });
-        vi.advanceTimersByTime(20);
+        vi.advanceTimersByTime(450);
         expect(h.onSelectionCleared).toHaveBeenCalledTimes(2);
     });
 
@@ -1012,7 +1169,7 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
         h.setSelection("hello");
         h.fireOwnerWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 120, clientY: 90 });
-        vi.advanceTimersByTime(20);
+        vi.advanceTimersByTime(450);
         expect(h.callback).toHaveBeenCalledTimes(1);
         expect(h.callback.mock.calls[0][0].position).toEqual({ x: 120, y: 90 });
     });
@@ -1348,7 +1505,7 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
             hasSelection: true,
         }), "*");
 
-        vi.advanceTimersByTime(500);
+        vi.advanceTimersByTime(900);
         postMessage.mockClear();
         dispatchFallbackTouch(doc, "touchstart", { clientX: 10, clientY: 20 });
         dispatchFallbackTouch(doc, "touchend", { clientX: 10, clientY: 20 });
@@ -1547,7 +1704,7 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         expect(messages()).toContainEqual(expect.objectContaining({ type: "foliate-selection", sectionIndex: 0 }));
         tap();
         expect(taps()).toHaveLength(0);
-        vi.advanceTimersByTime(500);
+        vi.advanceTimersByTime(900);
         tap();
         expect(taps()).toHaveLength(1);
         expect(taps()[0]).toMatchObject({ type: "foliate-tap", sectionIndex: 0, hasSelection: true });
@@ -1950,7 +2107,7 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         dispatchFallbackPointer(doc, "pointerup", {
             isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
         });
-        vi.advanceTimersByTime(12);
+        vi.advanceTimersByTime(420);
         expect(messages().filter((data) => data?.type === "foliate-selection")).toHaveLength(1);
         selected = false;
         doc.dispatchEvent(new Event("selectionchange"));
@@ -1998,6 +2155,393 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
             rect: { left: 0, top: 0, width: 0, height: 0 },
         });
         controller.destroy();
+        vi.useRealTimers();
+    });
+
+    it("keeps an active drag when owner blur only moves focus into the section iframe", () => {
+        const h = makeSelectionControllerHarness();
+        Object.defineProperty(h.doc, "hasFocus", { configurable: true, value: () => true });
+        h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        h.setSelection("hello");
+        h.ownerDoc.activeElement = h.iframe;
+        h.ownerDoc.hasFocus = () => true;
+        h.fireOwnerWin("blur", {});
+        h.fireOwnerDoc("blur", {});
+        h.fireWin("focus", {});
+        h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20 });
+        vi.advanceTimersByTime(20);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        expect(h.callback.mock.calls[0][0]).toMatchObject({ text: "hello" });
+
+        const realBlur = makeSelectionControllerHarness();
+        realBlur.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        realBlur.setSelection("hello");
+        realBlur.ownerDoc.activeElement = {};
+        realBlur.fireOwnerWin("blur", {});
+        realBlur.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20 });
+        vi.advanceTimersByTime(100);
+        expect(realBlur.callback).not.toHaveBeenCalled();
+
+        const unfocused = makeSelectionControllerHarness();
+        unfocused.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        unfocused.setSelection("hello");
+        unfocused.ownerDoc.activeElement = unfocused.iframe;
+        unfocused.ownerDoc.hasFocus = () => false;
+        unfocused.fireOwnerWin("blur", {});
+        unfocused.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20 });
+        vi.advanceTimersByTime(100);
+        expect(unfocused.callback).not.toHaveBeenCalled();
+    });
+
+    it("defers multi-click selection commits and commits only the final selection once", () => {
+        const h = makeSelectionControllerHarness();
+        const click = (text: string) => {
+            h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+            h.setSelection(text);
+            h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+            h.fireWin("mouseup", { clientX: 10, clientY: 20 });
+        };
+        click("hello");
+        vi.advanceTimersByTime(100);
+        expect(h.callback).not.toHaveBeenCalled();
+        click("hello world");
+        vi.advanceTimersByTime(100);
+        expect(h.callback).not.toHaveBeenCalled();
+        click("hello world!");
+        vi.advanceTimersByTime(399);
+        expect(h.callback).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(20);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        expect(h.callback.mock.calls[0][0]).toMatchObject({ text: "hello world!" });
+
+        const double = makeSelectionControllerHarness();
+        const doubleClick = (text: string) => {
+            double.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+            double.setSelection(text);
+            double.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+            double.fireWin("mouseup", { clientX: 10, clientY: 20 });
+        };
+        doubleClick("first");
+        vi.advanceTimersByTime(120);
+        doubleClick("second");
+        vi.advanceTimersByTime(420);
+        expect(double.callback).toHaveBeenCalledTimes(1);
+        expect(double.callback.mock.calls[0][0]).toMatchObject({ text: "second" });
+    });
+
+    it("prunes listeners for sections removed from renderer contents", () => {
+        const h = makeTwoSectionHarness();
+        expect(h.first.docListenerCount()).toBeGreaterThan(0);
+        expect(h.first.winListenerCount()).toBeGreaterThan(0);
+        const ownerBefore = h.ownerListenerCount();
+        const ownerWinBefore = h.ownerWinListenerCount();
+        const ownerDocBefore = h.ownerDocListenerCount();
+
+        h.contents.splice(0, 1);
+        h.controller.setupIframeSelectionListener(h.callback);
+
+        expect(h.first.docListenerCount()).toBe(0);
+        expect(h.first.winListenerCount()).toBe(0);
+        expect(h.ownerWinListenerCount()).toBe(ownerWinBefore - 4);
+        expect(h.ownerDocListenerCount()).toBe(ownerDocBefore - 5);
+        expect(h.ownerListenerCount()).toBe(ownerBefore - 9);
+        expect(h.second.docListenerCount()).toBeGreaterThan(0);
+        expect(h.second.winListenerCount()).toBeGreaterThan(0);
+
+        h.second.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        h.second.setSelection("hello");
+        h.second.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20 });
+        vi.advanceTimersByTime(20);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        expect(h.callback.mock.calls[0][0]).toMatchObject({ sectionIndex: 1, cfi: "cfi-1", text: "hello" });
+
+        h.controller.destroy();
+        expect(h.ownerListenerCount()).toBe(0);
+        expect(h.second.docListenerCount()).toBe(0);
+        expect(h.second.winListenerCount()).toBe(0);
+    });
+
+    it("returns live selection only for the requested section index", () => {
+        const staleDoc = document.implementation.createHTMLDocument("stale");
+        const liveDoc = document.implementation.createHTMLDocument("live");
+        const staleRange = { getBoundingClientRect: () => new DOMRect(0, 0, 10, 10) };
+        const liveRange = { getBoundingClientRect: () => new DOMRect(20, 20, 10, 10) };
+        Object.defineProperty(staleDoc, "getSelection", {
+            configurable: true,
+            value: () => ({ isCollapsed: false, rangeCount: 1, toString: () => "old", getRangeAt: () => staleRange }),
+        });
+        Object.defineProperty(liveDoc, "getSelection", {
+            configurable: true,
+            value: () => ({ isCollapsed: false, rangeCount: 1, toString: () => "new", getRangeAt: () => liveRange }),
+        });
+        const controller = new FoliateSelectionController({
+            getView: () => ({ renderer: { getContents: () => [{ index: 0, doc: staleDoc }, { index: 2, doc: liveDoc }] } }),
+            getBook: () => ({}),
+            getViewScale: () => 1,
+            getCFIFromRange: (index) => `cfi-${index}`,
+            pendingTimeouts: new Set(),
+            setSelectionNavLockUntil: () => {},
+            getLastAnnotationActivatedAt: () => 0,
+        });
+        expect(controller.getSelectionFromDocument(2)).toMatchObject({
+            text: "new",
+            cfi: "cfi-2",
+            sectionIndex: 2,
+            range: liveRange,
+        });
+        expect(controller.getSelectionFromDocument(0)).toMatchObject({ text: "old", sectionIndex: 0 });
+        expect(controller.getSelectionFromDocument()).toMatchObject({ text: "old", sectionIndex: 0 });
+        expect(controller.getSelectionFromDocument(1)).toBeNull();
+        expect(controller.getSelectionFromDocument(-1)).toBeNull();
+        controller.destroy();
+    });
+
+    it("does not commit on touch pointerup before touch settle", () => {
+        const h = makeSelectionControllerHarness();
+        h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "touch", pointerId: 7, clientX: 10, clientY: 20 });
+        h.fireWin("touchstart", { changedTouches: [{ clientX: 10, clientY: 20 }] });
+        h.setSelection("hello");
+        h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "touch", pointerId: 7, clientX: 40, clientY: 20 });
+        vi.advanceTimersByTime(100);
+        expect(h.callback).not.toHaveBeenCalled();
+        h.fireWin("touchend", { changedTouches: [{ clientX: 40, clientY: 20 }] });
+        vi.advanceTimersByTime(300);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        expect(h.callback.mock.calls[0][0]).toMatchObject({ text: "hello" });
+    });
+
+    it("starts a new touch handle-drag interaction on first change even when selection returns", () => {
+        const h = makeSelectionControllerHarness();
+        h.fireWin("touchstart", { changedTouches: [{ clientX: 10, clientY: 20 }] });
+        h.setSelection("hello");
+        h.fireWin("touchend", { changedTouches: [{ clientX: 10, clientY: 20 }] });
+        vi.advanceTimersByTime(300);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        const startsAfterA = h.onSelectionInteractionStart.mock.calls.length;
+        h.setSelection("hello world");
+        expect(h.onSelectionInteractionStart).toHaveBeenCalledTimes(startsAfterA + 1);
+        h.setSelection("hello");
+        expect(h.onSelectionInteractionStart).toHaveBeenCalledTimes(startsAfterA + 1);
+        vi.advanceTimersByTime(100);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(200);
+        expect(h.callback).toHaveBeenCalledTimes(2);
+        expect(h.callback.mock.calls[1][0]).toMatchObject({ text: "hello" });
+    });
+
+    it("preserves an active mouse drag across same-section selection changes until release", () => {
+        const h = makeSelectionControllerHarness();
+        h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        h.setSelection("hello");
+        vi.advanceTimersByTime(200);
+        expect(h.callback).not.toHaveBeenCalled();
+        h.fireWin("pointermove", { pointerType: "mouse", pointerId: 1, clientX: 25, clientY: 20 });
+        h.setSelection("hello world");
+        vi.advanceTimersByTime(200);
+        expect(h.callback).not.toHaveBeenCalled();
+        h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 25, clientY: 20 });
+        h.fireWin("mouseup", { clientX: 25, clientY: 20 });
+        vi.advanceTimersByTime(20);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        expect(h.callback.mock.calls[0][0]).toMatchObject({ text: "hello world" });
+    });
+
+    it("defers fallback click-release commits across multi-clicks", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
+        const doc = document.implementation.createHTMLDocument("fallback-multiclick");
+        const node = {};
+        let text = "hello";
+        const { controller, postMessage } = runFallbackSelectionScript(doc, () => ({
+            isCollapsed: false,
+            rangeCount: 1,
+            toString: () => text,
+            getRangeAt: () => ({
+                startContainer: node,
+                startOffset: 0,
+                endContainer: node,
+                endOffset: text.length,
+                getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+            }),
+        }));
+        const selections = () => postMessage.mock.calls
+            .map(([data]: any[]) => data)
+            .filter((data) => data?.type === "foliate-selection");
+        const click = (next: string) => {
+            text = next;
+            dispatchFallbackPointer(doc, "pointerdown", {
+                isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+            });
+            doc.dispatchEvent(new Event("selectionchange"));
+            dispatchFallbackPointer(doc, "pointerup", {
+                isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+            });
+            doc.dispatchEvent(new MouseEvent("mouseup", { clientX: 10, clientY: 20 }));
+        };
+        click("hello");
+        vi.advanceTimersByTime(100);
+        expect(selections()).toHaveLength(0);
+        click("hello world");
+        vi.advanceTimersByTime(100);
+        expect(selections()).toHaveLength(0);
+        click("hello world!");
+        vi.advanceTimersByTime(399);
+        expect(selections()).toHaveLength(0);
+        vi.advanceTimersByTime(20);
+        expect(selections()).toHaveLength(1);
+        expect(selections()[0]).toMatchObject({ type: "foliate-selection", text: "hello world!" });
+        controller.destroy();
+        vi.useRealTimers();
+    });
+
+    it("uses fallback touch settle after cancel when selection appears past the probe window", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
+        const doc = document.implementation.createHTMLDocument("fallback-late-cancel");
+        const node = {};
+        let text = "";
+        const range = {
+            startContainer: node,
+            startOffset: 0,
+            endContainer: node,
+            endOffset: 5,
+            getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+        };
+        const { controller, postMessage } = runFallbackSelectionScript(doc, () => text
+            ? { isCollapsed: false, rangeCount: 1, toString: () => text, getRangeAt: () => range }
+            : { isCollapsed: true, rangeCount: 0, toString: () => "", getRangeAt: () => range });
+        const messages = () => postMessage.mock.calls.map(([data]: any[]) => data);
+        dispatchFallbackTouch(doc, "touchstart", { clientX: 10, clientY: 20 });
+        doc.dispatchEvent(new Event("touchcancel"));
+        vi.advanceTimersByTime(120);
+        text = "late";
+        doc.dispatchEvent(new Event("selectionchange"));
+        expect(messages()).toContainEqual(expect.objectContaining({
+            type: "foliate-selection-interaction-start",
+            sectionIndex: 0,
+        }));
+        vi.advanceTimersByTime(100);
+        expect(messages().filter((data) => data?.type === "foliate-selection")).toHaveLength(0);
+        vi.advanceTimersByTime(200);
+        expect(messages().filter((data) => data?.type === "foliate-selection")).toHaveLength(1);
+        controller.destroy();
+        vi.useRealTimers();
+    });
+
+    it("releases and cancels fallback pointers from parent window hooks", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
+        const makeHarness = () => {
+            const doc = document.implementation.createHTMLDocument("fallback-parent-hooks");
+            const node = {};
+            let text = "";
+            const range = {
+                startContainer: node,
+                startOffset: 0,
+                endContainer: node,
+                endOffset: 5,
+                getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+            };
+            const harness = runFallbackSelectionScript(doc, () => text
+                ? { isCollapsed: false, rangeCount: 1, toString: () => text, getRangeAt: () => range }
+                : { isCollapsed: true, rangeCount: 0, toString: () => "", getRangeAt: () => range });
+            return {
+                ...harness,
+                doc,
+                setText: (value: string) => { text = value; },
+                selections: () => harness.postMessage.mock.calls
+                    .map(([data]: any[]) => data)
+                    .filter((data) => data?.type === "foliate-selection"),
+            };
+        };
+
+        const release = makeHarness();
+        release.setText("outside");
+        dispatchFallbackPointer(release.doc, "pointerdown", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+        });
+        release.doc.dispatchEvent(new Event("selectionchange"));
+        release.fireParentWin("pointerup", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20,
+        });
+        vi.advanceTimersByTime(20);
+        expect(release.selections()).toHaveLength(1);
+        expect(release.selections()[0]).toMatchObject({ text: "outside" });
+        release.controller.destroy();
+
+        const hidden = makeHarness();
+        hidden.setText("hidden");
+        dispatchFallbackPointer(hidden.doc, "pointerdown", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+        });
+        hidden.parentDocument.visibilityState = "hidden";
+        hidden.fireParentDoc("visibilitychange");
+        dispatchFallbackPointer(hidden.doc, "pointerup", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20,
+        });
+        vi.advanceTimersByTime(100);
+        expect(hidden.selections()).toHaveLength(0);
+        hidden.controller.destroy();
+        vi.useRealTimers();
+    });
+
+    it("ignores fallback parent blur when focus moves into the iframe but cancels on real blur", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
+        const makeHarness = () => {
+            const doc = document.implementation.createHTMLDocument("fallback-parent-blur");
+            Object.defineProperty(doc, "hasFocus", { configurable: true, value: () => true });
+            const node = {};
+            let text = "";
+            const range = {
+                startContainer: node,
+                startOffset: 0,
+                endContainer: node,
+                endOffset: 5,
+                getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+            };
+            const harness = runFallbackSelectionScript(doc, () => text
+                ? { isCollapsed: false, rangeCount: 1, toString: () => text, getRangeAt: () => range }
+                : { isCollapsed: true, rangeCount: 0, toString: () => "", getRangeAt: () => range });
+            return {
+                ...harness,
+                doc,
+                setText: (value: string) => { text = value; },
+                selections: () => harness.postMessage.mock.calls
+                    .map(([data]: any[]) => data)
+                    .filter((data) => data?.type === "foliate-selection"),
+            };
+        };
+
+        const focused = makeHarness();
+        focused.setText("focused");
+        dispatchFallbackPointer(focused.doc, "pointerdown", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+        });
+        focused.parentDocument.activeElement = focused.frame;
+        focused.parentDocument.hasFocus = () => true;
+        focused.fireParentWin("blur");
+        dispatchFallbackPointer(focused.doc, "pointerup", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20,
+        });
+        vi.advanceTimersByTime(20);
+        expect(focused.selections()).toHaveLength(1);
+        expect(focused.selections()[0]).toMatchObject({ text: "focused" });
+        focused.controller.destroy();
+
+        const real = makeHarness();
+        real.setText("real");
+        dispatchFallbackPointer(real.doc, "pointerdown", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+        });
+        real.parentDocument.activeElement = null;
+        real.fireParentWin("blur");
+        dispatchFallbackPointer(real.doc, "pointerup", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20,
+        });
+        vi.advanceTimersByTime(100);
+        expect(real.selections()).toHaveLength(0);
+        real.controller.destroy();
         vi.useRealTimers();
     });
 });

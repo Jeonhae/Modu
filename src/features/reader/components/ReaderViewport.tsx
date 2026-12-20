@@ -47,7 +47,7 @@ export interface ReaderViewportHandle {
     /** Text a CFI covers in a loaded section; '' when unresolved. */
     resolveCfiText: (cfi: string) => Promise<string>;
     loadAnnotations: (annotations: Annotation[]) => Promise<void>;
-    getSelectionFromDocument: () => { text: string; cfi: string; sectionIndex: number } | null;
+    getSelectionFromDocument: (sectionIndex?: number) => { text: string; cfi: string; sectionIndex: number } | null;
     clearSelection: () => void;
     
     getSectionFractions: () => number[];
@@ -233,7 +233,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         updateInkAnnotation: (annotation: Annotation) => updateInkAnnotation(annotation),
         resolveCfiText: async (cfi: string) => (await getEngine()?.resolveCfiText(cfi)) ?? '',
         loadAnnotations: (annotations: Annotation[]) => loadAnnotations(annotations),
-        getSelectionFromDocument: () => getSelection(),
+        getSelectionFromDocument: (sectionIndex?: number) => getSelection(sectionIndex),
         clearSelection: () => clearSelection(),
         getVisibleTextForTts: () => getVisibleTextForTts(),
         getAllSectionsForAudio: () => getAllSectionsForAudio(),

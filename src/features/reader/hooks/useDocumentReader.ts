@@ -71,7 +71,7 @@ export interface UseDocumentReaderReturn {
     goToAnnotation: (annotation: Annotation) => Promise<void>;
     goToInkAnnotation: (annotation: Annotation) => Promise<void>;
     
-    getSelection: () => { text: string; cfi: string; sectionIndex: number } | null;
+    getSelection: (sectionIndex?: number) => { text: string; cfi: string; sectionIndex: number } | null;
     clearSelection: () => void;
     getVisibleTextForTts: () => { text: string; startWordId: string } | null;
     getAllSectionsForAudio: () => Promise<{ id: string; title: string; text: string }[]>;
@@ -400,8 +400,8 @@ export function useDocumentReader(options: UseDocumentReaderOptions = {}): UseDo
         await engineRef.current?.goToInkAnnotation(annotation);
     }, []);
 
-    const getSelection = useCallback(() => {
-        return engineRef.current?.getSelectionFromDocument() || null;
+    const getSelection = useCallback((sectionIndex?: number) => {
+        return engineRef.current?.getSelectionFromDocument(sectionIndex) || null;
     }, []);
 
     const clearSelection = useCallback(() => {

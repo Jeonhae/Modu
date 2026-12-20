@@ -16,6 +16,8 @@ import {
     selectionIdentityKey,
 } from "../lib/selection-lifecycle";
 
+const SELECTION_CLICK_SETTLE_DELAY = 400;
+
 export interface FoliateSelectionHost {
     getView: () => any;
     getBook: () => any;
@@ -38,14 +40,18 @@ export class FoliateSelectionController {
     private postMessageHandler: ((event: MessageEvent) => void) | null = null;
     private postMessageSelectionKeys = new Map<number, string>();
     private attachedCleanups = new Set<() => void>();
+    private sectionCleanups = new Map<Document, Set<() => void>>();
     private lastTapNotifiedAt = 0;
 
     constructor(private readonly host: FoliateSelectionHost) {}
 
-    getSelectionFromDocument(): { text: string; cfi: string; sectionIndex: number; range: Range } | null {
+    getSelectionFromDocument(sectionIndex?: number): { text: string; cfi: string; sectionIndex: number; range: Range } | null {
         const view = this.host.getView();
         const book = this.host.getBook();
         if (!view || !book) {
+            return null;
+        }
+        if (sectionIndex !== undefined && !isValidSectionIndex(sectionIndex)) {
             return null;
         }
 
@@ -54,6 +60,7 @@ export class FoliateSelectionController {
 
             for (const content of contents) {
                 if (!content || typeof content.index !== "number") continue;
+                if (sectionIndex !== undefined && content.index !== sectionIndex) continue;
 
                 const doc = content.doc;
                 if (!doc) continue;
@@ -242,6 +249,7 @@ export class FoliateSelectionController {
         }
 
         const contents = view.renderer.getContents?.() || [];
+        this.pruneDetachedSections(contents);
         const activeSectionIndexes = new Set(contents.map((content: any) => content?.index));
         for (const sectionIndex of [...this.postMessageSelectionKeys.keys()]) {
             if (!activeSectionIndexes.has(sectionIndex)) {
@@ -271,6 +279,21 @@ export class FoliateSelectionController {
         }
     }
 
+    private pruneDetachedSections(contents: any[]): void {
+        const activeDocs = new Set<Document>();
+        for (const content of contents) {
+            if (content?.doc) activeDocs.add(content.doc as Document);
+        }
+        for (const [doc, cleanups] of [...this.sectionCleanups]) {
+            if (activeDocs.has(doc)) continue;
+            this.sectionCleanups.delete(doc);
+            this.iframeListenersAttached.delete(doc);
+            for (const cleanup of [...cleanups]) {
+                cleanup();
+            }
+        }
+    }
+
     private attachSelectionListenersToIframe(
         iframe: HTMLIFrameElement,
         index: number,
@@ -296,11 +319,25 @@ export class FoliateSelectionController {
                 doc.body.style.touchAction = "manipulation";
             }
 
+            const sectionCleanups = new Set<() => void>();
+            this.sectionCleanups.set(doc, sectionCleanups);
+            const addCleanup = (cleanup: () => void) => {
+                sectionCleanups.add(cleanup);
+                this.attachedCleanups.add(cleanup);
+            };
+            addCleanup(() => {
+                try {
+                    delete (doc as any).__modu_selection_attached;
+                } catch {
+                }
+            });
+
             let lastSelectionKey = "";
             let lastKeyboardDragKey = "";
             let hasReportedSelection = false;
             let captureTimeout: number | null = null;
             let keyboardTimeout: number | null = null;
+            let pointerReleaseHandled = false;
             let lastSelectionCapturedAt = 0;
             let pointer: {
                 id: number;
@@ -380,11 +417,12 @@ export class FoliateSelectionController {
                     if (typeof target.removeEventListener === "function") {
                         target.removeEventListener(type, handler as EventListener, options);
                     }
+                    sectionCleanups.delete(cleanup);
                     this.attachedCleanups.delete(cleanup);
                 };
-                this.attachedCleanups.add(cleanup);
+                addCleanup(cleanup);
             };
-            this.attachedCleanups.add(() => {
+            addCleanup(() => {
                 clearCaptureTimer();
                 clearKeyboardTimer();
                 clearLongPressTimers();
@@ -457,6 +495,17 @@ export class FoliateSelectionController {
                 && lastNonTouchDownAt < lastTouchSelectionEndedAt
                 && Date.now() - lastTouchSelectionEndedAt <= SELECTION_COMPAT_MOUSE_WINDOW_MS;
             const isTouchLike = (event: { pointerType?: string } | undefined) => event?.pointerType === "touch";
+            const releaseCaptureDelay = (
+                active: { x: number; y: number; moved: boolean; dragConfirmed: boolean },
+                clientX: number,
+                clientY: number,
+            ) => {
+                const distance = Number.isFinite(clientX) && Number.isFinite(clientY)
+                    ? selectionDistance(clientX - active.x, clientY - active.y)
+                    : 0;
+                const drag = active.moved || active.dragConfirmed || isDragDistance(distance);
+                return drag ? SELECTION_CAPTURE_DELAY : SELECTION_CLICK_SETTLE_DELAY;
+            };
             const clearGestureState = () => {
                 clearCaptureTimer();
                 clearKeyboardTimer();
@@ -473,6 +522,7 @@ export class FoliateSelectionController {
                 heldKeys.clear();
                 closeKeyboardGesture();
                 lastKeyboardAt = 0;
+                pointerReleaseHandled = false;
             };
 
             const scheduleSelectionCapture = (
@@ -630,6 +680,7 @@ export class FoliateSelectionController {
                     heldKeys.clear();
                     keyboardInteractionActive = false;
                     lastKeyboardAt = 0;
+                    pointerReleaseHandled = false;
                     return;
                 }
                 cancelledGesture = false;
@@ -641,6 +692,7 @@ export class FoliateSelectionController {
                 lastTouchEndedAt = 0;
                 lastTouchSelectionEndedAt = 0;
                 lastNonTouchDownAt = Date.now();
+                pointerReleaseHandled = false;
                 pointer = {
                     id: typeof event.pointerId === "number" ? event.pointerId : 1,
                     type: event.pointerType === "pen" ? "pen" : "mouse",
@@ -691,6 +743,7 @@ export class FoliateSelectionController {
                 touchDragInteractionStarted = false;
                 pendingLongPress = false;
                 lastNonTouchDownAt = 0;
+                pointerReleaseHandled = false;
                 if (touch) {
                     lastTouchStartX = touch.clientX;
                     lastTouchStartY = touch.clientY;
@@ -731,6 +784,7 @@ export class FoliateSelectionController {
             trackedAdd(win, "pointercancel", (event: PointerEvent) => {
                 if (isTouchLike(event)) {
                     lastTouchEndedAt = Date.now();
+                    lastTouchSelectionEndedAt = lastTouchEndedAt;
                     if (touchMoved) {
                         finishMovedTouchCancellation();
                         return;
@@ -740,6 +794,7 @@ export class FoliateSelectionController {
                     return;
                 }
                 pointer = null;
+                pointerReleaseHandled = false;
                 cancelledGesture = true;
                 clearCaptureTimer();
                 clearKeyboardTimer();
@@ -778,6 +833,7 @@ export class FoliateSelectionController {
 
             trackedAdd(win, "touchcancel", (event: TouchEvent) => {
                 lastTouchEndedAt = Date.now();
+                lastTouchSelectionEndedAt = lastTouchEndedAt;
                 touchSequenceActive = false;
                 if (touchMoved) {
                     finishMovedTouchCancellation();
@@ -873,32 +929,46 @@ export class FoliateSelectionController {
                 if (isCompatibilityMouse(event)) return;
                 if (cancelledGesture) {
                     pointer = null;
+                    pointerReleaseHandled = false;
                     return;
                 }
+                if (pointerReleaseHandled) {
+                    pointerReleaseHandled = false;
+                    return;
+                }
+                const active = pointer;
                 pointer = null;
                 clearCaptureTimer();
-                scheduleSelectionCapture(event, SELECTION_CAPTURE_DELAY);
+                const delay = active
+                    ? releaseCaptureDelay(active, event.clientX, event.clientY)
+                    : SELECTION_CAPTURE_DELAY;
+                scheduleSelectionCapture(event, delay);
             }, true);
 
             trackedAdd(win, "pointerup", (event: PointerEvent) => {
                 if (isTouchLike(event)) return;
                 if (!event.isPrimary || event.button !== 0) {
                     pointer = null;
+                    pointerReleaseHandled = false;
                     return;
                 }
                 if (cancelledGesture) {
                     pointer = null;
+                    pointerReleaseHandled = false;
                     return;
                 }
                 const active = pointer;
-                const elapsed = active ? Date.now() - active.at : 0;
-                const distance = active ? selectionDistance(event.clientX - active.x, event.clientY - active.y) : 0;
-                const isTap = active
-                    ? isTapGesture({ distance, elapsed, moved: active.moved })
-                    : false;
+                if (!active) {
+                    pointer = null;
+                    return;
+                }
+                const elapsed = Date.now() - active.at;
+                const distance = selectionDistance(event.clientX - active.x, event.clientY - active.y);
+                const isTap = isTapGesture({ distance, elapsed, moved: active.moved });
                 pointer = null;
+                pointerReleaseHandled = true;
                 clearCaptureTimer();
-                scheduleSelectionCapture(event, SELECTION_CAPTURE_DELAY);
+                scheduleSelectionCapture(event, releaseCaptureDelay(active, event.clientX, event.clientY));
                 if (!isTap) return;
                 const TAP_DEDUP_MS = 150;
                 if (Date.now() - this.lastTapNotifiedAt < TAP_DEDUP_MS) return;
@@ -993,18 +1063,25 @@ export class FoliateSelectionController {
                 if (event && typeof event.isPrimary === "boolean" && !event.isPrimary) return;
                 if (event && typeof event.button === "number" && event.button !== 0) {
                     pointer = null;
+                    pointerReleaseHandled = false;
                     return;
                 }
                 if (cancelledGesture) {
                     pointer = null;
+                    pointerReleaseHandled = false;
                     return;
                 }
                 const active = pointer;
                 if (active && typeof event.pointerId === "number" && active.id !== event.pointerId) return;
                 pointer = null;
                 if (!active) return;
+                pointerReleaseHandled = true;
                 clearCaptureTimer();
-                scheduleSelectionCapture(toIframeLocalEvent(event), SELECTION_CAPTURE_DELAY);
+                const localEvent = toIframeLocalEvent(event);
+                scheduleSelectionCapture(
+                    localEvent,
+                    releaseCaptureDelay(active, localEvent.clientX, localEvent.clientY),
+                );
             };
 
             const handleOwnerPointerCancel = (event: PointerEvent) => {
@@ -1012,6 +1089,7 @@ export class FoliateSelectionController {
                 if (pointer && typeof event?.pointerId === "number" && pointer.id !== event.pointerId) return;
                 if (!pointer) return;
                 pointer = null;
+                pointerReleaseHandled = false;
                 cancelledGesture = true;
                 clearCaptureTimer();
                 clearKeyboardTimer();
@@ -1027,23 +1105,56 @@ export class FoliateSelectionController {
                 if (isCompatibilityMouse(event)) return;
                 if (cancelledGesture) {
                     pointer = null;
+                    pointerReleaseHandled = false;
+                    return;
+                }
+                if (pointerReleaseHandled) {
+                    pointerReleaseHandled = false;
                     return;
                 }
                 const active = pointer;
                 pointer = null;
                 if (!active) return;
                 clearCaptureTimer();
-                scheduleSelectionCapture(toIframeLocalEvent(event), SELECTION_CAPTURE_DELAY);
+                const localEvent = toIframeLocalEvent(event);
+                scheduleSelectionCapture(
+                    localEvent,
+                    releaseCaptureDelay(active, localEvent.clientX, localEvent.clientY),
+                );
+            };
+
+            const isFocusInsideSectionIframe = () => {
+                try {
+                    if (!ownerDocument) return false;
+                    if (ownerDocument.activeElement !== iframe) return false;
+                    const parentHasFocus = typeof ownerDocument.hasFocus === "function"
+                        ? ownerDocument.hasFocus()
+                        : null;
+                    if (parentHasFocus === false) return false;
+                    if (parentHasFocus === true) return true;
+                    const innerDocument = iframe.contentDocument;
+                    if (innerDocument && typeof innerDocument.hasFocus === "function") {
+                        return innerDocument.hasFocus();
+                    }
+                    return true;
+                } catch {
+                    return false;
+                }
+            };
+            const handleOwnerBlur = () => {
+                if (isFocusInsideSectionIframe()) return;
+                cancelForInterruption();
             };
 
             trackedAdd(ownerWindow, "pointerup", handleOwnerPointerUp, true);
             trackedAdd(ownerWindow, "pointercancel", handleOwnerPointerCancel, true);
             trackedAdd(ownerWindow, "mouseup", handleOwnerMouseUp, true);
-            trackedAdd(ownerWindow, "blur", cancelForInterruption);
+            trackedAdd(ownerWindow, "blur", handleOwnerBlur);
             if (ownerDocument) {
                 trackedAdd(ownerDocument, "pointerup", handleOwnerPointerUp, true);
                 trackedAdd(ownerDocument, "pointercancel", handleOwnerPointerCancel, true);
                 trackedAdd(ownerDocument, "mouseup", handleOwnerMouseUp, true);
+                trackedAdd(ownerDocument, "blur", handleOwnerBlur, true);
                 const onVisibility = () => {
                     if (ownerDocument.visibilityState === "hidden") cancelForInterruption();
                 };
@@ -1069,6 +1180,7 @@ export class FoliateSelectionController {
                 let keyboardTimer = null;
                 let pointer = null;
                 let touchInputContext = false;
+                let pointerReleaseHandled = false;
                 let touchSequenceActive = false;
                 let touchMoved = false;
                 let touchSelectionStarted = false;
@@ -1092,6 +1204,7 @@ export class FoliateSelectionController {
                 const nodeIds = new WeakMap();
                 let nextNodeId = 1;
                 const CAPTURE_DELAY = 12;
+                const CLICK_SETTLE_DELAY = 400;
                 const TOUCH_SETTLE_DELAY = 260;
                 const KEYBOARD_SETTLE_DELAY = 180;
                 const TAP_MAX_DISTANCE = 10;
@@ -1206,6 +1319,7 @@ export class FoliateSelectionController {
                     heldKeys.clear();
                     closeKeyboardGesture();
                     lastKeyboardAt = 0;
+                    pointerReleaseHandled = false;
                 }
 
                 function emitStart() {
@@ -1395,6 +1509,7 @@ export class FoliateSelectionController {
                     touchDragInteractionStarted = false;
                     pendingLongPress = false;
                     lastNonTouchDownAt = 0;
+                    pointerReleaseHandled = false;
                     if (t) {
                         lastTouchStartX = t.clientX;
                         lastTouchStartY = t.clientY;
@@ -1475,6 +1590,207 @@ export class FoliateSelectionController {
                     cancelledGesture = true;
                 }
 
+                function handlePointerCancel(e) {
+                    if (e.pointerType === 'touch') {
+                        lastTouchEndedAt = Date.now();
+                        lastTouchSelectionEndedAt = lastTouchEndedAt;
+                        if (touchMoved) {
+                            finishMovedTouchCancellation();
+                            return;
+                        }
+                        touchSequenceActive = false;
+                        probeLongPress(e.clientX, e.clientY);
+                        return;
+                    }
+                    pointer = null;
+                    pointerReleaseHandled = false;
+                    cancelledGesture = true;
+                    clearCapture();
+                    clearKeyboard();
+                    clearLongPressTimers();
+                    touchInputContext = false;
+                    touchSequenceActive = false;
+                    touchSelectionStarted = false;
+                    touchDragInteractionStarted = false;
+                    pendingLongPress = false;
+                }
+
+                function releasePointerAt(e, clientX, clientY) {
+                    if (e.pointerType === 'touch') return;
+                    if (e.isPrimary === false || (typeof e.button === 'number' && e.button !== 0)) {
+                        pointer = null;
+                        pointerReleaseHandled = false;
+                        return;
+                    }
+                    if (cancelledGesture) {
+                        pointer = null;
+                        pointerReleaseHandled = false;
+                        return;
+                    }
+                    var active = pointer;
+                    if (!active) {
+                        pointer = null;
+                        return;
+                    }
+                    var elapsed = Date.now() - active.at;
+                    var distance = Math.hypot(clientX - active.x, clientY - active.y);
+                    var isTap = !active.moved && elapsed <= TAP_MAX_DURATION && distance <= TAP_MAX_DISTANCE;
+                    pointer = null;
+                    pointerReleaseHandled = true;
+                    clearCapture();
+                    var drag = active.moved || active.confirmed || distance > TAP_MAX_DISTANCE;
+                    scheduleCapture(drag ? CAPTURE_DELAY : CLICK_SETTLE_DELAY, clientX, clientY);
+                    if (!isTap) return;
+                    if (Date.now() - lastSelectionPostedAt < 420) return;
+                    if (Date.now() - lastTapPostedAt < 150) return;
+                    lastTapPostedAt = Date.now();
+                    window.parent.postMessage({
+                        type: 'foliate-tap',
+                        sectionIndex: ${index},
+                        hasSelection: Boolean(selectionData()),
+                    }, '*');
+                }
+
+                function releaseMouseAt(e, clientX, clientY) {
+                    if (isCompatibilityMouse(e)) return;
+                    if (cancelledGesture) {
+                        pointer = null;
+                        pointerReleaseHandled = false;
+                        return;
+                    }
+                    if (pointerReleaseHandled) {
+                        pointerReleaseHandled = false;
+                        return;
+                    }
+                    var active = pointer;
+                    pointer = null;
+                    if (!active) {
+                        clearCapture();
+                        scheduleCapture(CAPTURE_DELAY, clientX, clientY);
+                        return;
+                    }
+                    clearCapture();
+                    var distance = Math.hypot(clientX - active.x, clientY - active.y);
+                    var drag = active.moved || active.confirmed || distance > TAP_MAX_DISTANCE;
+                    scheduleCapture(drag ? CAPTURE_DELAY : CLICK_SETTLE_DELAY, clientX, clientY);
+                }
+
+                function toLocalPoint(e) {
+                    var x = e && typeof e.clientX === 'number' ? e.clientX : 0;
+                    var y = e && typeof e.clientY === 'number' ? e.clientY : 0;
+                    try {
+                        var frame = window.frameElement;
+                        if (frame && typeof frame.getBoundingClientRect === 'function') {
+                            var rect = frame.getBoundingClientRect();
+                            x = x - rect.left;
+                            y = y - rect.top;
+                        }
+                    } catch (err) {
+                    }
+                    return { x: x, y: y };
+                }
+
+                function isFocusInsideIframe() {
+                    try {
+                        var frame = window.frameElement;
+                        var parentWindow = window.parent;
+                        if (!frame || !parentWindow || parentWindow === window) return false;
+                        var parentDoc = parentWindow.document;
+                        if (!parentDoc) return false;
+                        if (parentDoc.activeElement !== frame) return false;
+                        var parentHasFocus = typeof parentDoc.hasFocus === 'function' ? parentDoc.hasFocus() : null;
+                        if (parentHasFocus === false) return false;
+                        if (parentHasFocus === true) return true;
+                        if (typeof document.hasFocus === 'function') return document.hasFocus();
+                        return true;
+                    } catch (err) {
+                        return false;
+                    }
+                }
+
+                function handleParentBlur() {
+                    if (isFocusInsideIframe()) return;
+                    cancelForInterruption();
+                }
+
+                function addParentListener(target, type, handler, options) {
+                    try {
+                        if (target && typeof target.addEventListener === 'function') {
+                            target.addEventListener(type, handler, options);
+                        }
+                    } catch (err) {
+                    }
+                }
+
+                (function attachParentListeners() {
+                    var parentWindow = null;
+                    try {
+                        parentWindow = window.parent;
+                    } catch (err) {
+                        return;
+                    }
+                    if (!parentWindow || parentWindow === window) return;
+                    addParentListener(parentWindow, 'pointerup', function(e) {
+                        if (e && e.pointerType === 'touch') return;
+                        var point = toLocalPoint(e);
+                        releasePointerAt(e, point.x, point.y);
+                    }, true);
+                    addParentListener(parentWindow, 'pointercancel', function(e) {
+                        handlePointerCancel(e);
+                    }, true);
+                    addParentListener(parentWindow, 'mouseup', function(e) {
+                        if (isCompatibilityMouse(e)) return;
+                        if (cancelledGesture) {
+                            pointer = null;
+                            pointerReleaseHandled = false;
+                            return;
+                        }
+                        if (pointerReleaseHandled) {
+                            pointerReleaseHandled = false;
+                            return;
+                        }
+                        if (!pointer) return;
+                        var point = toLocalPoint(e);
+                        releaseMouseAt(e, point.x, point.y);
+                    }, true);
+                    addParentListener(parentWindow, 'blur', handleParentBlur, false);
+                    var parentDoc = null;
+                    try {
+                        parentDoc = parentWindow.document;
+                    } catch (err) {
+                    }
+                    if (!parentDoc) return;
+                    addParentListener(parentDoc, 'pointerup', function(e) {
+                        if (e && e.pointerType === 'touch') return;
+                        var point = toLocalPoint(e);
+                        releasePointerAt(e, point.x, point.y);
+                    }, true);
+                    addParentListener(parentDoc, 'pointercancel', function(e) {
+                        handlePointerCancel(e);
+                    }, true);
+                    addParentListener(parentDoc, 'mouseup', function(e) {
+                        if (isCompatibilityMouse(e)) return;
+                        if (cancelledGesture) {
+                            pointer = null;
+                            pointerReleaseHandled = false;
+                            return;
+                        }
+                        if (pointerReleaseHandled) {
+                            pointerReleaseHandled = false;
+                            return;
+                        }
+                        if (!pointer) return;
+                        var point = toLocalPoint(e);
+                        releaseMouseAt(e, point.x, point.y);
+                    }, true);
+                    addParentListener(parentDoc, 'visibilitychange', function() {
+                        try {
+                            if (parentDoc.visibilityState === 'hidden') cancelForInterruption();
+                        } catch (err) {
+                        }
+                    }, false);
+                })();
+
                 document.addEventListener('contextmenu', function(e) {
                     e.preventDefault();
                     e.stopPropagation();
@@ -1490,6 +1806,7 @@ export class FoliateSelectionController {
                         cancelledGesture = false;
                         touchMoved = false;
                         lastTouchSelectionEndedAt = 0;
+                        pointerReleaseHandled = false;
                         clearCapture();
                         clearKeyboard();
                         clearLongPressTimers();
@@ -1508,6 +1825,7 @@ export class FoliateSelectionController {
                     lastTouchEndedAt = 0;
                     lastTouchSelectionEndedAt = 0;
                     lastNonTouchDownAt = Date.now();
+                    pointerReleaseHandled = false;
                     pointer = {
                         id: typeof e.pointerId === 'number' ? e.pointerId : 1,
                         x: e.clientX,
@@ -1542,28 +1860,7 @@ export class FoliateSelectionController {
                 document.addEventListener('touchstart', onTouchStart, { capture: true, passive: true });
                 document.addEventListener('touchmove', onTouchMove, { capture: true, passive: true });
 
-                document.addEventListener('pointercancel', function(e) {
-                    if (e.pointerType === 'touch') {
-                        lastTouchEndedAt = Date.now();
-                        if (touchMoved) {
-                            finishMovedTouchCancellation();
-                            return;
-                        }
-                        touchSequenceActive = false;
-                        probeLongPress(e.clientX, e.clientY);
-                        return;
-                    }
-                    pointer = null;
-                    cancelledGesture = true;
-                    clearCapture();
-                    clearKeyboard();
-                    clearLongPressTimers();
-                    touchInputContext = false;
-                    touchSequenceActive = false;
-                    touchSelectionStarted = false;
-                    touchDragInteractionStarted = false;
-                    pendingLongPress = false;
-                }, true);
+                document.addEventListener('pointercancel', handlePointerCancel, true);
 
                 document.addEventListener('touchend', function(e) {
                     lastTouchEndedAt = Date.now();
@@ -1598,6 +1895,7 @@ export class FoliateSelectionController {
 
                 document.addEventListener('touchcancel', function(e) {
                     lastTouchEndedAt = Date.now();
+                    lastTouchSelectionEndedAt = lastTouchEndedAt;
                     touchSequenceActive = false;
                     if (touchMoved) {
                         finishMovedTouchCancellation();
@@ -1610,44 +1908,11 @@ export class FoliateSelectionController {
                 }, { capture: true, passive: true });
 
                 document.addEventListener('mouseup', function(e) {
-                    if (isCompatibilityMouse(e)) return;
-                    if (cancelledGesture) {
-                        pointer = null;
-                        return;
-                    }
-                    pointer = null;
-                    clearCapture();
-                    scheduleCapture(CAPTURE_DELAY, e.clientX, e.clientY);
+                    releaseMouseAt(e, e.clientX, e.clientY);
                 }, true);
 
                 document.addEventListener('pointerup', function(e) {
-                    if (e.pointerType === 'touch') return;
-                    if (e.isPrimary === false || (typeof e.button === 'number' && e.button !== 0)) {
-                        pointer = null;
-                        return;
-                    }
-                    if (cancelledGesture) {
-                        pointer = null;
-                        return;
-                    }
-                    var active = pointer;
-                    var elapsed = active ? Date.now() - active.at : 0;
-                    var distance = active ? Math.hypot(e.clientX - active.x, e.clientY - active.y) : 0;
-                    var isTap = active
-                        ? (!active.moved && elapsed <= TAP_MAX_DURATION && distance <= TAP_MAX_DISTANCE)
-                        : false;
-                    pointer = null;
-                    clearCapture();
-                    scheduleCapture(CAPTURE_DELAY, e.clientX, e.clientY);
-                    if (!isTap) return;
-                    if (Date.now() - lastSelectionPostedAt < 420) return;
-                    if (Date.now() - lastTapPostedAt < 150) return;
-                    lastTapPostedAt = Date.now();
-                    window.parent.postMessage({
-                        type: 'foliate-tap',
-                        sectionIndex: ${index},
-                        hasSelection: Boolean(selectionData()),
-                    }, '*');
+                    releasePointerAt(e, e.clientX, e.clientY);
                 }, true);
 
                 document.addEventListener('selectionchange', function() {
@@ -1775,6 +2040,7 @@ export class FoliateSelectionController {
             cleanup();
         }
         this.attachedCleanups.clear();
+        this.sectionCleanups.clear();
         this.postMessageSelectionKeys.clear();
     }
 }
