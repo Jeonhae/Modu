@@ -629,6 +629,42 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         expect(h.callback).toHaveBeenCalledTimes(1);
     });
 
+    it("notifies transient UI closure once per keyboard selection change", () => {
+        const h = makeSelectionControllerHarness();
+        h.fireDoc("keydown", { key: "Shift", shiftKey: true });
+        expect(h.onSelectionDragConfirmed).not.toHaveBeenCalled();
+        h.fireDoc("keydown", { key: "ArrowRight", shiftKey: true });
+        h.setSelection("hello");
+        expect(h.onSelectionDragConfirmed).toHaveBeenCalledTimes(1);
+        h.setSelection("hello");
+        expect(h.onSelectionDragConfirmed).toHaveBeenCalledTimes(1);
+        h.setSelection("hello world");
+        expect(h.onSelectionDragConfirmed).toHaveBeenCalledTimes(2);
+        h.fireDoc("keyup", { key: "ArrowRight", shiftKey: true });
+        expect(h.onSelectionDragConfirmed).toHaveBeenCalledTimes(2);
+        h.fireDoc("keyup", { key: "Shift", shiftKey: false });
+        expect(h.onSelectionDragConfirmed).toHaveBeenCalledTimes(2);
+        vi.advanceTimersByTime(200);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        expect(h.callback.mock.calls[0][0]).toMatchObject({ text: "hello world" });
+        expect(h.onSelectionDragConfirmed).toHaveBeenCalledTimes(2);
+
+        const plain = makeSelectionControllerHarness();
+        plain.setSelectionValue("hello");
+        plain.fireDoc("keyup", { key: "Shift", shiftKey: false });
+        expect(plain.onSelectionDragConfirmed).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(200);
+        expect(plain.onSelectionDragConfirmed).not.toHaveBeenCalled();
+
+        const touch = makeSelectionControllerHarness();
+        touch.fireWin("touchstart", { changedTouches: [{ clientX: 10, clientY: 20 }] });
+        touch.setSelection("hello");
+        touch.fireWin("touchend", { changedTouches: [{ clientX: 10, clientY: 20 }] });
+        vi.advanceTimersByTime(300);
+        expect(touch.onSelectionDragConfirmed).not.toHaveBeenCalled();
+        expect(touch.callback).toHaveBeenCalledTimes(1);
+    });
+
     it("clears a pending long-press probe after its windows so later selectionchange is not hijacked", () => {
         const h = makeSelectionControllerHarness();
         h.fireWin("touchstart", { changedTouches: [{ clientX: 10, clientY: 20 }] });
@@ -1609,6 +1645,64 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         expect(selectionMessages()).toHaveLength(1);
         vi.advanceTimersByTime(500);
         expect(selectionMessages()).toHaveLength(1);
+        controller.destroy();
+        vi.useRealTimers();
+    });
+
+    it("posts fallback drag-confirmed on keyboard selection changes but not plain keyup", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
+        const doc = document.implementation.createHTMLDocument("fallback-keyboard-drag-confirmed");
+        const node = {};
+        let text = "hello";
+        const { controller, postMessage } = runFallbackSelectionScript(doc, () => text
+            ? {
+                isCollapsed: false,
+                rangeCount: 1,
+                toString: () => text,
+                getRangeAt: () => ({
+                    startContainer: node,
+                    startOffset: 0,
+                    endContainer: node,
+                    endOffset: text.length,
+                    getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+                }),
+            }
+            : {
+                isCollapsed: true,
+                rangeCount: 0,
+                toString: () => "",
+                getRangeAt: () => ({
+                    startContainer: node,
+                    startOffset: 0,
+                    endContainer: node,
+                    endOffset: 0,
+                    getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+                }),
+            });
+        const messages = () => postMessage.mock.calls.map(([data]: any[]) => data);
+        const dragMessages = () => messages().filter((data) => data?.type === "foliate-selection-drag-confirmed");
+        const selectionMessages = () => messages().filter((data) => data?.type === "foliate-selection");
+        dispatchFallbackKey(doc, "keydown", "Shift", { shiftKey: true });
+        dispatchFallbackKey(doc, "keydown", "ArrowRight", { shiftKey: true });
+        expect(dragMessages()).toHaveLength(0);
+        doc.dispatchEvent(new Event("selectionchange"));
+        expect(dragMessages()).toHaveLength(1);
+        doc.dispatchEvent(new Event("selectionchange"));
+        expect(dragMessages()).toHaveLength(1);
+        dispatchFallbackKey(doc, "keyup", "ArrowRight", { shiftKey: true });
+        dispatchFallbackKey(doc, "keyup", "Shift", { shiftKey: false });
+        expect(dragMessages()).toHaveLength(1);
+        vi.advanceTimersByTime(200);
+        expect(selectionMessages()).toHaveLength(1);
+        expect(dragMessages()).toHaveLength(1);
+
+        dispatchFallbackKey(doc, "keydown", "Shift", { shiftKey: true });
+        dispatchFallbackKey(doc, "keydown", "ArrowRight", { shiftKey: true });
+        text = "hello world";
+        doc.dispatchEvent(new Event("selectionchange"));
+        expect(dragMessages()).toHaveLength(2);
+        expect(messages().every((data) => data?.type !== "foliate-selection-drag-confirmed" || data.sectionIndex === 0)).toBe(true);
         controller.destroy();
         vi.useRealTimers();
     });

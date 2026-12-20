@@ -297,6 +297,7 @@ export class FoliateSelectionController {
             }
 
             let lastSelectionKey = "";
+            let lastKeyboardDragKey = "";
             let hasReportedSelection = false;
             let captureTimeout: number | null = null;
             let keyboardTimeout: number | null = null;
@@ -390,6 +391,7 @@ export class FoliateSelectionController {
                 clearCaptureTimer();
                 clearKeyboardTimer();
                 lastSelectionKey = "";
+                lastKeyboardDragKey = "";
                 this.host.onSelectionInteractionStart?.();
             };
             const isExtensionKeyHeld = () =>
@@ -416,6 +418,11 @@ export class FoliateSelectionController {
             const currentSelectionKey = () => {
                 const current = getCurrentSelection();
                 return current ? selectionIdentityKey({ sectionIndex: index, cfi: current.cfi, text: current.text }) : "";
+            };
+            const confirmKeyboardSelectionDrag = (selectionKey: string) => {
+                if (!selectionKey || selectionKey === lastKeyboardDragKey) return;
+                lastKeyboardDragKey = selectionKey;
+                this.host.onSelectionDragConfirmed?.();
             };
             const isSectionCurrent = () => {
                 try {
@@ -453,6 +460,7 @@ export class FoliateSelectionController {
                 heldKeys.clear();
                 keyboardInteractionActive = false;
                 lastKeyboardAt = 0;
+                lastKeyboardDragKey = "";
             };
 
             const scheduleSelectionCapture = (
@@ -826,15 +834,20 @@ export class FoliateSelectionController {
                     return;
                 }
                 if (!nonCollapsed) {
+                    if (keyboardInteractionActive) lastKeyboardDragKey = "";
                     if (hasReportedSelection) scheduleSelectionCapture(undefined, SELECTION_CAPTURE_DELAY);
                     return;
                 }
-                if (isExtensionKeyHeld()) return;
+                if (isExtensionKeyHeld()) {
+                    if (keyboardInteractionActive) confirmKeyboardSelectionDrag(key);
+                    return;
+                }
                 if (keyboardInteractionActive || Date.now() - lastKeyboardAt < 500) {
                     if (!keyboardInteractionActive) {
                         keyboardInteractionActive = true;
                         startInteraction();
                     }
+                    confirmKeyboardSelectionDrag(key);
                     scheduleKeyboardCommit();
                     return;
                 }
@@ -893,8 +906,10 @@ export class FoliateSelectionController {
                     heldKeys.clear();
                     cancelledGesture = true;
                     lastKeyboardAt = 0;
+                    lastKeyboardDragKey = "";
                     return;
                 }
+                const wasExtending = isExtensionKeyHeld();
                 lastKeyboardAt = Date.now();
                 heldKeys.add(event.key);
                 const isSelectionKey = event.key === "Shift" || MOVEMENT_KEYS.has(event.key) || (event.ctrlKey && event.key.toLowerCase() === "a");
@@ -902,6 +917,7 @@ export class FoliateSelectionController {
                     cancelledGesture = false;
                     touchMoved = false;
                     clearCaptureTimer();
+                    if (!wasExtending) lastKeyboardDragKey = "";
                     if (!keyboardInteractionActive) {
                         keyboardInteractionActive = true;
                         startInteraction();
@@ -1052,6 +1068,7 @@ export class FoliateSelectionController {
                 let cancelledGesture = false;
                 let keyboardInteractionActive = false;
                 let lastKeyboardAt = 0;
+                let lastKeyboardDragKey = '';
                 const heldKeys = new Set();
                 const longPressTimers = new Set();
                 const nodeIds = new WeakMap();
@@ -1171,6 +1188,7 @@ export class FoliateSelectionController {
                     heldKeys.clear();
                     keyboardInteractionActive = false;
                     lastKeyboardAt = 0;
+                    lastKeyboardDragKey = '';
                 }
 
                 function emitStart() {
@@ -1187,6 +1205,12 @@ export class FoliateSelectionController {
                     }, '*');
                 }
 
+                function confirmKeyboardSelectionDrag(key) {
+                    if (!key || key === lastKeyboardDragKey) return;
+                    lastKeyboardDragKey = key;
+                    emitDragConfirmed();
+                }
+
                 function emitNavLock() {
                     window.parent.postMessage({
                         type: 'foliate-selection-nav-lock',
@@ -1199,6 +1223,7 @@ export class FoliateSelectionController {
                     clearKeyboard();
                     clearLongPressTimers();
                     lastSelectionKey = '';
+                    lastKeyboardDragKey = '';
                     emitStart();
                 }
 
@@ -1376,8 +1401,10 @@ export class FoliateSelectionController {
                         heldKeys.clear();
                         cancelledGesture = true;
                         lastKeyboardAt = 0;
+                        lastKeyboardDragKey = '';
                         return;
                     }
+                    var wasExtending = isExtensionKeyHeld();
                     lastKeyboardAt = Date.now();
                     heldKeys.add(e.key);
                     var isSelectionKey = e.key === 'Shift'
@@ -1387,6 +1414,7 @@ export class FoliateSelectionController {
                         cancelledGesture = false;
                         touchMoved = false;
                         clearCapture();
+                        if (!wasExtending) lastKeyboardDragKey = '';
                         if (!keyboardInteractionActive) {
                             keyboardInteractionActive = true;
                             startInteraction();
@@ -1646,15 +1674,20 @@ export class FoliateSelectionController {
                         return;
                     }
                     if (!nonCollapsed) {
+                        if (keyboardInteractionActive) lastKeyboardDragKey = '';
                         if (lastSelection) scheduleCapture(CAPTURE_DELAY);
                         return;
                     }
-                    if (isExtensionKeyHeld()) return;
+                    if (isExtensionKeyHeld()) {
+                        if (keyboardInteractionActive) confirmKeyboardSelectionDrag(key);
+                        return;
+                    }
                     if (keyboardInteractionActive || Date.now() - lastKeyboardAt < 500) {
                         if (!keyboardInteractionActive) {
                             keyboardInteractionActive = true;
                             startInteraction();
                         }
+                        confirmKeyboardSelectionDrag(key);
                         scheduleKeyboard();
                         return;
                     }
