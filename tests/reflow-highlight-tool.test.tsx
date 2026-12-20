@@ -741,4 +741,87 @@ describe("reflow Highlighter", () => {
             }
         }
     });
+
+    it("does not let a pending highlight creation clobber a newer ordinary selection", async () => {
+        const harness = mountHook({ activeTool: "highlight" });
+        cleanup = harness.unmount;
+        const pending = deferred<Annotation>();
+        harness.readerHandle.addHighlight.mockImplementationOnce(() => pending.promise);
+        const payloadA = selection("epubcfi(/6/2!/4/2,/1:0,/1:5)", "first");
+        let creation!: Promise<void>;
+        await act(async () => {
+            creation = harness.latest.handleTextSelected(payloadA);
+            await Promise.resolve();
+        });
+        expect(harness.readerHandle.addHighlight).toHaveBeenCalledTimes(1);
+
+        harness.updateActiveTool("none");
+        const payloadB = selection("epubcfi(/6/2!/4/2,/1:6,/1:11)", "second", { x: 140, y: 130, height: 24 });
+        await act(async () => {
+            await harness.latest.handleTextSelected(payloadB);
+        });
+        expect(harness.latest.reflowSelection).toMatchObject({
+            text: "second",
+            position: payloadB.position,
+        });
+        harness.readerHandle.clearSelection.mockClear();
+
+        pending.resolve(makeAnnotation({
+            id: "hl-pending-a",
+            location: payloadA.cfi,
+            selectedText: payloadA.text,
+        }));
+        await act(async () => {
+            await creation;
+        });
+
+        expect(harness.latest.reflowSelection).toMatchObject({
+            text: "second",
+            position: payloadB.position,
+        });
+        expect(harness.latest.showColorPicker).toBe(false);
+        expect(harness.readerHandle.clearSelection).not.toHaveBeenCalled();
+    });
+
+    it("does not close an existing highlight popover when an older pending creation resolves", async () => {
+        const existing = makeAnnotation({
+            location: "epubcfi(/6/2!/4/2,/1:0,/1:20)",
+            selectedText: "hello world",
+        });
+        const harness = mountHook({ activeTool: "highlight", initialAnnotations: [existing] });
+        cleanup = harness.unmount;
+        const pending = deferred<Annotation>();
+        harness.readerHandle.addHighlight.mockImplementationOnce(() => pending.promise);
+        const payloadA = selection("epubcfi(/6/2!/4/2,/1:30,/1:35)", "later");
+        let creation!: Promise<void>;
+        await act(async () => {
+            creation = harness.latest.handleTextSelected(payloadA);
+            await Promise.resolve();
+        });
+        expect(harness.readerHandle.addHighlight).toHaveBeenCalledTimes(1);
+
+        const activated = {
+            ...selection(existing.location, existing.selectedText ?? "", { x: 88, y: 77, height: 24 }),
+            annotationId: existing.id,
+        };
+        act(() => harness.latest.handleHighlightActivated(activated));
+        expect(harness.latest.showColorPicker).toBe(true);
+        expect(harness.latest.editingHighlightId).toBe(existing.id);
+
+        harness.readerHandle.clearSelection.mockClear();
+        pending.resolve(makeAnnotation({
+            id: "hl-pending-later",
+            location: payloadA.cfi,
+            selectedText: payloadA.text,
+        }));
+        await act(async () => {
+            await creation;
+        });
+
+        expect(harness.latest.showColorPicker).toBe(true);
+        expect(harness.latest.editingHighlightId).toBe(existing.id);
+        expect(harness.latest.selectedCfi).toBe(existing.location);
+        expect(harness.latest.activeAnnotation?.id).toBe(existing.id);
+        expect(harness.readerHandle.clearSelection).not.toHaveBeenCalled();
+    });
 });

@@ -444,6 +444,8 @@ describe("annotation panel reader helpers", () => {
     expect(resolveAndroidBackAction({ ...base, annotationPanelOpen: true, showColorPicker: true, activePanel: "toc", canNavigateHistory: true })).toBe("closeAnnotation");
     expect(resolveAndroidBackAction({ ...base, showColorPicker: true, activePanel: "toc", canNavigateHistory: true })).toBe("closeColorPicker");
     expect(resolveAndroidBackAction({ ...base, showNoteEditor: true, activePanel: "toc", canNavigateHistory: true })).toBe("closeNoteEditor");
+    expect(resolveAndroidBackAction({ ...base, showNoteEditor: true, showSelectionBubble: true, activePanel: "toc", canNavigateHistory: true })).toBe("closeNoteEditor");
+    expect(resolveAndroidBackAction({ ...base, showSelectionBubble: true, activePanel: "toc", canNavigateHistory: true })).toBe("closeSelectionBubble");
     expect(resolveAndroidBackAction({ ...base, activePanel: "toc", speedReadMode: true, canNavigateHistory: true })).toBe("closePanel");
     expect(resolveAndroidBackAction({ ...base, speedReadMode: true, canNavigateHistory: true })).toBe("exitSpeedRead");
     expect(resolveAndroidBackAction({ ...base, canNavigateHistory: true })).toBe("navigateHistory");

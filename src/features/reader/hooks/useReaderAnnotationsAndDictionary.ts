@@ -90,9 +90,11 @@ export function useReaderAnnotationsAndDictionary({
     const [reflowSelection, setReflowSelection] = useState<ReaderTextSelection | null>(null);
     const [dictionaryOrigin, setDictionaryOrigin] = useState<DictionaryOrigin>("existing-highlight");
     const lastHighlightCreationRef = useRef<{ key: string; inFlight: boolean; at: number } | null>(null);
+    const selectionInteractionSeqRef = useRef(0);
     const activeHighlightColor = highlightColor ?? "yellow";
 
     const openHighlightPopover = useCallback((annotation: Annotation, position: SelectionPosition) => {
+        selectionInteractionSeqRef.current += 1;
         setReflowSelection(null);
         setActiveAnnotation(annotation);
         setEditingHighlightId(annotation.id);
@@ -122,6 +124,7 @@ export function useReaderAnnotationsAndDictionary({
     }, [activeDocId, activeTool, getBookAnnotations, openHighlightPopover]);
 
     const closeHighlightPopover = useCallback(() => {
+        selectionInteractionSeqRef.current += 1;
         setShowColorPicker(false);
         setColorPickerMode("actions");
         setDictionaryOrigin("existing-highlight");
@@ -420,6 +423,9 @@ export function useReaderAnnotationsAndDictionary({
             const last = lastHighlightCreationRef.current;
             if (last && last.key === key && (last.inFlight || now - last.at < 500)) return;
 
+            selectionInteractionSeqRef.current += 1;
+            const interactionId = selectionInteractionSeqRef.current;
+
             const freshAnnotations = getBookAnnotations(activeDocId);
             const existingAnnotation = findAnnotationForSelection(freshAnnotations, cfi, text);
             if (existingAnnotation) {
@@ -440,14 +446,18 @@ export function useReaderAnnotationsAndDictionary({
             } else if (lastHighlightCreationRef.current?.key === key) {
                 lastHighlightCreationRef.current = null;
             }
-            closeHighlightPopover();
+            if (selectionInteractionSeqRef.current === interactionId) {
+                closeHighlightPopover();
+            }
             return;
         }
+
+        selectionInteractionSeqRef.current += 1;
 
         if (activeTool === "pen" || activeTool === "eraser") return;
 
         if (!isSelectionWithinBubbleLimit(text)) {
-            setReflowSelection(null);
+            closeHighlightPopover();
             return;
         }
 
@@ -649,14 +659,8 @@ export function useReaderAnnotationsAndDictionary({
         addAnnotation(annotation);
         setAnnotations(prev => [...prev, annotation]);
 
-        setShowColorPicker(false);
-        setColorPickerMode("actions");
-        setDictionaryOrigin("existing-highlight");
-        setSelectedText("");
-        setSelectedCfi("");
-
-        readerRef.current?.clearSelection?.();
-    }, [selectedCfi, selectedText, activeDocId, addAnnotation, getCurrentChapterInfo, readerRef, setAnnotations]);
+        closeHighlightPopover();
+    }, [selectedCfi, selectedText, activeDocId, addAnnotation, closeHighlightPopover, getCurrentChapterInfo, setAnnotations]);
 
     const handleAddPageBookmark = useCallback(() => {
         if (!activeDocId || !location) return;
@@ -702,16 +706,8 @@ export function useReaderAnnotationsAndDictionary({
 
         setAnnotations(prev => prev.filter(a => a.id !== editingHighlightId));
 
-        setShowColorPicker(false);
-        setColorPickerMode("actions");
-        setDictionaryOrigin("existing-highlight");
-        setEditingHighlightId(null);
-        setActiveAnnotation(null);
-        setSelectedText("");
-        setSelectedCfi("");
-
-        readerRef.current?.clearSelection?.();
-    }, [debug, editingHighlightId, readerRef, removeAnnotation, setAnnotations]);
+        closeHighlightPopover();
+    }, [closeHighlightPopover, debug, editingHighlightId, readerRef, removeAnnotation, setAnnotations]);
 
     return {
         showColorPicker,

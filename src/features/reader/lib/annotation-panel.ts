@@ -28,6 +28,7 @@ export type ReaderBackAction =
     | "closeAnnotation"
     | "closeColorPicker"
     | "closeNoteEditor"
+    | "closeSelectionBubble"
     | "closePanel"
     | "exitSpeedRead"
     | "navigateHistory"
@@ -37,6 +38,7 @@ export interface ReaderBackState {
     annotationPanelOpen: boolean;
     showColorPicker: boolean;
     showNoteEditor: boolean;
+    showSelectionBubble?: boolean;
     activePanel: string | null;
     speedReadMode: boolean;
     canNavigateHistory: boolean;
@@ -130,6 +132,7 @@ export function resolveAndroidBackAction(state: ReaderBackState): ReaderBackActi
     if (state.annotationPanelOpen) return "closeAnnotation";
     if (state.showColorPicker) return "closeColorPicker";
     if (state.showNoteEditor) return "closeNoteEditor";
+    if (state.showSelectionBubble) return "closeSelectionBubble";
     if (state.activePanel) return "closePanel";
     if (state.speedReadMode) return "exitSpeedRead";
     if (state.canNavigateHistory) return "navigateHistory";
