@@ -37,6 +37,7 @@ export class FoliateSelectionController {
     private selectionCheckInterval: ReturnType<typeof setInterval> | null = null;
     private postMessageHandler: ((event: MessageEvent) => void) | null = null;
     private postMessageSelectionKeys = new Map<number, string>();
+    private attachedCleanups = new Set<() => void>();
     private lastTapNotifiedAt = 0;
 
     constructor(private readonly host: FoliateSelectionHost) {}
@@ -331,10 +332,15 @@ export class FoliateSelectionController {
                 }
             };
             const startInteraction = () => {
+                clearCaptureTimer();
+                clearKeyboardTimer();
                 lastSelectionKey = "";
                 lastSelectionCapturedAt = 0;
                 this.host.onSelectionInteractionStart?.();
             };
+            const isExtensionKeyHeld = () =>
+                heldKeys.has("Shift")
+                || [...heldKeys].some((key) => MOVEMENT_KEYS.has(key));
             const getCurrentSelection = () => {
                 const selection = doc.getSelection();
                 if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
@@ -350,9 +356,9 @@ export class FoliateSelectionController {
                 return current ? selectionIdentityKey({ sectionIndex: index, cfi: current.cfi, text: current.text }) : "";
             };
             const isCompatibilityMouse = (event: unknown) =>
-                Date.now() - lastTouchEndedAt <= SELECTION_COMPAT_MOUSE_WINDOW_MS
-                && lastTouchEndedAt >= lastNonTouchDownAt
-                && pointer === null
+                lastTouchEndedAt > 0
+                && lastNonTouchDownAt < lastTouchEndedAt
+                && Date.now() - lastTouchEndedAt <= SELECTION_COMPAT_MOUSE_WINDOW_MS
                 && !(event && (event as { pointerType?: string }).pointerType);
             const isTouchLike = (event: { pointerType?: string } | undefined) => event?.pointerType === "touch";
             const clearGestureState = () => {
@@ -361,11 +367,13 @@ export class FoliateSelectionController {
                 pointer = null;
                 touchInputContext = false;
                 touchSequenceActive = false;
+                touchMoved = false;
                 touchSelectionStarted = false;
                 touchDragInteractionStarted = false;
                 pendingLongPress = false;
                 heldKeys.clear();
                 keyboardInteractionActive = false;
+                lastKeyboardAt = 0;
             };
 
             const scheduleSelectionCapture = (
@@ -377,6 +385,7 @@ export class FoliateSelectionController {
                     this.host.pendingTimeouts.delete(timerId);
                     captureTimeout = null;
                     if (!this.host.getView()) return;
+                    if (cancelledGesture || pointer || touchMoved) return;
                     try {
                         const current = getCurrentSelection();
                         if (!current) {
@@ -457,7 +466,8 @@ export class FoliateSelectionController {
                 const timerId = window.setTimeout(() => {
                     this.host.pendingTimeouts.delete(timerId);
                     keyboardTimeout = null;
-                    if (heldKeys.size > 0) return;
+                    if (cancelledGesture || pointer || touchMoved) return;
+                    if (isExtensionKeyHeld()) return;
                     scheduleSelectionCapture(undefined, 0);
                 }, SELECTION_KEYBOARD_SETTLE_DELAY);
                 keyboardTimeout = timerId;
@@ -487,7 +497,9 @@ export class FoliateSelectionController {
                 this.host.pendingTimeouts.add(timerId);
                 const laterId = window.setTimeout(() => {
                     this.host.pendingTimeouts.delete(laterId);
+                    if (!pendingLongPress || touchMoved) return;
                     check();
+                    if (pendingLongPress) pendingLongPress = false;
                 }, 80);
                 this.host.pendingTimeouts.add(laterId);
             };
@@ -502,9 +514,12 @@ export class FoliateSelectionController {
                 if (!event.isPrimary || event.button !== 0) return;
                 if (isTouchLike(event)) return;
                 cancelledGesture = false;
+                clearCaptureTimer();
                 clearKeyboardTimer();
                 heldKeys.clear();
                 keyboardInteractionActive = false;
+                lastKeyboardAt = 0;
+                lastTouchEndedAt = 0;
                 lastNonTouchDownAt = Date.now();
                 pointer = {
                     id: typeof event.pointerId === "number" ? event.pointerId : 1,
@@ -517,6 +532,9 @@ export class FoliateSelectionController {
                 };
                 touchInputContext = false;
                 touchSequenceActive = false;
+                touchMoved = false;
+                touchSelectionStarted = false;
+                touchDragInteractionStarted = false;
                 pendingLongPress = false;
                 startInteraction();
             }, true);
@@ -539,9 +557,9 @@ export class FoliateSelectionController {
                 touchStartAt = Date.now();
                 touchSequenceActive = true;
                 touchMoved = false;
+                touchInputContext = false;
                 touchSelectionStarted = false;
                 touchDragInteractionStarted = false;
-                cancelledGesture = false;
                 pendingLongPress = false;
                 lastNonTouchDownAt = 0;
                 if (touch) {
@@ -554,7 +572,11 @@ export class FoliateSelectionController {
                 if (isDragDistance(selectionDistance(touch.clientX - lastTouchStartX, touch.clientY - lastTouchStartY))) {
                     touchMoved = true;
                     pendingLongPress = false;
-                    if (touchInputContext) touchInputContext = false;
+                    touchInputContext = false;
+                    touchSelectionStarted = false;
+                    touchDragInteractionStarted = false;
+                    clearCaptureTimer();
+                    clearKeyboardTimer();
                 }
             };
 
@@ -566,8 +588,13 @@ export class FoliateSelectionController {
             win.addEventListener("pointercancel", (event: PointerEvent) => {
                 if (isTouchLike(event)) {
                     if (touchMoved) {
+                        touchSequenceActive = false;
                         touchInputContext = false;
+                        touchSelectionStarted = false;
+                        touchDragInteractionStarted = false;
                         pendingLongPress = false;
+                        clearCaptureTimer();
+                        clearKeyboardTimer();
                         return;
                     }
                     probeLongPress(event);
@@ -578,23 +605,28 @@ export class FoliateSelectionController {
                 clearCaptureTimer();
                 clearKeyboardTimer();
                 touchInputContext = false;
+                touchSequenceActive = false;
+                touchSelectionStarted = false;
+                touchDragInteractionStarted = false;
                 pendingLongPress = false;
             }, true);
 
             win.addEventListener("touchend", (event: TouchEvent) => {
                 lastTouchEndedAt = Date.now();
                 touchSequenceActive = false;
-                if (touchMoved) return;
+                if (touchMoved) {
+                    touchInputContext = false;
+                    touchSelectionStarted = false;
+                    touchDragInteractionStarted = false;
+                    pendingLongPress = false;
+                    clearCaptureTimer();
+                    clearKeyboardTimer();
+                    return;
+                }
                 const touch = event.changedTouches?.[0];
                 const current = getCurrentSelection();
-                if (touchInputContext || touchSelectionStarted || current) {
-                    if (!touchSelectionStarted && current) {
-                        touchInputContext = true;
-                        touchSelectionStarted = true;
-                        touchDragInteractionStarted = false;
-                        startInteraction();
-                    }
-                    if (touchInputContext || touchSelectionStarted) scheduleTouchSettle(event);
+                if (touchInputContext || touchSelectionStarted) {
+                    scheduleTouchSettle(event);
                 }
                 const elapsed = Date.now() - touchStartAt;
                 const distance = touch ? selectionDistance(touch.clientX - lastTouchStartX, touch.clientY - lastTouchStartY) : 0;
@@ -612,7 +644,11 @@ export class FoliateSelectionController {
                 touchSequenceActive = false;
                 if (touchMoved) {
                     touchInputContext = false;
+                    touchSelectionStarted = false;
+                    touchDragInteractionStarted = false;
                     pendingLongPress = false;
+                    clearCaptureTimer();
+                    clearKeyboardTimer();
                     return;
                 }
                 probeLongPress(event);
@@ -622,8 +658,12 @@ export class FoliateSelectionController {
                 const sel = doc.getSelection();
                 const nonCollapsed = Boolean(sel && !sel.isCollapsed && sel.toString().trim().length > 0);
                 if (nonCollapsed) this.host.setSelectionNavLockUntil(Date.now() + 2000);
-                if (cancelledGesture) return;
                 if (pointer) return;
+                if (touchMoved) return;
+                if (cancelledGesture) {
+                    if (!(touchSequenceActive && nonCollapsed)) return;
+                    cancelledGesture = false;
+                }
                 if (touchSequenceActive || touchInputContext || pendingLongPress) {
                     if (!nonCollapsed) {
                         touchInputContext = false;
@@ -656,9 +696,7 @@ export class FoliateSelectionController {
                     if (lastSelectionKey) scheduleSelectionCapture(undefined, SELECTION_CAPTURE_DELAY);
                     return;
                 }
-                const shiftHeld = heldKeys.has("Shift");
-                const movementHeld = [...heldKeys].some((key) => MOVEMENT_KEYS.has(key));
-                if (shiftHeld || movementHeld) return;
+                if (isExtensionKeyHeld()) return;
                 if (keyboardInteractionActive || Date.now() - lastKeyboardAt < 500) {
                     scheduleKeyboardCommit();
                     return;
@@ -668,7 +706,11 @@ export class FoliateSelectionController {
 
             win.addEventListener("mouseup", (event: MouseEvent) => {
                 if (isCompatibilityMouse(event)) return;
-                if (cancelledGesture) return;
+                if (cancelledGesture) {
+                    pointer = null;
+                    return;
+                }
+                pointer = null;
                 clearCaptureTimer();
                 scheduleSelectionCapture(event, SELECTION_CAPTURE_DELAY);
             }, true);
@@ -705,39 +747,42 @@ export class FoliateSelectionController {
                 const target = event.target as HTMLElement | null;
                 if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
                 touchInputContext = false;
-                lastKeyboardAt = Date.now();
                 if (event.key === "Escape") {
+                    clearCaptureTimer();
                     clearKeyboardTimer();
                     keyboardInteractionActive = false;
                     heldKeys.clear();
+                    cancelledGesture = true;
+                    lastKeyboardAt = 0;
                     return;
                 }
+                lastKeyboardAt = Date.now();
                 heldKeys.add(event.key);
                 const isSelectionKey = event.key === "Shift" || MOVEMENT_KEYS.has(event.key) || (event.ctrlKey && event.key.toLowerCase() === "a");
                 if (isSelectionKey) {
                     cancelledGesture = false;
+                    touchMoved = false;
+                    clearCaptureTimer();
                     if (!keyboardInteractionActive) {
                         keyboardInteractionActive = true;
                         startInteraction();
                     }
                 }
-                if (heldKeys.has("Shift") || [...heldKeys].some((key) => MOVEMENT_KEYS.has(key))) {
+                if (isExtensionKeyHeld()) {
                     clearKeyboardTimer();
                 }
             };
             const handleKeyUp = (event: KeyboardEvent) => {
+                if (cancelledGesture) return;
+                if (event.key === "Escape") return;
                 touchInputContext = false;
                 heldKeys.delete(event.key);
-                const shiftHeld = heldKeys.has("Shift");
-                const movementHeld = [...heldKeys].some((key) => MOVEMENT_KEYS.has(key));
-                if (shiftHeld || movementHeld) return;
+                if (isExtensionKeyHeld()) return;
                 const current = getCurrentSelection();
                 if (keyboardInteractionActive || current) scheduleKeyboardCommit();
             };
             doc.addEventListener("keydown", handleKeyDown, true);
-            win.addEventListener("keydown", handleKeyDown, true);
             doc.addEventListener("keyup", handleKeyUp, true);
-            win.addEventListener("keyup", handleKeyUp, true);
 
             const cancelForInterruption = () => {
                 clearGestureState();
@@ -746,12 +791,87 @@ export class FoliateSelectionController {
             win.addEventListener("pagehide", cancelForInterruption);
             win.addEventListener("unload", cancelForInterruption);
             win.addEventListener("blur", cancelForInterruption);
-            if (typeof window !== "undefined") {
-                window.addEventListener("blur", cancelForInterruption);
-                const onVisibility = () => {
-                    if (document.visibilityState === "hidden") cancelForInterruption();
+
+            const trackedAdd = <T extends EventTarget>(
+                target: T | null | undefined,
+                type: string,
+                handler: (event: any) => void,
+                options?: boolean | AddEventListenerOptions,
+            ) => {
+                if (!target || typeof target.addEventListener !== "function") return;
+                target.addEventListener(type, handler as EventListener, options);
+                const cleanup = () => {
+                    if (typeof target.removeEventListener === "function") {
+                        target.removeEventListener(type, handler as EventListener, options);
+                    }
+                    this.attachedCleanups.delete(cleanup);
                 };
-                document.addEventListener("visibilitychange", onVisibility);
+                this.attachedCleanups.add(cleanup);
+            };
+
+            const ownerDocument =
+                (iframe as unknown as { ownerDocument?: Document | null }).ownerDocument
+                ?? (typeof document !== "undefined" ? document : null);
+            const ownerWindow = ownerDocument?.defaultView
+                ?? (typeof window !== "undefined" ? window : null);
+
+            const handleOwnerPointerUp = (event: PointerEvent) => {
+                if (isTouchLike(event)) return;
+                if (event && typeof event.isPrimary === "boolean" && !event.isPrimary) return;
+                if (event && typeof event.button === "number" && event.button !== 0) {
+                    pointer = null;
+                    return;
+                }
+                if (cancelledGesture) {
+                    pointer = null;
+                    return;
+                }
+                const active = pointer;
+                if (active && typeof event.pointerId === "number" && active.id !== event.pointerId) return;
+                pointer = null;
+                if (!active) return;
+                clearCaptureTimer();
+                scheduleSelectionCapture(event as unknown as MouseEvent, SELECTION_CAPTURE_DELAY);
+            };
+
+            const handleOwnerPointerCancel = (event: PointerEvent) => {
+                if (isTouchLike(event)) return;
+                if (pointer && typeof event?.pointerId === "number" && pointer.id !== event.pointerId) return;
+                if (!pointer) return;
+                pointer = null;
+                cancelledGesture = true;
+                clearCaptureTimer();
+                clearKeyboardTimer();
+                touchInputContext = false;
+                touchSequenceActive = false;
+                touchSelectionStarted = false;
+                touchDragInteractionStarted = false;
+                pendingLongPress = false;
+            };
+
+            const handleOwnerMouseUp = (event: MouseEvent) => {
+                if (isCompatibilityMouse(event)) return;
+                if (cancelledGesture) {
+                    pointer = null;
+                    return;
+                }
+                pointer = null;
+                clearCaptureTimer();
+                scheduleSelectionCapture(event, SELECTION_CAPTURE_DELAY);
+            };
+
+            trackedAdd(ownerWindow, "pointerup", handleOwnerPointerUp, true);
+            trackedAdd(ownerWindow, "pointercancel", handleOwnerPointerCancel, true);
+            trackedAdd(ownerWindow, "mouseup", handleOwnerMouseUp, true);
+            trackedAdd(ownerWindow, "blur", cancelForInterruption);
+            if (ownerDocument) {
+                trackedAdd(ownerDocument, "pointerup", handleOwnerPointerUp, true);
+                trackedAdd(ownerDocument, "pointercancel", handleOwnerPointerCancel, true);
+                trackedAdd(ownerDocument, "mouseup", handleOwnerMouseUp, true);
+                const onVisibility = () => {
+                    if (ownerDocument.visibilityState === "hidden") cancelForInterruption();
+                };
+                trackedAdd(ownerDocument, "visibilitychange", onVisibility);
             }
         } catch {
         }
@@ -952,5 +1072,9 @@ export class FoliateSelectionController {
             window.removeEventListener("message", this.postMessageHandler);
             this.postMessageHandler = null;
         }
+        for (const cleanup of [...this.attachedCleanups]) {
+            cleanup();
+        }
+        this.attachedCleanups.clear();
     }
 }
