@@ -201,6 +201,14 @@ export class FoliateSelectionController {
                             }
                         }
                     }
+                } else if (event.data?.type === "foliate-selection-nav-lock") {
+                    const sectionIndex = event.data.sectionIndex;
+                    if (
+                        isValidSectionIndex(sectionIndex)
+                        && contents.some((content: any) => content?.index === sectionIndex)
+                    ) {
+                        this.host.setSelectionNavLockUntil(Date.now() + 2000);
+                    }
                 } else if (event.data?.type === "foliate-selection-interaction-start") {
                     if (isValidSectionIndex(event.data.sectionIndex)) {
                         this.postMessageSelectionKeys.delete(event.data.sectionIndex);
@@ -234,6 +242,12 @@ export class FoliateSelectionController {
         }
 
         const contents = view.renderer.getContents?.() || [];
+        const activeSectionIndexes = new Set(contents.map((content: any) => content?.index));
+        for (const sectionIndex of [...this.postMessageSelectionKeys.keys()]) {
+            if (!activeSectionIndexes.has(sectionIndex)) {
+                this.postMessageSelectionKeys.delete(sectionIndex);
+            }
+        }
 
         for (const content of contents) {
             const doc = content.doc;
@@ -1008,11 +1022,17 @@ export class FoliateSelectionController {
     }
 
     private injectSelectionScript(doc: Document, index: number): void {
+        if ((doc as any).__modu_selection_attached_fallback) {
+            return;
+        }
+        (doc as any).__modu_selection_attached_fallback = true;
         const script = doc.createElement("script");
         script.textContent = `
             (function() {
                 let lastSelection = '';
                 let lastSelectionKey = '';
+                let lastSelectionPostedAt = -Infinity;
+                let lastTapPostedAt = -Infinity;
                 let captureTimer = null;
                 let keyboardTimer = null;
                 let pointer = null;
@@ -1167,6 +1187,13 @@ export class FoliateSelectionController {
                     }, '*');
                 }
 
+                function emitNavLock() {
+                    window.parent.postMessage({
+                        type: 'foliate-selection-nav-lock',
+                        sectionIndex: ${index},
+                    }, '*');
+                }
+
                 function startInteraction() {
                     clearCapture();
                     clearKeyboard();
@@ -1194,9 +1221,17 @@ export class FoliateSelectionController {
                         lastSelectionKey = '';
                         return false;
                     }
-                    var rect = data.range.getBoundingClientRect();
+                    var rect = { left: 0, top: 0, width: 0, height: 0 };
+                    try {
+                        if (data.range && typeof data.range.getBoundingClientRect === 'function') {
+                            var measured = data.range.getBoundingClientRect();
+                            if (measured) rect = measured;
+                        }
+                    } catch (err) {
+                    }
                     lastSelection = data.text;
                     lastSelectionKey = selectionKeyOf(data);
+                    lastSelectionPostedAt = Date.now();
                     window.parent.postMessage({
                         type: 'foliate-selection',
                         sectionIndex: ${index},
@@ -1492,6 +1527,9 @@ export class FoliateSelectionController {
                     var distance = t ? Math.hypot(t.clientX - lastTouchStartX, t.clientY - lastTouchStartY) : 0;
                     var isTap = !touchMoved && elapsed <= TAP_MAX_DURATION && distance <= TAP_MAX_DISTANCE;
                     if (!isTap) return;
+                    if (Date.now() - lastSelectionPostedAt < 420) return;
+                    if (Date.now() - lastTapPostedAt < 150) return;
+                    lastTapPostedAt = Date.now();
                     window.parent.postMessage({
                         type: 'foliate-tap',
                         sectionIndex: ${index},
@@ -1543,6 +1581,9 @@ export class FoliateSelectionController {
                     clearCapture();
                     scheduleCapture(CAPTURE_DELAY, e.clientX, e.clientY);
                     if (!isTap) return;
+                    if (Date.now() - lastSelectionPostedAt < 420) return;
+                    if (Date.now() - lastTapPostedAt < 150) return;
+                    lastTapPostedAt = Date.now();
                     window.parent.postMessage({
                         type: 'foliate-tap',
                         sectionIndex: ${index},
@@ -1553,6 +1594,7 @@ export class FoliateSelectionController {
                 document.addEventListener('selectionchange', function() {
                     var data = selectionData();
                     var nonCollapsed = Boolean(data);
+                    if (nonCollapsed) emitNavLock();
                     if (pointer) return;
                     if (touchMoved) return;
                     var key = nonCollapsed ? selectionKeyOf(data) : '';

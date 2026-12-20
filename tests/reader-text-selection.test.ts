@@ -215,7 +215,24 @@ function runFallbackSelectionScript(
     options: { cfi?: string; setSelectionNavLockUntil?: (until: number) => void } = {},
 ) {
     const frame = { getBoundingClientRect: () => new DOMRect(0, 0, 400, 600) };
-    const win: any = { frameElement: frame, matchMedia: () => ({ matches: false }), parent: { postMessage: vi.fn() } };
+    const winListeners = new Map<string, Array<(event: any) => void>>();
+    const win: any = {
+        frameElement: frame,
+        matchMedia: () => ({ matches: false }),
+        parent: { postMessage: vi.fn() },
+        addEventListener: (type: string, handler: (event: any) => void) => {
+            const list = winListeners.get(type) ?? [];
+            list.push(handler);
+            winListeners.set(type, list);
+        },
+        removeEventListener: (type: string, handler: (event: any) => void) => {
+            const list = winListeners.get(type);
+            if (!list) return;
+            const index = list.indexOf(handler);
+            if (index >= 0) list.splice(index, 1);
+            if (list.length === 0) winListeners.delete(type);
+        },
+    };
     Object.defineProperty(doc, "defaultView", { configurable: true, value: win });
     Object.defineProperty(doc, "getSelection", { configurable: true, value: getSelection });
     const controller = new FoliateSelectionController({
@@ -230,9 +247,14 @@ function runFallbackSelectionScript(
     const script = doc.head.querySelector("script") as HTMLScriptElement;
     const run = new Function("window", "document", "setTimeout", "clearTimeout", script.textContent ?? "");
     run(win, doc, window.setTimeout.bind(window), window.clearTimeout.bind(window));
+    const fireWin = (type: string) => {
+        const event = new Event(type);
+        for (const handler of winListeners.get(type) ?? []) handler(event);
+    };
     return {
         controller,
         win,
+        fireWin,
         postMessage: win.parent.postMessage as ReturnType<typeof vi.fn>,
     };
 }
@@ -246,6 +268,12 @@ function dispatchFallbackPointer(doc: Document, type: string, props: Record<stri
 function dispatchFallbackTouch(doc: Document, type: string, touch: { clientX: number; clientY: number }) {
     const event = new Event(type, { bubbles: true });
     Object.assign(event, { changedTouches: [touch], touches: type === "touchend" ? [] : [touch] });
+    doc.dispatchEvent(event);
+}
+
+function dispatchFallbackKey(doc: Document, type: "keydown" | "keyup", key: string, props: Record<string, unknown> = {}) {
+    const event = new Event(type, { bubbles: true });
+    Object.assign(event, { key, shiftKey: false, ctrlKey: false, ...props });
     doc.dispatchEvent(event);
 }
 
@@ -976,18 +1004,24 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
     });
 
     it("deduplicates fallback postMessage selections by section, cfi, and text", () => {
-        const doc = document.implementation.createHTMLDocument("fallback");
-        const frame = { getBoundingClientRect: () => new DOMRect(0, 0, 400, 600) };
-        Object.defineProperty(doc, "defaultView", { configurable: true, value: { frameElement: frame, matchMedia: () => ({ matches: false }) } });
-        const range = { cloneRange: () => range, getClientRects: () => [new DOMRect(10, 20, 30, 10)], getBoundingClientRect: () => new DOMRect(10, 20, 30, 10) };
-        Object.defineProperty(doc, "getSelection", {
-            configurable: true,
-            value: () => ({ isCollapsed: false, rangeCount: 1, toString: () => "hello", getRangeAt: () => range }),
-        });
+        const makeFallbackDoc = (name: string) => {
+            const doc = document.implementation.createHTMLDocument(name);
+            const frame = { getBoundingClientRect: () => new DOMRect(0, 0, 400, 600) };
+            Object.defineProperty(doc, "defaultView", { configurable: true, value: { frameElement: frame, matchMedia: () => ({ matches: false }) } });
+            const range = { cloneRange: () => range, getClientRects: () => [new DOMRect(10, 20, 30, 10)], getBoundingClientRect: () => new DOMRect(10, 20, 30, 10) };
+            Object.defineProperty(doc, "getSelection", {
+                configurable: true,
+                value: () => ({ isCollapsed: false, rangeCount: 1, toString: () => "hello", getRangeAt: () => range }),
+            });
+            return doc;
+        };
+        const doc = makeFallbackDoc("fallback");
+        const secondDoc = makeFallbackDoc("fallback-2");
+        const contents = [{ index: 0, doc }];
         const callback = vi.fn();
         let cfi = "cfi-a";
         const controller = new FoliateSelectionController({
-            getView: () => ({ renderer: { getContents: () => [{ index: 0, doc }] } }),
+            getView: () => ({ renderer: { getContents: () => contents } }),
             getBook: () => ({}),
             getViewScale: () => 1,
             getCFIFromRange: () => cfi,
@@ -996,9 +1030,9 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
             getLastAnnotationActivatedAt: () => 0,
         });
         controller.setupIframeSelectionListener(callback);
-        const message = (sectionIndex: number) => window.dispatchEvent(new MessageEvent("message", {
+        const message = (sectionIndex: number, text = "hello") => window.dispatchEvent(new MessageEvent("message", {
             source: window,
-            data: { type: "foliate-selection", sectionIndex, text: "hello", clientX: 20, clientY: 30, rect: { left: 10, top: 15, width: 40, height: 18 } },
+            data: { type: "foliate-selection", sectionIndex, text, clientX: 20, clientY: 30, rect: { left: 10, top: 15, width: 40, height: 18 } },
         }));
         message(0);
         message(0);
@@ -1006,6 +1040,13 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         cfi = "cfi-b";
         message(0);
         expect(callback).toHaveBeenCalledTimes(2);
+        message(0, "world");
+        message(0, "world");
+        expect(callback).toHaveBeenCalledTimes(3);
+        contents.push({ index: 1, doc: secondDoc });
+        message(1);
+        message(1);
+        expect(callback).toHaveBeenCalledTimes(4);
         controller.destroy();
     });
 
@@ -1045,6 +1086,10 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         expect(messages().some((data) => data?.type === "foliate-selection")).toBe(false);
         expect(messages()).toContainEqual(expect.objectContaining({
             type: "foliate-selection-interaction-start",
+            sectionIndex: 0,
+        }));
+        expect(messages()).toContainEqual(expect.objectContaining({
+            type: "foliate-selection-nav-lock",
             sectionIndex: 0,
         }));
         vi.advanceTimersByTime(300);
@@ -1175,6 +1220,7 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
             hasSelection: true,
         }), "*");
 
+        vi.advanceTimersByTime(500);
         postMessage.mockClear();
         dispatchFallbackTouch(doc, "touchstart", { clientX: 10, clientY: 20 });
         dispatchFallbackTouch(doc, "touchend", { clientX: 10, clientY: 20 });
@@ -1183,6 +1229,506 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
             sectionIndex: 0,
             hasSelection: true,
         }), "*");
+        controller.destroy();
+        vi.useRealTimers();
+    });
+
+    it("handles fallback nav-lock and drag-confirmed messages without selection callbacks", () => {
+        const doc = document.implementation.createHTMLDocument("fallback-parent-messages");
+        const frame = { getBoundingClientRect: () => new DOMRect(0, 0, 400, 600) };
+        Object.defineProperty(doc, "defaultView", { configurable: true, value: { frameElement: frame, matchMedia: () => ({ matches: false }) } });
+        const range = { cloneRange: () => range, getClientRects: () => [new DOMRect(10, 20, 30, 10)], getBoundingClientRect: () => new DOMRect(10, 20, 30, 10) };
+        Object.defineProperty(doc, "getSelection", {
+            configurable: true,
+            value: () => ({ isCollapsed: false, rangeCount: 1, toString: () => "hello", getRangeAt: () => range }),
+        });
+        const order: string[] = [];
+        const callback = vi.fn(() => order.push("callback"));
+        const navLock = vi.fn(() => order.push("navLock"));
+        const onSelectionCleared = vi.fn();
+        const onSelectionInteractionStart = vi.fn();
+        const onSelectionDragConfirmed = vi.fn();
+        const controller = new FoliateSelectionController({
+            getView: () => ({ renderer: { getContents: () => [{ index: 0, doc }] } }),
+            getBook: () => ({}),
+            getViewScale: () => 1,
+            getCFIFromRange: () => "cfi-a",
+            pendingTimeouts: new Set(),
+            setSelectionNavLockUntil: navLock,
+            getLastAnnotationActivatedAt: () => 0,
+            onSelectionCleared,
+            onSelectionInteractionStart,
+            onSelectionDragConfirmed,
+        });
+        controller.setupIframeSelectionListener(callback);
+        const post = (data: any) => window.dispatchEvent(new MessageEvent("message", { source: window, data }));
+        post({ type: "foliate-selection-nav-lock", sectionIndex: 0 });
+        expect(navLock).toHaveBeenCalledWith(Date.now() + 2000);
+        expect(order).toEqual(["navLock"]);
+
+        const navCalls = navLock.mock.calls.length;
+        post({ type: "foliate-selection-nav-lock", sectionIndex: 1 });
+        post({ type: "foliate-selection-nav-lock", sectionIndex: -1 });
+        post({ type: "foliate-selection-nav-lock" });
+        expect(navLock).toHaveBeenCalledTimes(navCalls);
+
+        post({ type: "foliate-selection-drag-confirmed", sectionIndex: 0 });
+        expect(onSelectionDragConfirmed).toHaveBeenCalledTimes(1);
+
+        post({
+            type: "foliate-selection",
+            sectionIndex: 0,
+            text: "hello",
+            clientX: 20,
+            clientY: 30,
+            rect: { left: 10, top: 15, width: 40, height: 18 },
+        });
+        expect(callback).toHaveBeenCalledTimes(1);
+        expect(order.indexOf("navLock")).toBeLessThan(order.indexOf("callback"));
+        expect(callback).toHaveBeenCalledTimes(1);
+        expect(onSelectionCleared).not.toHaveBeenCalled();
+        expect(onSelectionInteractionStart).not.toHaveBeenCalled();
+        controller.destroy();
+    });
+
+    it("prunes fallback dedup keys for sections removed from the renderer", () => {
+        const doc = document.implementation.createHTMLDocument("fallback-prune");
+        const frame = { getBoundingClientRect: () => new DOMRect(0, 0, 400, 600) };
+        Object.defineProperty(doc, "defaultView", { configurable: true, value: { frameElement: frame, matchMedia: () => ({ matches: false }) } });
+        const range = { cloneRange: () => range, getClientRects: () => [new DOMRect(10, 20, 30, 10)], getBoundingClientRect: () => new DOMRect(10, 20, 30, 10) };
+        Object.defineProperty(doc, "getSelection", {
+            configurable: true,
+            value: () => ({ isCollapsed: false, rangeCount: 1, toString: () => "hello", getRangeAt: () => range }),
+        });
+        const contents: Array<{ index: number; doc: Document }> = [{ index: 0, doc }];
+        const callback = vi.fn();
+        const controller = new FoliateSelectionController({
+            getView: () => ({ renderer: { getContents: () => contents } }),
+            getBook: () => ({}),
+            getViewScale: () => 1,
+            getCFIFromRange: () => "cfi-a",
+            pendingTimeouts: new Set(),
+            setSelectionNavLockUntil: () => {},
+            getLastAnnotationActivatedAt: () => 0,
+        });
+        controller.setupIframeSelectionListener(callback);
+        const message = () => window.dispatchEvent(new MessageEvent("message", {
+            source: window,
+            data: { type: "foliate-selection", sectionIndex: 0, text: "hello", clientX: 20, clientY: 30, rect: { left: 10, top: 15, width: 40, height: 18 } },
+        }));
+        message();
+        message();
+        expect(callback).toHaveBeenCalledTimes(1);
+
+        const replacementDoc = document.implementation.createHTMLDocument("fallback-prune-other");
+        contents.splice(0, contents.length, { index: 1, doc: replacementDoc });
+        controller.setupIframeSelectionListener(callback);
+        contents.splice(0, contents.length, { index: 0, doc });
+        message();
+        expect(callback).toHaveBeenCalledTimes(2);
+        controller.destroy();
+    });
+
+    it("does not inject the fallback selection script twice for one document", () => {
+        const doc = document.implementation.createHTMLDocument("fallback-once");
+        const controller = new FoliateSelectionController({
+            getView: () => ({ renderer: { getContents: () => [] } }),
+            getBook: () => ({}),
+            getCFIFromRange: () => "cfi",
+            pendingTimeouts: new Set(),
+            setSelectionNavLockUntil: () => {},
+            getLastAnnotationActivatedAt: () => 0,
+        });
+        (controller as any).injectSelectionScript(doc, 0);
+        (controller as any).injectSelectionScript(doc, 0);
+        expect(doc.head.querySelectorAll("script")).toHaveLength(1);
+        controller.destroy();
+    });
+
+    it("dedups rapid fallback taps", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
+        const doc = document.implementation.createHTMLDocument("fallback-rapid-taps");
+        const node = {};
+        const range = {
+            startContainer: node,
+            startOffset: 0,
+            endContainer: node,
+            endOffset: 0,
+            getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+        };
+        const { controller, postMessage } = runFallbackSelectionScript(doc, () => ({
+            isCollapsed: true,
+            rangeCount: 0,
+            toString: () => "",
+            getRangeAt: () => range,
+        }));
+        const tap = () => {
+            dispatchFallbackPointer(doc, "pointerdown", {
+                isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+            });
+            dispatchFallbackPointer(doc, "pointerup", {
+                isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+            });
+        };
+        const taps = () => postMessage.mock.calls
+            .map(([data]: any[]) => data)
+            .filter((data) => data?.type === "foliate-tap");
+        tap();
+        expect(taps()).toHaveLength(1);
+        expect(taps()[0]).toMatchObject({ type: "foliate-tap", sectionIndex: 0, hasSelection: false });
+        vi.advanceTimersByTime(50);
+        tap();
+        expect(taps()).toHaveLength(1);
+        vi.advanceTimersByTime(150);
+        tap();
+        expect(taps()).toHaveLength(2);
+        controller.destroy();
+        vi.useRealTimers();
+    });
+
+    it("suppresses fallback taps shortly after a selection commit and allows them after 420ms", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
+        const doc = document.implementation.createHTMLDocument("fallback-post-selection-tap");
+        const node = {};
+        const range = {
+            startContainer: node,
+            startOffset: 0,
+            endContainer: node,
+            endOffset: 5,
+            getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+        };
+        let selected = false;
+        const { controller, postMessage } = runFallbackSelectionScript(doc, () => selected
+            ? { isCollapsed: false, rangeCount: 1, toString: () => "hello", getRangeAt: () => range }
+            : { isCollapsed: true, rangeCount: 0, toString: () => "", getRangeAt: () => range });
+        const messages = () => postMessage.mock.calls.map(([data]: any[]) => data);
+        const taps = () => messages().filter((data) => data?.type === "foliate-tap");
+        const tap = () => {
+            dispatchFallbackPointer(doc, "pointerdown", {
+                isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+            });
+            dispatchFallbackPointer(doc, "pointerup", {
+                isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+            });
+        };
+        selected = true;
+        doc.dispatchEvent(new Event("selectionchange"));
+        vi.advanceTimersByTime(12);
+        expect(messages()).toContainEqual(expect.objectContaining({ type: "foliate-selection", sectionIndex: 0 }));
+        tap();
+        expect(taps()).toHaveLength(0);
+        vi.advanceTimersByTime(500);
+        tap();
+        expect(taps()).toHaveLength(1);
+        expect(taps()[0]).toMatchObject({ type: "foliate-tap", sectionIndex: 0, hasSelection: true });
+        controller.destroy();
+        vi.useRealTimers();
+    });
+
+    it("emits fallback drag-confirmed once for mouse drags and never for touch handle drags", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
+        const mouseDoc = document.implementation.createHTMLDocument("fallback-mouse-drag");
+        const mouseRange = { getBoundingClientRect: () => new DOMRect(10, 20, 30, 10) };
+        const mouse = runFallbackSelectionScript(mouseDoc, () => ({
+            isCollapsed: true,
+            rangeCount: 0,
+            toString: () => "",
+            getRangeAt: () => mouseRange,
+        }));
+        const mouseMessages = () => mouse.postMessage.mock.calls.map(([data]: any[]) => data);
+        dispatchFallbackPointer(mouseDoc, "pointerdown", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+        });
+        dispatchFallbackPointer(mouseDoc, "pointermove", {
+            pointerType: "mouse", pointerId: 1, clientX: 21, clientY: 20,
+        });
+        dispatchFallbackPointer(mouseDoc, "pointermove", {
+            pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20,
+        });
+        dispatchFallbackPointer(mouseDoc, "pointerup", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20,
+        });
+        expect(mouseMessages().filter((data) => data?.type === "foliate-selection-drag-confirmed")).toHaveLength(1);
+        mouse.controller.destroy();
+
+        const touchDoc = document.implementation.createHTMLDocument("fallback-touch-handle-drag");
+        const node = {};
+        let text = "";
+        const getSelection = () => text
+            ? {
+                isCollapsed: false,
+                rangeCount: 1,
+                toString: () => text,
+                getRangeAt: () => ({
+                    startContainer: node,
+                    startOffset: 0,
+                    endContainer: node,
+                    endOffset: text.length,
+                    getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+                }),
+            }
+            : {
+                isCollapsed: true,
+                rangeCount: 0,
+                toString: () => "",
+                getRangeAt: () => ({
+                    startContainer: node,
+                    startOffset: 0,
+                    endContainer: node,
+                    endOffset: 0,
+                    getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+                }),
+            };
+        const touch = runFallbackSelectionScript(touchDoc, getSelection);
+        const touchMessages = () => touch.postMessage.mock.calls.map(([data]: any[]) => data);
+        dispatchFallbackTouch(touchDoc, "touchstart", { clientX: 10, clientY: 20 });
+        text = "hello";
+        touchDoc.dispatchEvent(new Event("selectionchange"));
+        expect(touchMessages().filter((data) => data?.type === "foliate-selection-interaction-start")).toHaveLength(1);
+        dispatchFallbackTouch(touchDoc, "touchend", { clientX: 10, clientY: 20 });
+        vi.advanceTimersByTime(260);
+        expect(touchMessages().filter((data) => data?.type === "foliate-selection")).toHaveLength(1);
+
+        text = "hello world";
+        touchDoc.dispatchEvent(new Event("selectionchange"));
+        expect(touchMessages().filter((data) => data?.type === "foliate-selection-interaction-start")).toHaveLength(2);
+        expect(touchMessages().filter((data) => data?.type === "foliate-selection")).toHaveLength(1);
+        expect(touchMessages().filter((data) => data?.type === "foliate-selection-drag-confirmed")).toHaveLength(0);
+        vi.advanceTimersByTime(260);
+        expect(touchMessages().filter((data) => data?.type === "foliate-selection")).toHaveLength(2);
+        expect(touchMessages().filter((data) => data?.type === "foliate-selection-drag-confirmed")).toHaveLength(0);
+        touch.controller.destroy();
+        vi.useRealTimers();
+    });
+
+    it("cancels fallback mouse pointercancel and ignores trailing mouseup", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
+        const doc = document.implementation.createHTMLDocument("fallback-pointercancel");
+        const node = {};
+        let selected = false;
+        const range = {
+            startContainer: node,
+            startOffset: 0,
+            endContainer: node,
+            endOffset: 5,
+            getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+        };
+        const { controller, postMessage } = runFallbackSelectionScript(doc, () => selected
+            ? { isCollapsed: false, rangeCount: 1, toString: () => "hello", getRangeAt: () => range }
+            : { isCollapsed: true, rangeCount: 0, toString: () => "", getRangeAt: () => range });
+        dispatchFallbackPointer(doc, "pointerdown", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+        });
+        selected = true;
+        dispatchFallbackPointer(doc, "pointercancel", {
+            pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+        });
+        doc.dispatchEvent(new MouseEvent("mouseup", { clientX: 10, clientY: 20 }));
+        dispatchFallbackPointer(doc, "pointerup", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+        });
+        doc.dispatchEvent(new Event("selectionchange"));
+        vi.advanceTimersByTime(200);
+        const selectionMessages = postMessage.mock.calls
+            .map(([data]: any[]) => data)
+            .filter((data) => data?.type === "foliate-selection");
+        expect(selectionMessages).toHaveLength(0);
+        controller.destroy();
+        vi.useRealTimers();
+    });
+
+    it("commits fallback keyboard selection once after Shift release debounce", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
+        const doc = document.implementation.createHTMLDocument("fallback-keyboard");
+        const node = {};
+        const range = {
+            startContainer: node,
+            startOffset: 0,
+            endContainer: node,
+            endOffset: 5,
+            getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+        };
+        const { controller, postMessage } = runFallbackSelectionScript(doc, () => ({
+            isCollapsed: false,
+            rangeCount: 1,
+            toString: () => "hello",
+            getRangeAt: () => range,
+        }));
+        const selectionMessages = () => postMessage.mock.calls
+            .map(([data]: any[]) => data)
+            .filter((data) => data?.type === "foliate-selection");
+        dispatchFallbackKey(doc, "keydown", "Shift", { shiftKey: true });
+        dispatchFallbackKey(doc, "keydown", "ArrowRight", { shiftKey: true });
+        doc.dispatchEvent(new Event("selectionchange"));
+        vi.advanceTimersByTime(500);
+        expect(selectionMessages()).toHaveLength(0);
+        dispatchFallbackKey(doc, "keyup", "ArrowRight", { shiftKey: true });
+        vi.advanceTimersByTime(500);
+        expect(selectionMessages()).toHaveLength(0);
+        dispatchFallbackKey(doc, "keyup", "Shift", { shiftKey: false });
+        vi.advanceTimersByTime(100);
+        expect(selectionMessages()).toHaveLength(0);
+        vi.advanceTimersByTime(120);
+        expect(selectionMessages()).toHaveLength(1);
+        vi.advanceTimersByTime(500);
+        expect(selectionMessages()).toHaveLength(1);
+        controller.destroy();
+        vi.useRealTimers();
+    });
+
+    it("cancels fallback keyboard commits on Escape", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
+        const doc = document.implementation.createHTMLDocument("fallback-keyboard-escape");
+        const node = {};
+        const range = {
+            startContainer: node,
+            startOffset: 0,
+            endContainer: node,
+            endOffset: 5,
+            getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+        };
+        const { controller, postMessage } = runFallbackSelectionScript(doc, () => ({
+            isCollapsed: false,
+            rangeCount: 1,
+            toString: () => "hello",
+            getRangeAt: () => range,
+        }));
+        const selectionMessages = () => postMessage.mock.calls
+            .map(([data]: any[]) => data)
+            .filter((data) => data?.type === "foliate-selection");
+        dispatchFallbackKey(doc, "keydown", "Shift", { shiftKey: true });
+        dispatchFallbackKey(doc, "keydown", "ArrowRight", { shiftKey: true });
+        doc.dispatchEvent(new Event("selectionchange"));
+        dispatchFallbackKey(doc, "keyup", "ArrowRight", { shiftKey: true });
+        dispatchFallbackKey(doc, "keyup", "Shift", { shiftKey: false });
+        vi.advanceTimersByTime(50);
+        dispatchFallbackKey(doc, "keydown", "Escape");
+        dispatchFallbackKey(doc, "keyup", "Escape");
+        dispatchFallbackKey(doc, "keyup", "Shift", { shiftKey: false });
+        doc.dispatchEvent(new Event("selectionchange"));
+        vi.advanceTimersByTime(500);
+        expect(selectionMessages()).toHaveLength(0);
+        controller.destroy();
+        vi.useRealTimers();
+    });
+
+    it("clears pending fallback keyboard state on blur and pagehide", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
+        const doc = document.implementation.createHTMLDocument("fallback-keyboard-blur");
+        const node = {};
+        const range = {
+            startContainer: node,
+            startOffset: 0,
+            endContainer: node,
+            endOffset: 5,
+            getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+        };
+        const { controller, postMessage, fireWin } = runFallbackSelectionScript(doc, () => ({
+            isCollapsed: false,
+            rangeCount: 1,
+            toString: () => "hello",
+            getRangeAt: () => range,
+        }));
+        const selectionMessages = () => postMessage.mock.calls
+            .map(([data]: any[]) => data)
+            .filter((data) => data?.type === "foliate-selection");
+        dispatchFallbackKey(doc, "keydown", "Shift", { shiftKey: true });
+        doc.dispatchEvent(new Event("selectionchange"));
+        dispatchFallbackKey(doc, "keyup", "Shift", { shiftKey: false });
+        vi.advanceTimersByTime(50);
+        fireWin("blur");
+        vi.advanceTimersByTime(500);
+        expect(selectionMessages()).toHaveLength(0);
+
+        dispatchFallbackKey(doc, "keydown", "Shift", { shiftKey: true });
+        doc.dispatchEvent(new Event("selectionchange"));
+        dispatchFallbackKey(doc, "keyup", "Shift", { shiftKey: false });
+        vi.advanceTimersByTime(50);
+        fireWin("pagehide");
+        vi.advanceTimersByTime(500);
+        expect(selectionMessages()).toHaveLength(0);
+        controller.destroy();
+        vi.useRealTimers();
+    });
+
+    it("posts foliate-selection-cleared once when the fallback selection collapses", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
+        const doc = document.implementation.createHTMLDocument("fallback-clear");
+        const node = {};
+        let selected = true;
+        const range = {
+            startContainer: node,
+            startOffset: 0,
+            endContainer: node,
+            endOffset: 5,
+            getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+        };
+        const { controller, postMessage } = runFallbackSelectionScript(doc, () => selected
+            ? { isCollapsed: false, rangeCount: 1, toString: () => "hello", getRangeAt: () => range }
+            : { isCollapsed: true, rangeCount: 0, toString: () => "", getRangeAt: () => range });
+        const messages = () => postMessage.mock.calls.map(([data]: any[]) => data);
+        const cleared = () => messages().filter((data) => data?.type === "foliate-selection-cleared");
+        dispatchFallbackPointer(doc, "pointerdown", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+        });
+        dispatchFallbackPointer(doc, "pointerup", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+        });
+        vi.advanceTimersByTime(12);
+        expect(messages().filter((data) => data?.type === "foliate-selection")).toHaveLength(1);
+        selected = false;
+        doc.dispatchEvent(new Event("selectionchange"));
+        vi.advanceTimersByTime(20);
+        expect(cleared()).toHaveLength(1);
+        expect(cleared()[0]).toMatchObject({ type: "foliate-selection-cleared", sectionIndex: 0 });
+        doc.dispatchEvent(new Event("selectionchange"));
+        vi.advanceTimersByTime(20);
+        expect(cleared()).toHaveLength(1);
+        controller.destroy();
+        vi.useRealTimers();
+    });
+
+    it("posts fallback selection with a safe rect when range measurement throws", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
+        const doc = document.implementation.createHTMLDocument("fallback-safe-rect");
+        const node = {};
+        const range = {
+            startContainer: node,
+            startOffset: 0,
+            endContainer: node,
+            endOffset: 5,
+            getBoundingClientRect: () => {
+                throw new Error("detached range");
+            },
+        };
+        const { controller, postMessage } = runFallbackSelectionScript(doc, () => ({
+            isCollapsed: false,
+            rangeCount: 1,
+            toString: () => "hello",
+            getRangeAt: () => range,
+        }));
+        doc.dispatchEvent(new Event("selectionchange"));
+        vi.advanceTimersByTime(20);
+        const selection = postMessage.mock.calls
+            .map(([data]: any[]) => data)
+            .find((data) => data?.type === "foliate-selection");
+        expect(selection).toMatchObject({
+            type: "foliate-selection",
+            sectionIndex: 0,
+            text: "hello",
+            clientX: 0,
+            clientY: 0,
+            rect: { left: 0, top: 0, width: 0, height: 0 },
+        });
         controller.destroy();
         vi.useRealTimers();
     });
