@@ -662,4 +662,83 @@ describe("reflow Highlighter", () => {
         act(() => harness.latest.clearReflowSelection());
         expect(harness.latest.reflowSelection).toBeNull();
     });
+
+    it("opens HighlightPopover for an activated existing highlight without creating a new one", () => {
+        const existing = makeAnnotation({ selectedText: "hello world", color: "blue" });
+        const harness = mountHook({ activeTool: "highlight", initialAnnotations: [existing] });
+        cleanup = harness.unmount;
+        const activation = selection(existing.location, existing.selectedText ?? "", { x: 55, y: 44, height: 24 });
+        act(() => harness.latest.handleHighlightActivated({ ...activation, annotationId: existing.id }));
+        expect(harness.latest.showColorPicker).toBe(true);
+        expect(harness.latest.editingHighlightId).toBe(existing.id);
+        expect(harness.latest.activeAnnotation?.color).toBe("blue");
+        expect(harness.latest.colorPickerPosition).toEqual(activation.position);
+        expect(harness.readerHandle.addHighlight).not.toHaveBeenCalled();
+    });
+
+    it.each(["pen", "eraser"] as const)("does not open HighlightPopover for activation while %s is active", (activeTool) => {
+        const existing = makeAnnotation();
+        const harness = mountHook({ activeTool, initialAnnotations: [existing] });
+        cleanup = harness.unmount;
+        act(() => harness.latest.handleHighlightActivated(selection(existing.location, existing.selectedText ?? "")));
+        expect(harness.latest.showColorPicker).toBe(false);
+        expect(harness.latest.editingHighlightId).toBeNull();
+        expect(harness.readerHandle.addHighlight).not.toHaveBeenCalled();
+    });
+
+    it("recolors an existing highlight without creating one", async () => {
+        const existing = makeAnnotation({ color: "yellow" });
+        const harness = mountHook({ activeTool: "none", initialAnnotations: [existing] });
+        cleanup = harness.unmount;
+        act(() => harness.latest.handleHighlightActivated(selection(existing.location, existing.selectedText ?? "")));
+        await act(async () => {
+            await harness.latest.handleColorSelect("purple");
+        });
+        expect(harness.updated).toContainEqual({ id: existing.id, updates: { color: "purple" } });
+        expect(harness.readerHandle.removeHighlight).toHaveBeenCalledWith(existing.id);
+        expect(harness.readerHandle.addAnnotation).toHaveBeenCalledWith(
+            expect.objectContaining({ id: existing.id, color: "purple" }),
+        );
+        expect(harness.readerHandle.addHighlight).not.toHaveBeenCalled();
+        expect(harness.latest.showColorPicker).toBe(false);
+    });
+
+    it("supports Copy, Add Note, and Delete on an existing highlight", async () => {
+        const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+        const writeText = vi.fn(async () => {});
+        Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+        try {
+            const existing = makeAnnotation({ selectedText: "hello world", noteContent: "old note" });
+            const harness = mountHook({ activeTool: "none", initialAnnotations: [existing] });
+            cleanup = harness.unmount;
+
+            act(() => harness.latest.handleHighlightActivated(selection(existing.location, existing.selectedText ?? "")));
+            act(() => harness.latest.handleCopySelectedHighlight());
+            expect(writeText).toHaveBeenCalledWith("hello world");
+            expect(harness.latest.showColorPicker).toBe(false);
+
+            act(() => harness.latest.handleHighlightActivated(selection(existing.location, existing.selectedText ?? "")));
+            act(() => harness.latest.handleAddNote());
+            expect(harness.latest.showNoteEditor).toBe(true);
+            expect(harness.latest.editingNote).toBe("old note");
+            await act(async () => {
+                await harness.latest.handleSaveNote("new note");
+            });
+            expect(harness.updated.some((entry) => entry.id === existing.id && entry.updates.noteContent === "new note")).toBe(true);
+
+            act(() => harness.latest.handleHighlightActivated(selection(existing.location, existing.selectedText ?? "")));
+            await act(async () => {
+                await harness.latest.handleDeleteFromColorPicker();
+            });
+            expect(harness.readerHandle.removeHighlight).toHaveBeenCalledWith(existing.id);
+            expect(harness.removed).toContain(existing.id);
+            expect(harness.latest.showColorPicker).toBe(false);
+        } finally {
+            if (originalClipboard) {
+                Object.defineProperty(navigator, "clipboard", originalClipboard);
+            } else {
+                Reflect.deleteProperty(navigator, "clipboard");
+            }
+        }
+    });
 });

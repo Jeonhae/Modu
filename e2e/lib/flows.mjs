@@ -1,8 +1,6 @@
 // User-level building blocks shared by specs. Each step is phrased the way a
 // person would do it ("press Skip", "pick these files") so the same steps can
 // be re-implemented against the Svelte UI without changing the specs.
-import { sleep } from "./app.mjs";
-
 export async function skipOnboarding(app) {
     await app.click({ role: "button", name: "Skip setup" }, { timeout: 20000 });
     await app.find({ role: "heading", name: "Library" });
@@ -71,22 +69,110 @@ export async function backToLibrary(app) {
     await app.find({ role: "heading", name: "Library" });
 }
 
+const annotationPanel = { role: "region", name: "Annotation panel" };
+const highlightTool = { role: "button", name: "Highlight" };
+const addNoteButton = { role: "button", name: "Add Note" };
+const penButton = { role: "button", name: "Pen" };
+const doneButton = { role: "button", name: "Done" };
+
+async function closeAnnotationPanel(app) {
+    if (!(await app.exists(annotationPanel))) return;
+    await app.click(doneButton);
+    await app.waitGone(annotationPanel, { timeout: 2000 });
+}
+
 /**
- * Select a word on the first page by double-clicking it (a real mouse gesture
- * in the book frame), then press a highlight colour in the selection menu.
- * The generated books start with "Marker sentence…" at this spot.
+ * Dismiss an open highlight popover using a click on the parent document:
+ * the popover only listens for Escape on the parent document, and the engine
+ * iframe's Escape forwarding is inactive once the annotation panel is closed.
  */
-export async function highlightFirstWord(app, { x = 90, y = 141, colour = "Select Important" } = {}) {
-    const menu = { role: "button", name: colour };
-    // The book frame may still be laying out right after opening; retry the gesture.
-    for (let attempt = 0; attempt < 4 && !(await app.exists(menu)); attempt++) {
-        await sleep(attempt === 0 ? 300 : 1000);
-        await app.session.pointer([{ type: "move", x, y }, { type: "down" }, { type: "up" }, { type: "down" }, { type: "up" }]);
-        await app.waitFor(() => app.exists(menu), { timeout: 2000, what: "selection menu" }).catch(() => {});
+async function dismissHighlightPopover(app) {
+    if (!(await app.exists(addNoteButton))) return;
+    for (let attempt = 0; attempt < 2; attempt++) {
+        if (await app.exists(annotationPanel)) {
+            await closeAnnotationPanel(app);
+        } else {
+            // The toolbar Pen opens the panel; its pointerdown lands outside
+            // the popover and schedules its close.
+            await app.click(penButton);
+            await app.find(annotationPanel, { timeout: 2000 });
+        }
+        const dismissed = await app.waitFor(
+            async () => !(await app.exists(addNoteButton)),
+            { timeout: attempt === 0 ? 1000 : 2000, what: "highlight popover to dismiss" },
+        ).then(() => true, () => false);
+        if (dismissed) return;
     }
-    await app.click(menu);
-    await app.waitGone(menu);
-    await sleep(300);
+    await closeAnnotationPanel(app).catch(() => {});
+    throw new Error("highlightFirstWord: highlight popover did not dismiss after clicking outside it");
+}
+
+async function resetReaderAnnotationUi(app) {
+    await dismissHighlightPopover(app);
+    await closeAnnotationPanel(app);
+}
+
+async function openHighlighter(app, color) {
+    await app.revealReaderChrome();
+    await app.click(penButton);
+    await app.find(annotationPanel);
+    await app.click(highlightTool);
+    await app.find({ ...highlightTool, checked: true });
+    // Yellow is the default selection, so it must be active without clicking it.
+    if (color !== "Yellow") await app.click({ role: "button", name: `${color} colour` });
+    await app.find({ role: "button", name: `${color} colour`, checked: true });
+}
+
+/**
+ * Primary-click a highlight and wait for its existing-highlight popover.
+ * Retries the click because focus/layout may still be settling after a
+ * double-click gesture. Returns true with the popover open, or false.
+ */
+export async function openExistingHighlightPopover(app, { x, y }, { attempts = 3 } = {}) {
+    for (let attempt = 0; attempt < attempts; attempt++) {
+        await app.session.pointer([{ type: "move", x, y }, { type: "down" }, { type: "up" }]);
+        const opened = await app.waitFor(
+            () => app.exists(addNoteButton),
+            { timeout: 2000, what: "existing highlight popover" },
+        ).then(() => true, () => false);
+        if (opened) return true;
+    }
+    return false;
+}
+
+async function confirmHighlight(app, { x, y }) {
+    if (!(await openExistingHighlightPopover(app, { x, y }, { attempts: 1 }))) return false;
+    await resetReaderAnnotationUi(app);
+    return true;
+}
+
+/**
+ * Select a word on the first page by double-clicking it in the book frame
+ * while the reflowable Highlighter is active, then confirm the highlight
+ * exists by opening and closing its popover. The generated books start with
+ * "Marker sentence..." at this spot.
+ */
+export async function highlightFirstWord(app, { x = 90, y = 141, color = "Yellow" } = {}) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+        await resetReaderAnnotationUi(app);
+        await openHighlighter(app, color);
+        await app.session.pointer([
+            { type: "move", x, y },
+            { type: "down" },
+            { type: "up" },
+            { type: "down" },
+            { type: "up" },
+        ]);
+        // The highlighter clears the frame selection once it has handled the gesture.
+        await app.waitFor(
+            async () => (await app.bookFrames()).every((frame) => !frame.selection),
+            { timeout: 2000, what: "the highlight selection to settle" },
+        ).catch(() => {});
+        await resetReaderAnnotationUi(app);
+        if (await confirmHighlight(app, { x, y })) return;
+    }
+    await resetReaderAnnotationUi(app).catch(() => {});
+    throw new Error(`highlightFirstWord: no highlight was created at (${x}, ${y}) after 3 attempts (colour ${color})`);
 }
 
 export async function openSettingsTab(app, tab) {

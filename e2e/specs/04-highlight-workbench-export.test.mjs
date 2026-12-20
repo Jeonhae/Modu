@@ -30,7 +30,7 @@ function markdownFiles(dir) {
     return out;
 }
 
-test("double-clicking a word and choosing a colour highlights it", async () => {
+test("choosing Highlighter and double-clicking a word highlights it", async () => {
     await openBook(app, book.title);
     await highlightFirstWord(app);
     await backToLibrary(app);

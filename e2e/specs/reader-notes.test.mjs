@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { Sandbox } from "../lib/app.mjs";
 import { makeEpub } from "../lib/fixtures.mjs";
-import { backToLibrary, goTo, highlightFirstWord, importBooks, launchFresh, openBook } from "../lib/flows.mjs";
+import { backToLibrary, goTo, highlightFirstWord, importBooks, launchFresh, openBook, openExistingHighlightPopover } from "../lib/flows.mjs";
 
 const box = new Sandbox("reader-notes");
 const titles = ["Reader note book", "Workbench note book"];
@@ -18,9 +18,13 @@ after(() => box.dispose());
 
 const editor = { role: "textbox", name: "Add your note..." };
 
-test("Save on a note added to selected EPUB text persists it in Workbench Notes", async () => {
+test("Save on a note added to a highlighted EPUB passage persists it in Workbench Notes", async () => {
     await openBook(app, titles[0]);
-    await highlightFirstWord(app, { colour: "Add Note" });
+    await highlightFirstWord(app);
+    if (!(await openExistingHighlightPopover(app, { x: 90, y: 141 }, { attempts: 3 }))) {
+        throw new Error("existing highlight popover did not open after clicking the highlight");
+    }
+    await app.click({ role: "button", name: "Add Note" });
     await app.fill(editor, "A note saved inside the reader");
     await app.click({ role: "button", name: "Save" });
     await app.waitGone(editor);
