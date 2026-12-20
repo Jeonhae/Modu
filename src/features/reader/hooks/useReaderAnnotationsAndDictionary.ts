@@ -90,7 +90,7 @@ export function useReaderAnnotationsAndDictionary({
     const [dictionaryLookupSaved, setDictionaryLookupSaved] = useState(false);
     const [reflowSelection, setReflowSelection] = useState<ReaderTextSelection | null>(null);
     const [dictionaryOrigin, setDictionaryOrigin] = useState<DictionaryOrigin>("existing-highlight");
-    const lastHighlightCreationRef = useRef<{ key: string; inFlight: boolean; at: number } | null>(null);
+    const lastHighlightCreationRef = useRef<{ key: string; inFlight: boolean; at: number; attemptId: number } | null>(null);
     const selectionInteractionSeqRef = useRef(0);
     const activeHighlightColor = highlightColor ?? "yellow";
 
@@ -449,11 +449,12 @@ export function useReaderAnnotationsAndDictionary({
                 return;
             }
 
-            lastHighlightCreationRef.current = { key, inFlight: true, at: now };
+            lastHighlightCreationRef.current = { key, inFlight: true, at: now, attemptId: interactionId };
             const created = await createHighlightForSelection({ cfi, text }, activeHighlightColor);
-            if (lastHighlightCreationRef.current?.key === key) {
+            const current = lastHighlightCreationRef.current;
+            if (current?.key === key && current.attemptId === interactionId) {
                 lastHighlightCreationRef.current = created
-                    ? { key, inFlight: false, at: Date.now() }
+                    ? { key, inFlight: false, at: Date.now(), attemptId: interactionId }
                     : null;
             }
             if (!created) {

@@ -26,10 +26,12 @@ const selection = (
 
 function deferred<T>() {
     let resolve!: (value: T) => void;
-    const promise = new Promise<T>((res) => {
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
         resolve = res;
+        reject = rej;
     });
-    return { promise, resolve };
+    return { promise, resolve, reject };
 }
 
 const makeAnnotation = (overrides: Partial<Annotation> = {}): Annotation => ({
@@ -1009,4 +1011,96 @@ describe("reflow Highlighter", () => {
         expect(harness.latest.activeAnnotation?.id).toBe(existing.id);
         expect(harness.readerHandle.clearSelection).not.toHaveBeenCalled();
     });
+
+    it("does not clear selection when interaction start invalidates a matching pending highlight", async () => {
+        const harness = mountHook({ activeTool: "highlight" });
+        cleanup = harness.unmount;
+        const pending = deferred<Annotation>();
+        harness.readerHandle.addHighlight.mockImplementationOnce(() => pending.promise);
+        const payload = selection("epubcfi(/6/2!/4/2,/1:0,/1:5)", "hello", undefined, 0);
+        let creation!: Promise<void>;
+        await act(async () => {
+            creation = harness.latest.handleTextSelected(payload);
+            await Promise.resolve();
+        });
+        harness.setLiveSelection({ sectionIndex: 0, cfi: payload.cfi, text: payload.text });
+        harness.readerHandle.clearSelection.mockClear();
+        act(() => harness.latest.handleSelectionInteractionStart());
+        pending.resolve(makeAnnotation({ location: payload.cfi, selectedText: payload.text }));
+        await act(async () => { await creation; });
+        expect(harness.readerHandle.clearSelection).not.toHaveBeenCalled();
+        expect(harness.latest.showColorPicker).toBe(false);
+        expect(harness.latest.editingHighlightId).toBeNull();
+    });
+
+    it.each(["resolve", "reject"] as const)(
+        "keeps a newer same-selection attempt guard in flight when an older attempt settles via %s",
+        async (settle) => {
+            const harness = mountHook({ activeTool: "highlight" });
+            cleanup = harness.unmount;
+            let now = 10_000_000;
+            vi.spyOn(Date, "now").mockImplementation(() => now);
+            const firstA = deferred<Annotation>();
+            const pendingB = deferred<Annotation>();
+            const secondA = deferred<Annotation>();
+            harness.readerHandle.addHighlight
+                .mockImplementationOnce(() => firstA.promise)
+                .mockImplementationOnce(() => pendingB.promise)
+                .mockImplementationOnce(() => secondA.promise);
+            const payloadA = selection("epubcfi(/6/2!/4/2,/1:0,/1:5)", "alpha", undefined, 0);
+            const payloadB = selection("epubcfi(/6/2!/4/2,/1:6,/1:9)", "beta", undefined, 0);
+            let creationA1!: Promise<void>;
+            let creationB!: Promise<void>;
+            let creationA2!: Promise<void>;
+            await act(async () => {
+                creationA1 = harness.latest.handleTextSelected(payloadA);
+                await Promise.resolve();
+                creationB = harness.latest.handleTextSelected(payloadB);
+                await Promise.resolve();
+                creationA2 = harness.latest.handleTextSelected(payloadA);
+                await Promise.resolve();
+            });
+            expect(harness.readerHandle.addHighlight).toHaveBeenCalledTimes(3);
+
+            await act(async () => {
+                if (settle === "resolve") {
+                    firstA.resolve(makeAnnotation({
+                        id: "hl-a1",
+                        location: payloadA.cfi,
+                        selectedText: payloadA.text,
+                    }));
+                } else {
+                    firstA.reject(new Error("first attempt failed"));
+                }
+                await creationA1;
+            });
+            now += 600;
+            await act(async () => {
+                await harness.latest.handleTextSelected(payloadA);
+            });
+            expect(harness.readerHandle.addHighlight).toHaveBeenCalledTimes(3);
+
+            harness.setLiveSelection({ sectionIndex: 0, cfi: payloadA.cfi, text: payloadA.text });
+            harness.readerHandle.clearSelection.mockClear();
+            secondA.resolve(makeAnnotation({
+                id: "hl-a2",
+                location: payloadA.cfi,
+                selectedText: payloadA.text,
+            }));
+            await act(async () => {
+                await creationA2;
+            });
+            expect(harness.readerHandle.clearSelection).toHaveBeenCalledTimes(1);
+            expect(harness.latest.showColorPicker).toBe(false);
+
+            pendingB.resolve(makeAnnotation({
+                id: "hl-b",
+                location: payloadB.cfi,
+                selectedText: payloadB.text,
+            }));
+            await act(async () => {
+                await creationB;
+            });
+        },
+    );
 });
