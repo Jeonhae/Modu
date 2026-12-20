@@ -60,10 +60,16 @@ export interface FoliateInkInteractionHost {
     getComicSurfaces?(): ComicPageSurface[];
 }
 
+interface InkStyleAliasSnapshot {
+    property: string;
+    value: string;
+    priority: string;
+}
+
 interface InkStyleSnapshot {
     value: string;
     priority: string;
-    aliases?: string[];
+    aliasSnapshots?: InkStyleAliasSnapshot[];
 }
 
 interface InkDocSession {
@@ -573,13 +579,15 @@ export class FoliateInkInteractionController {
         const style = (element as HTMLElement).style as CSSStyleDeclaration | undefined;
         const supportsStandard = (() => {
             try {
-                return typeof CSS !== "undefined"
-                    && typeof CSS.supports === "function"
-                    ? CSS.supports("user-select", "none")
-                    : Boolean(style && "userSelect" in style);
+                const ownerWindow = element.ownerDocument?.defaultView;
+                const css = ownerWindow?.CSS ?? (typeof CSS !== "undefined" ? CSS : undefined);
+                if (css && typeof css.supports === "function") {
+                    return css.supports("user-select", "none");
+                }
             } catch {
-                return Boolean(style && "userSelect" in style);
+                // Fall back to style property probing below.
             }
+            return Boolean(style && "userSelect" in style);
         })();
         return supportsStandard
             ? { property: "user-select", aliases: ["user-select", "-webkit-user-select"] }
@@ -624,13 +632,18 @@ export class FoliateInkInteractionController {
         if (!style) return;
         for (const [property, saved] of properties) {
             try {
-                if (saved.value) {
+                if (saved.aliasSnapshots && saved.aliasSnapshots.length > 0) {
+                    for (const alias of saved.aliasSnapshots) {
+                        if (alias.value) {
+                            style.setProperty(alias.property, alias.value, alias.priority);
+                        } else {
+                            style.removeProperty(alias.property);
+                        }
+                    }
+                } else if (saved.value) {
                     style.setProperty(property, saved.value, saved.priority);
                 } else {
                     style.removeProperty(property);
-                    for (const alias of saved.aliases ?? []) {
-                        if (alias !== property) style.removeProperty(alias);
-                    }
                 }
             } catch {
                 // Ignore restore errors on detached elements.
@@ -656,7 +669,35 @@ export class FoliateInkInteractionController {
         const currentPriority = style.getPropertyPriority(property);
         const saved = properties.get(property);
         if (!saved) {
-            properties.set(property, { value: currentValue, priority: currentPriority, aliases });
+            const aliasSnapshots = aliases.length > 0
+                ? Array.from(new Set([property, ...aliases])).map((aliasProperty) => ({
+                    property: aliasProperty,
+                    value: style.getPropertyValue(aliasProperty),
+                    priority: style.getPropertyPriority(aliasProperty),
+                }))
+                : undefined;
+            properties.set(property, {
+                value: currentValue,
+                priority: currentPriority,
+                aliasSnapshots,
+            });
+        } else if (saved.aliasSnapshots) {
+            for (const alias of saved.aliasSnapshots) {
+                const aliasValue = style.getPropertyValue(alias.property);
+                const aliasPriority = style.getPropertyPriority(alias.property);
+                if (aliasValue !== value && aliasValue !== alias.value) {
+                    // Another owner (for example foliate-selection's manipulation
+                    // value) changed an alias while drawing mode was active;
+                    // adopt it as the value to restore on exit.
+                    alias.value = aliasValue;
+                    alias.priority = aliasPriority;
+                }
+            }
+            const savedProperty = saved.aliasSnapshots.find((alias) => alias.property === property);
+            if (savedProperty) {
+                saved.value = savedProperty.value;
+                saved.priority = savedProperty.priority;
+            }
         } else if (currentValue !== value && currentValue !== saved.value) {
             // Another owner (for example foliate-selection's manipulation
             // value) changed the base style while drawing mode was active;

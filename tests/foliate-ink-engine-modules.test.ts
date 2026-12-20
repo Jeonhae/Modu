@@ -630,27 +630,20 @@ describe("FoliateInkInteractionController extracted state", () => {
         const { doc } = makeSectionDoc();
         const makeAliasStyle = () => {
             const values = new Map<string, { value: string; priority: string }>();
-            const canonical = (property: string) => {
-                const key = property === "-webkit-user-select" ? "user-select" : property;
-                return {
-                    key,
-                    read: (p: string) => values.get(p === "-webkit-user-select" ? "user-select" : p) ?? { value: "", priority: "" },
-                };
-            };
+            const keyOf = (property: string) => property === "-webkit-user-select" ? "user-select" : property;
+            const read = (property: string) => values.get(keyOf(property)) ?? { value: "", priority: "" };
             const style = {
                 getPropertyValue(property: string) {
-                    return canonical(property).read(property).value;
+                    return read(property).value;
                 },
                 getPropertyPriority(property: string) {
-                    return canonical(property).read(property).priority;
+                    return read(property).priority;
                 },
                 setProperty(property: string, value: string, priority = "") {
-                    const key = property === "-webkit-user-select" ? "user-select" : property;
-                    values.set(key, { value, priority });
+                    values.set(keyOf(property), { value, priority });
                 },
                 removeProperty(property: string) {
-                    const key = property === "-webkit-user-select" ? "user-select" : property;
-                    values.delete(key);
+                    values.delete(keyOf(property));
                 },
             };
             return style;
@@ -678,6 +671,7 @@ describe("FoliateInkInteractionController extracted state", () => {
 
         interaction.configure({ tool: "pen" });
         expect(doc.body.style.getPropertyValue("user-select")).toBe("none");
+        expect(doc.body.style.getPropertyPriority("user-select")).toBe("important");
         interaction.configure({ tool: "none" });
         expect(doc.body.style.getPropertyValue("user-select")).toBe("");
         expect(doc.body.style.getPropertyValue("-webkit-user-select")).toBe("");
@@ -689,6 +683,115 @@ describe("FoliateInkInteractionController extracted state", () => {
         interaction.configure({ tool: "none" });
         expect(doc.body.style.getPropertyValue("user-select")).toBe("text");
         expect(doc.body.style.getPropertyPriority("user-select")).toBe("important");
+        expect(doc.body.style.getPropertyValue("-webkit-user-select")).toBe("text");
+        expect(doc.body.style.getPropertyPriority("-webkit-user-select")).toBe("important");
+    });
+
+    it("preserves an authored inline prefixed user-select in a DOM that keeps aliases separate", () => {
+        const { doc } = makeSectionDoc();
+        doc.body.style.setProperty("-webkit-user-select", "text", "important");
+        const mock = makeOverlayerMock();
+        const contents = [{ index: 0, doc, overlayer: mock.overlayer }];
+        const renderer = {
+            getContents: () => contents,
+            findContent: (sectionIndex: number, targetDoc?: Document | null) =>
+                contents.find((content) => content.index === sectionIndex && (!targetDoc || content.doc === targetDoc)),
+            getAnchorCache: () => ({ generation: 0, clear: vi.fn() }),
+            getV2MeasurementCache: () => new ReflowV2MeasurementCache(),
+            addLocalStroke: vi.fn(),
+            removeLocalStroke: vi.fn(),
+            getAnnotations: () => [],
+            resolvePointsForAnnotation: vi.fn(() => []),
+        };
+        const interaction = new FoliateInkInteractionController({
+            getView: () => ({ renderer: { getContents: () => contents } }),
+            getRenderScale: () => 1,
+            isFixedLayout: () => false,
+        }, renderer as never);
+
+        interaction.configure({ tool: "pen" });
+        expect(doc.body.style.getPropertyValue("user-select")).toBe("none");
+        expect(doc.body.style.getPropertyPriority("user-select")).toBe("important");
+        interaction.configure({ tool: "none" });
+        expect(doc.body.style.getPropertyValue("user-select")).toBe("");
+        expect(doc.body.style.getPropertyPriority("user-select")).toBe("");
+        expect(doc.body.style.getPropertyValue("-webkit-user-select")).toBe("text");
+        expect(doc.body.style.getPropertyPriority("-webkit-user-select")).toBe("important");
+    });
+
+    it("uses and restores -webkit-user-select when standard user-select is unsupported", () => {
+        const originalSupports = CSS.supports.bind(CSS);
+        vi.spyOn(CSS, "supports").mockImplementation((property: string, value: string) =>
+            property === "user-select" ? false : originalSupports(property, value));
+        const { doc } = makeSectionDoc();
+        doc.body.style.setProperty("-webkit-user-select", "text", "important");
+        const mock = makeOverlayerMock();
+        const contents = [{ index: 0, doc, overlayer: mock.overlayer }];
+        const renderer = {
+            getContents: () => contents,
+            findContent: (sectionIndex: number, targetDoc?: Document | null) =>
+                contents.find((content) => content.index === sectionIndex && (!targetDoc || content.doc === targetDoc)),
+            getAnchorCache: () => ({ generation: 0, clear: vi.fn() }),
+            getV2MeasurementCache: () => new ReflowV2MeasurementCache(),
+            addLocalStroke: vi.fn(),
+            removeLocalStroke: vi.fn(),
+            getAnnotations: () => [],
+            resolvePointsForAnnotation: vi.fn(() => []),
+        };
+        const interaction = new FoliateInkInteractionController({
+            getView: () => ({ renderer: { getContents: () => contents } }),
+            getRenderScale: () => 1,
+            isFixedLayout: () => false,
+        }, renderer as never);
+
+        interaction.configure({ tool: "pen" });
+        expect(doc.body.style.getPropertyValue("-webkit-user-select")).toBe("none");
+        expect(doc.body.style.getPropertyPriority("-webkit-user-select")).toBe("important");
+        expect(doc.body.style.getPropertyValue("user-select")).toBe("");
+        interaction.configure({ tool: "none" });
+        expect(doc.body.style.getPropertyValue("-webkit-user-select")).toBe("text");
+        expect(doc.body.style.getPropertyPriority("-webkit-user-select")).toBe("important");
+        expect(doc.body.style.getPropertyValue("user-select")).toBe("");
+
+        doc.body.style.removeProperty("-webkit-user-select");
+        interaction.configure({ tool: "pen" });
+        expect(doc.body.style.getPropertyValue("-webkit-user-select")).toBe("none");
+        interaction.configure({ tool: "none" });
+        expect(doc.body.style.getPropertyValue("-webkit-user-select")).toBe("");
+        expect(doc.body.style.getPropertyValue("user-select")).toBe("");
+    });
+
+    it("adopts user-select changes made during drawing and remains idempotent on repeated apply", () => {
+        const { doc } = makeSectionDoc();
+        doc.body.style.setProperty("user-select", "text", "important");
+        const mock = makeOverlayerMock();
+        const contents = [{ index: 0, doc, overlayer: mock.overlayer }];
+        const renderer = {
+            getContents: () => contents,
+            findContent: (sectionIndex: number, targetDoc?: Document | null) =>
+                contents.find((content) => content.index === sectionIndex && (!targetDoc || content.doc === targetDoc)),
+            getAnchorCache: () => ({ generation: 0, clear: vi.fn() }),
+            getV2MeasurementCache: () => new ReflowV2MeasurementCache(),
+            addLocalStroke: vi.fn(),
+            removeLocalStroke: vi.fn(),
+            getAnnotations: () => [],
+            resolvePointsForAnnotation: vi.fn(() => []),
+        };
+        const interaction = new FoliateInkInteractionController({
+            getView: () => ({ renderer: { getContents: () => contents } }),
+            getRenderScale: () => 1,
+            isFixedLayout: () => false,
+        }, renderer as never);
+
+        interaction.configure({ tool: "pen" });
+        interaction.configure({ tool: "eraser" });
+        expect(doc.body.style.getPropertyValue("user-select")).toBe("none");
+        doc.body.style.setProperty("user-select", "contain");
+        interaction.configure({ tool: "pen" });
+        expect(doc.body.style.getPropertyValue("user-select")).toBe("none");
+        interaction.configure({ tool: "none" });
+        expect(doc.body.style.getPropertyValue("user-select")).toBe("contain");
+        expect(doc.body.style.getPropertyPriority("user-select")).toBe("");
     });
 
     it("suppresses newly loaded sections while pen is active and restores them on exit", () => {
@@ -719,6 +822,9 @@ describe("FoliateInkInteractionController extracted state", () => {
         expect(second.doc.body.style.getPropertyValue("touch-action")).toBe("none");
         interaction.configure({ tool: "none" });
         expect(second.doc.documentElement.style.getPropertyValue("user-select")).toBe("");
+        expect(second.doc.documentElement.style.getPropertyValue("-webkit-user-select")).toBe("");
+        expect(second.doc.body.style.getPropertyValue("user-select")).toBe("");
+        expect(second.doc.body.style.getPropertyValue("-webkit-user-select")).toBe("");
         expect(second.doc.body.style.getPropertyValue("touch-action")).toBe("");
     });
 });
