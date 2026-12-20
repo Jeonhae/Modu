@@ -77,7 +77,7 @@ describe("selection lifecycle rules", () => {
 });
 
 describe("reflow drawing-mode selection styles", () => {
-    it("restores selectable styles after Pen -> none and Pen -> Highlight transitions", () => {
+    it("restores selectable styles after Pen -> none and repeated Pen transitions", () => {
         const doc = document.implementation.createHTMLDocument("section");
         doc.documentElement.setAttribute("style", "");
         doc.body.setAttribute("style", "");
