@@ -1478,34 +1478,28 @@ const BookReaderPage = memo(function BookReaderPage() {
 
     const {
         showColorPicker,
-        setShowColorPicker,
         colorPickerMode,
-        setColorPickerMode,
         colorPickerPosition,
         selectedText,
-        setSelectedText,
-        setSelectedCfi,
         activeAnnotation,
-        setActiveAnnotation,
         editingHighlightId,
-        setEditingHighlightId,
         showNoteEditor,
         setShowNoteEditor,
         noteEditorPosition,
         editingNote,
         setEditingNote,
-        setDictionaryLookupTerm,
-        setDictionaryLookupResult,
-        setDictionaryLookupError,
-        setDictionaryLookupLoading,
-        setDictionaryLookupSaved,
         handleTextSelected,
         handleHighlightActivated,
         handleDefineSelection,
         pdfSelection,
         handlePdfDefine,
         handlePdfCopy,
-        closeDictionaryPicker,
+        reflowSelection,
+        clearReflowSelection,
+        closeHighlightPopover,
+        handleReflowDefine,
+        handleReflowCopy,
+        handleCopySelectedHighlight,
         dictionaryView,
         handleColorSelect,
         handleAddNote,
@@ -1557,7 +1551,7 @@ const BookReaderPage = memo(function BookReaderPage() {
         }
 
         if (showColorPicker) {
-            setShowColorPicker(false);
+            closeHighlightPopover();
             return;
         }
 
@@ -1573,7 +1567,7 @@ const BookReaderPage = memo(function BookReaderPage() {
 
         flushPendingProgressUpdate();
         setRoute("library");
-    }, [annotationController.closePanel, annotationController.panelOpen, activePanel, showColorPicker, showNoteEditor, currentArticle, currentBookId, closeArticleViewer, setRoute, flushPendingProgressUpdate]);
+    }, [annotationController.closePanel, annotationController.panelOpen, activePanel, showColorPicker, showNoteEditor, currentArticle, currentBookId, closeArticleViewer, setRoute, flushPendingProgressUpdate, closeHighlightPopover]);
 
     const handleNavBack = useCallback((): boolean => {
         const canNavigateHistory = isPdfFormat
@@ -1592,7 +1586,7 @@ const BookReaderPage = memo(function BookReaderPage() {
                 annotationController.closePanel();
                 return true;
             case "closeColorPicker":
-                setShowColorPicker(false);
+                closeHighlightPopover();
                 return true;
             case "closeNoteEditor":
                 setShowNoteEditor(false);
@@ -1615,8 +1609,8 @@ const BookReaderPage = memo(function BookReaderPage() {
         annotationController.closePanel,
         annotationController.panelOpen,
         activePanel,
+        closeHighlightPopover,
         isPdfFormat,
-        setShowColorPicker,
         setShowNoteEditor,
         speedReadMode,
         showColorPicker,
@@ -1647,20 +1641,9 @@ const BookReaderPage = memo(function BookReaderPage() {
 
     const handleViewportTap = useCallback(() => {
         if (showColorPicker || showNoteEditor) {
-            setShowColorPicker(false);
-            setColorPickerMode("actions");
+            closeHighlightPopover();
             setShowNoteEditor(false);
-            setEditingHighlightId(null);
-            setActiveAnnotation(null);
-            setSelectedText('');
-            setSelectedCfi('');
             setEditingNote('');
-            setDictionaryLookupTerm('');
-            setDictionaryLookupResult(null);
-            setDictionaryLookupError(null);
-            setDictionaryLookupLoading(false);
-            setDictionaryLookupSaved(false);
-            readerRef.current?.clearSelection?.();
             return;
         }
 
@@ -1676,7 +1659,7 @@ const BookReaderPage = memo(function BookReaderPage() {
         }
 
         setShowToolbar((previous) => !previous);
-    }, [activePanel, annotationController.panelOpen, showColorPicker, showNoteEditor]);
+    }, [activePanel, annotationController.panelOpen, showColorPicker, showNoteEditor, closeHighlightPopover, setShowNoteEditor, setEditingNote]);
 
     const shouldForceViewportTap = useCallback(() => {
         return showColorPicker || showNoteEditor;
@@ -2307,6 +2290,7 @@ const BookReaderPage = memo(function BookReaderPage() {
                         onLocationChange={handleLocationChange}
                         onLocationsSaved={handleLocationsSaved}
                         onTextSelected={handleTextSelected}
+                        onTextSelectionCleared={clearReflowSelection}
                         onHighlightActivated={handleHighlightActivated}
                         onViewportTap={handleViewportTap}
                         shouldForceViewportTap={shouldForceViewportTap}
@@ -2530,6 +2514,9 @@ const BookReaderPage = memo(function BookReaderPage() {
             {isPdfFormat && pdfSelection && !showColorPicker && (
                 <SelectionBubble selection={pdfSelection} onDefine={handlePdfDefine} onCopy={handlePdfCopy} />
             )}
+            {!isPdfFormat && reflowSelection && annotationController.activeTool === "none" && !showColorPicker && (
+                <SelectionBubble selection={reflowSelection} onDefine={handleReflowDefine} onCopy={handleReflowCopy} />
+            )}
             {isPdfFormat && colorPickerMode === "dictionary" && (
                 <HighlightPopover
                     isOpen={showColorPicker}
@@ -2538,8 +2525,8 @@ const BookReaderPage = memo(function BookReaderPage() {
                     onAddNote={() => {}}
                     onBookmark={() => {}}
                     viewportPadding={colorPickerViewportPadding}
-                    dictionary={{ ...dictionaryView, onBack: closeDictionaryPicker }}
-                    onClose={closeDictionaryPicker}
+                    dictionary={{ ...dictionaryView, onBack: closeHighlightPopover }}
+                    onClose={closeHighlightPopover}
                 />
             )}
 
@@ -2551,30 +2538,13 @@ const BookReaderPage = memo(function BookReaderPage() {
                         currentColor={activeAnnotation?.color}
                         onSelectColor={handleColorSelect}
                         onAddNote={handleAddNote}
-                        onCopy={() => {
-                            const text = selectedText || activeAnnotation?.selectedText;
-                            if (text) navigator.clipboard.writeText(text).catch(() => {});
-                            setShowColorPicker(false);
-                        }}
+                        onCopy={handleCopySelectedHighlight}
                         onDefine={handleDefineSelection}
                         onBookmark={handleBookmarkFromSelection}
                         onDelete={editingHighlightId ? handleDeleteFromColorPicker : undefined}
                         viewportPadding={colorPickerViewportPadding}
                         dictionary={colorPickerMode === "dictionary" ? dictionaryView : undefined}
-                        onClose={() => {
-                            setShowColorPicker(false);
-                            setColorPickerMode("actions");
-                            setEditingHighlightId(null);
-                            setActiveAnnotation(null);
-                            setSelectedText('');
-                            setSelectedCfi('');
-                            setDictionaryLookupTerm('');
-                            setDictionaryLookupResult(null);
-                            setDictionaryLookupError(null);
-                            setDictionaryLookupLoading(false);
-                            setDictionaryLookupSaved(false);
-                            readerRef.current?.clearSelection?.();
-                        }}
+                        onClose={closeHighlightPopover}
                     />
 
                     <NoteEditor

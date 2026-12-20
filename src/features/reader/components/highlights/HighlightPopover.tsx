@@ -1,7 +1,7 @@
 
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Copy, ArrowLeft, BookOpen, NotebookPen } from 'lucide-react';
+import { Check, Copy, ArrowLeft, BookOpen, NotebookPen, X } from 'lucide-react';
 import { ask } from '@tauri-apps/plugin-dialog';
 import { cn } from "../../../../core/lib/utils";
 import { Spinner } from "../../../../ui";
@@ -440,15 +440,26 @@ export function HighlightPopover({
             >
                 {isDictionaryView && dictionary ? (
                     <>
-                        <div className="mb-3 border-b border-[var(--color-border)] px-1 pb-2">
-                            <p className="text-xs text-[color:var(--color-text-secondary)]">
-                                Dictionary
-                            </p>
-                            {dictionary.term ? (
-                                <p className="truncate text-sm text-[color:var(--color-text-primary)]">
-                                    {dictionary.term}
+                        <div className="mb-3 flex items-start justify-between gap-2 border-b border-[var(--color-border)] px-1 pb-2">
+                            <div className="min-w-0">
+                                <p className="text-xs text-[color:var(--color-text-secondary)]">
+                                    Dictionary
                                 </p>
-                            ) : null}
+                                {dictionary.term ? (
+                                    <p className="truncate text-sm text-[color:var(--color-text-primary)]">
+                                        {dictionary.term}
+                                    </p>
+                                ) : null}
+                            </div>
+                            <button
+                                type="button"
+                                onClick={handleClose}
+                                aria-label="Close dictionary"
+                                title="Close"
+                                className="inline-flex h-7 w-7 shrink-0 items-center justify-center border border-[var(--color-border)] text-[color:var(--color-text-secondary)] transition-[background-color,border-color,color] duration-200 ease-out hover:border-[color:var(--color-accent)] hover:text-[color:var(--color-accent)]"
+                            >
+                                <X className="h-4 w-4" />
+                            </button>
                         </div>
                         <div
                             className="max-h-60 overflow-y-auto px-1 py-1 [content-visibility:auto] overscroll-contain"

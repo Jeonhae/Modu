@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
     MAX_SELECTION_BUBBLE_CHARS,
     MIN_SELECTION_HEIGHT,
@@ -61,5 +61,7 @@ export function usePdfTextSelection(enabled: boolean): [PdfTextSelection | null,
         };
     }, [enabled]);
 
-    return [selection, () => setSelection(null)];
+    const clearSelection = useCallback(() => setSelection(null), []);
+
+    return [selection, clearSelection];
 }

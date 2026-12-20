@@ -110,4 +110,43 @@ describe("highlight note editing", () => {
 
             expect(onSave).toHaveBeenCalledWith("Updated note text");
         });
+
+        it("shows Back and Close in the dictionary view and routes both", () => {
+            vi.useFakeTimers();
+            try {
+                const onBack = vi.fn();
+                const onClose = vi.fn();
+                act(() => {
+                    root?.render(
+                        <HighlightPopover
+                            isOpen={true}
+                            position={{ x: 100, y: 100 }}
+                            onSelectColor={vi.fn()}
+                            onAddNote={vi.fn()}
+                            onBookmark={() => {}}
+                            onClose={onClose}
+                            dictionary={{
+                                term: "word",
+                                loading: false,
+                                saved: false,
+                                onSave: vi.fn(),
+                                onBack,
+                                result: null,
+                            }}
+                        />,
+                    );
+                });
+                const back = Array.from(document.body.querySelectorAll("button")).find((btn) => btn.textContent?.includes("Back"));
+                const close = document.body.querySelector<HTMLButtonElement>('button[aria-label="Close dictionary"]');
+                expect(back).toBeTruthy();
+                expect(close).toBeTruthy();
+                act(() => back?.click());
+                expect(onBack).toHaveBeenCalledTimes(1);
+                act(() => close?.click());
+                act(() => { vi.advanceTimersByTime(200); });
+                expect(onClose).toHaveBeenCalledTimes(1);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
 });

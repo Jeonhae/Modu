@@ -504,7 +504,7 @@ describe("zoomed annotation and footnote coordinate consumers", () => {
 });
 
 describe("transient annotation overlay dismissal", () => {
-    it("scales picker placement and clears transient overlays on stage transform, cleaning up listeners", () => {
+    it("scales picker placement and clears transient overlays on stage transform, cleaning up listeners", async () => {
         let latest: ReturnType<typeof useReaderAnnotationsAndDictionary> | null = null;
         const readerRef = {
             current: {
@@ -547,9 +547,9 @@ describe("transient annotation overlay dismissal", () => {
             frameOrigin: { left: 100, top: 50 },
             viewScale: 2,
         };
-        act(() => latest!.handleTextSelected(payload));
-        expect(latest!.showColorPicker).toBe(true);
-        expect(latest!.colorPickerPosition).toEqual(payload.position);
+        await act(async () => { await latest!.handleTextSelected(payload); });
+        expect(latest!.reflowSelection).toMatchObject({ text: "hello", position: payload.position });
+        expect(latest!.showColorPicker).toBe(false);
 
         act(() => {
             latest!.setShowNoteEditor(true);
@@ -576,6 +576,7 @@ describe("transient annotation overlay dismissal", () => {
 
         expect(latest!.showColorPicker).toBe(false);
         expect(latest!.colorPickerMode).toBe("actions");
+        expect(latest!.reflowSelection).toBeNull();
         expect(latest!.showNoteEditor).toBe(false);
         expect(latest!.editingNote).toBe("");
         expect(latest!.editingHighlightId).toBeNull();

@@ -75,11 +75,14 @@ function mountHook(options: HarnessOptions = {}) {
     const host = document.createElement("div");
     document.body.appendChild(host);
     const root = createRoot(host);
+    let changeActiveTool: ((tool: ReaderAnnotationTool) => void) | null = null;
 
     function Harness() {
         const [annotations, setAnnotations] = useState<Annotation[]>(() => [...currentAnnotations]);
+        const [activeTool, setActiveTool] = useState<ReaderAnnotationTool>(options.activeTool ?? "none");
+        changeActiveTool = setActiveTool;
         latest = useReaderAnnotationsAndDictionary({
-            activeTool: options.activeTool ?? "none",
+            activeTool,
             highlightColor: options.highlightColor,
             activeDocId: "book",
             readerRef: { current: readerHandle } as unknown as UseReaderAnnotationsAndDictionaryParams["readerRef"],
@@ -129,6 +132,10 @@ function mountHook(options: HarnessOptions = {}) {
         removed,
         updated,
         lastCreatedHighlightRef,
+        updateActiveTool(tool: ReaderAnnotationTool) {
+            if (!changeActiveTool) throw new Error("hook not mounted");
+            act(() => changeActiveTool?.(tool));
+        },
         unmount() {
             act(() => root.unmount());
             host.remove();
@@ -464,5 +471,195 @@ describe("reflow Highlighter", () => {
         expect(Number.isFinite(last?.timestamp)).toBe(true);
         expect(last?.timestamp).toBeGreaterThanOrEqual(before);
         expect(last?.timestamp).toBeLessThanOrEqual(Date.now());
+    });
+
+    it("shows a Copy/Define bubble for ordinary selections without creating a highlight", async () => {
+        const harness = mountHook({ activeTool: "none" });
+        cleanup = harness.unmount;
+        const selected = selection("epubcfi(/6/2!/4/2,/1:0,/1:5)", "hello", { x: 210, y: 120, height: 20 });
+        await act(async () => {
+            await harness.latest.handleTextSelected(selected);
+        });
+        expect(harness.latest.reflowSelection).toMatchObject({
+            text: "hello",
+            position: { x: 210, y: 120, height: 20 },
+        });
+        expect(harness.latest.showColorPicker).toBe(false);
+        expect(harness.readerHandle.addHighlight).not.toHaveBeenCalled();
+    });
+
+    it("copies and dismisses the ordinary selection bubble", async () => {
+        const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+        const writeText = vi.fn(async () => {});
+        Object.defineProperty(navigator, "clipboard", {
+            configurable: true,
+            value: { writeText },
+        });
+        try {
+            const harness = mountHook({ activeTool: "none" });
+            cleanup = harness.unmount;
+            await act(async () => {
+                await harness.latest.handleTextSelected(selection("epubcfi(/6/2!/4/2,/1:0,/1:5)", "hello"));
+            });
+            act(() => harness.latest.handleReflowCopy());
+            expect(writeText).toHaveBeenCalledWith("hello");
+            expect(harness.latest.reflowSelection).toBeNull();
+            expect(harness.readerHandle.clearSelection).toHaveBeenCalled();
+        } finally {
+            if (originalClipboard) {
+                Object.defineProperty(navigator, "clipboard", originalClipboard);
+            } else {
+                Reflect.deleteProperty(navigator, "clipboard");
+            }
+        }
+    });
+
+    it("keeps the existing-highlight context when reopening the dictionary from the actions view", async () => {
+        const existing = makeAnnotation({
+            location: "epubcfi(/6/2!/4/2,/1:0,/1:20)",
+            selectedText: "hello world",
+        });
+        const harness = mountHook({ activeTool: "none", initialAnnotations: [existing] });
+        cleanup = harness.unmount;
+        const activated = {
+            ...selection(existing.location, existing.selectedText ?? "", { x: 90, y: 70, height: 24 }),
+            annotationId: existing.id,
+        };
+
+        await act(async () => {
+            harness.latest.handleHighlightActivated(activated);
+        });
+        expect(harness.latest.showColorPicker).toBe(true);
+        expect(harness.latest.editingHighlightId).toBe("hl-1");
+
+        await act(async () => {
+            harness.latest.handleDefineSelection();
+            await Promise.resolve();
+        });
+        expect(harness.lookupTerm).toHaveBeenCalledWith("hello world", "en");
+        expect(harness.latest.showColorPicker).toBe(true);
+        expect(harness.latest.colorPickerMode).toBe("dictionary");
+        expect(harness.latest.editingHighlightId).toBe("hl-1");
+        expect(harness.latest.activeAnnotation?.id).toBe("hl-1");
+        expect(harness.latest.selectedCfi).toBe(existing.location);
+
+        act(() => harness.latest.dictionaryView.onBack?.());
+        expect(harness.latest.showColorPicker).toBe(true);
+        expect(harness.latest.colorPickerMode).toBe("actions");
+        expect(harness.latest.editingHighlightId).toBe("hl-1");
+        expect(harness.latest.activeAnnotation?.id).toBe("hl-1");
+        expect(harness.latest.selectedCfi).toBe(existing.location);
+
+        act(() => harness.latest.closeHighlightPopover());
+        expect(harness.latest.showColorPicker).toBe(false);
+        expect(harness.latest.colorPickerMode).toBe("actions");
+        expect(harness.latest.editingHighlightId).toBeNull();
+        expect(harness.latest.activeAnnotation).toBeNull();
+        expect(harness.latest.selectedCfi).toBe("");
+    });
+
+    it("opens ordinary-selection Define in the dictionary and dismisses from Back or close", async () => {
+        const harness = mountHook({ activeTool: "none" });
+        cleanup = harness.unmount;
+        const selected = selection("epubcfi(/6/2!/4/2,/1:0,/1:5)", "hello", { x: 310, y: 220, height: 22 });
+        await act(async () => {
+            await harness.latest.handleTextSelected(selected);
+        });
+        await act(async () => {
+            harness.latest.handleReflowDefine();
+            await Promise.resolve();
+        });
+        expect(harness.lookupTerm).toHaveBeenCalledWith("hello", "en");
+        expect(harness.latest.showColorPicker).toBe(true);
+        expect(harness.latest.colorPickerMode).toBe("dictionary");
+        expect(harness.latest.colorPickerPosition).toEqual(selected.position);
+        expect(harness.latest.reflowSelection).toBeNull();
+
+        act(() => harness.latest.dictionaryView.onBack?.());
+        expect(harness.latest.showColorPicker).toBe(false);
+        expect(harness.latest.colorPickerMode).toBe("actions");
+
+        await act(async () => {
+            await harness.latest.handleTextSelected(selected);
+        });
+        await act(async () => {
+            harness.latest.handleReflowDefine();
+            await Promise.resolve();
+        });
+        act(() => harness.latest.closeHighlightPopover());
+        expect(harness.latest.showColorPicker).toBe(false);
+        expect(harness.latest.colorPickerMode).toBe("actions");
+    });
+
+    it("does not show the bubble for overlong ordinary selections or during Pen/Eraser", async () => {
+        const harness = mountHook({ activeTool: "none" });
+        cleanup = harness.unmount;
+        await act(async () => {
+            await harness.latest.handleTextSelected(selection("epubcfi(/6/2!/4/2,/1:0,/1:2001)", "x".repeat(2001)));
+        });
+        expect(harness.latest.reflowSelection).toBeNull();
+        expect(harness.readerHandle.addHighlight).not.toHaveBeenCalled();
+        harness.unmount();
+        cleanup = null;
+
+        for (const activeTool of ["pen", "eraser"] as const) {
+            const suppressed = mountHook({ activeTool });
+            try {
+                await act(async () => {
+                    await suppressed.latest.handleTextSelected(selection("epubcfi(/6/2!/4/2,/1:0,/1:5)", "hello"));
+                });
+                expect(suppressed.latest.reflowSelection).toBeNull();
+                expect(suppressed.latest.showColorPicker).toBe(false);
+                expect(suppressed.readerHandle.addHighlight).not.toHaveBeenCalled();
+            } finally {
+                suppressed.unmount();
+            }
+        }
+    });
+
+    it("shows the bubble at exactly the 2000-character limit and clears it for an overlong selection", async () => {
+        const harness = mountHook({ activeTool: "none" });
+        cleanup = harness.unmount;
+        const atLimit = "a".repeat(2000);
+        await act(async () => {
+            await harness.latest.handleTextSelected(selection("epubcfi(/6/2!/4/2,/1:0,/1:2000)", atLimit));
+        });
+        expect(harness.latest.reflowSelection).toMatchObject({ text: atLimit });
+        expect(harness.latest.showColorPicker).toBe(false);
+        expect(harness.readerHandle.addHighlight).not.toHaveBeenCalled();
+
+        await act(async () => {
+            await harness.latest.handleTextSelected(selection("epubcfi(/6/2!/4/2,/1:0,/1:2001)", "x".repeat(2001)));
+        });
+        expect(harness.latest.reflowSelection).toBeNull();
+        expect(harness.readerHandle.addHighlight).not.toHaveBeenCalled();
+    });
+
+    it("clears the bubble when the active tool changes", async () => {
+        const harness = mountHook({ activeTool: "none" });
+        cleanup = harness.unmount;
+        await act(async () => {
+            await harness.latest.handleTextSelected(selection("epubcfi(/6/2!/4/2,/1:0,/1:5)", "hello"));
+        });
+        expect(harness.latest.reflowSelection).not.toBeNull();
+
+        harness.updateActiveTool("pen");
+        expect(harness.latest.reflowSelection).toBeNull();
+
+        harness.updateActiveTool("none");
+        expect(harness.latest.reflowSelection).toBeNull();
+        expect(harness.latest.showColorPicker).toBe(false);
+        expect(harness.readerHandle.addHighlight).not.toHaveBeenCalled();
+    });
+
+    it("clears the bubble when the selection collapses", async () => {
+        const harness = mountHook({ activeTool: "none" });
+        cleanup = harness.unmount;
+        await act(async () => {
+            await harness.latest.handleTextSelected(selection("epubcfi(/6/2!/4/2,/1:0,/1:5)", "hello"));
+        });
+        expect(harness.latest.reflowSelection).not.toBeNull();
+        act(() => harness.latest.clearReflowSelection());
+        expect(harness.latest.reflowSelection).toBeNull();
     });
 });
