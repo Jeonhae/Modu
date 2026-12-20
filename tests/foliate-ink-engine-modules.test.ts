@@ -625,6 +625,102 @@ describe("FoliateInkInteractionController extracted state", () => {
         expect(dispatchTouch("touchend", []).defaultPrevented).toBe(true);
         interaction.destroy();
     });
+
+    it("restores the logical user-select property when Chromium aliases are shared", () => {
+        const { doc } = makeSectionDoc();
+        const makeAliasStyle = () => {
+            const values = new Map<string, { value: string; priority: string }>();
+            const canonical = (property: string) => {
+                const key = property === "-webkit-user-select" ? "user-select" : property;
+                return {
+                    key,
+                    read: (p: string) => values.get(p === "-webkit-user-select" ? "user-select" : p) ?? { value: "", priority: "" },
+                };
+            };
+            const style = {
+                getPropertyValue(property: string) {
+                    return canonical(property).read(property).value;
+                },
+                getPropertyPriority(property: string) {
+                    return canonical(property).read(property).priority;
+                },
+                setProperty(property: string, value: string, priority = "") {
+                    const key = property === "-webkit-user-select" ? "user-select" : property;
+                    values.set(key, { value, priority });
+                },
+                removeProperty(property: string) {
+                    const key = property === "-webkit-user-select" ? "user-select" : property;
+                    values.delete(key);
+                },
+            };
+            return style;
+        };
+        const bodyStyle = makeAliasStyle();
+        Object.defineProperty(doc.body, "style", { configurable: true, value: bodyStyle });
+        const mock = makeOverlayerMock();
+        const contents = [{ index: 0, doc, overlayer: mock.overlayer }];
+        const renderer = {
+            getContents: () => contents,
+            findContent: (sectionIndex: number, targetDoc?: Document | null) =>
+                contents.find((content) => content.index === sectionIndex && (!targetDoc || content.doc === targetDoc)),
+            getAnchorCache: () => ({ generation: 0, clear: vi.fn() }),
+            getV2MeasurementCache: () => new ReflowV2MeasurementCache(),
+            addLocalStroke: vi.fn(),
+            removeLocalStroke: vi.fn(),
+            getAnnotations: () => [],
+            resolvePointsForAnnotation: vi.fn(() => []),
+        };
+        const interaction = new FoliateInkInteractionController({
+            getView: () => ({ renderer: { getContents: () => contents } }),
+            getRenderScale: () => 1,
+            isFixedLayout: () => false,
+        }, renderer as never);
+
+        interaction.configure({ tool: "pen" });
+        expect(doc.body.style.getPropertyValue("user-select")).toBe("none");
+        interaction.configure({ tool: "none" });
+        expect(doc.body.style.getPropertyValue("user-select")).toBe("");
+        expect(doc.body.style.getPropertyValue("-webkit-user-select")).toBe("");
+
+        doc.body.setAttribute("style", "");
+        bodyStyle.setProperty("-webkit-user-select", "text", "important");
+        interaction.configure({ tool: "pen" });
+        interaction.configure({ tool: "eraser" });
+        interaction.configure({ tool: "none" });
+        expect(doc.body.style.getPropertyValue("user-select")).toBe("text");
+        expect(doc.body.style.getPropertyPriority("user-select")).toBe("important");
+    });
+
+    it("suppresses newly loaded sections while pen is active and restores them on exit", () => {
+        const first = makeSectionDoc();
+        const second = makeSectionDoc();
+        const mock = makeOverlayerMock();
+        const contents = [{ index: 0, doc: first.doc, overlayer: mock.overlayer }];
+        const renderer = {
+            getContents: () => contents,
+            findContent: (sectionIndex: number, targetDoc?: Document | null) =>
+                contents.find((content) => content.index === sectionIndex && (!targetDoc || content.doc === targetDoc)),
+            getAnchorCache: () => ({ generation: 0, clear: vi.fn() }),
+            getV2MeasurementCache: () => new ReflowV2MeasurementCache(),
+            addLocalStroke: vi.fn(),
+            removeLocalStroke: vi.fn(),
+            getAnnotations: () => [],
+            resolvePointsForAnnotation: vi.fn(() => []),
+        };
+        const interaction = new FoliateInkInteractionController({
+            getView: () => ({ renderer: { getContents: () => contents } }),
+            getRenderScale: () => 1,
+            isFixedLayout: () => false,
+        }, renderer as never);
+        interaction.configure({ tool: "pen" });
+        contents.push({ index: 1, doc: second.doc, overlayer: mock.overlayer });
+        interaction.syncLoadedDocuments();
+        expect(second.doc.documentElement.style.getPropertyValue("user-select")).toBe("none");
+        expect(second.doc.body.style.getPropertyValue("touch-action")).toBe("none");
+        interaction.configure({ tool: "none" });
+        expect(second.doc.documentElement.style.getPropertyValue("user-select")).toBe("");
+        expect(second.doc.body.style.getPropertyValue("touch-action")).toBe("");
+    });
 });
 
 function installAnimationFrames() {

@@ -63,6 +63,7 @@ export interface FoliateInkInteractionHost {
 interface InkStyleSnapshot {
     value: string;
     priority: string;
+    aliases?: string[];
 }
 
 interface InkDocSession {
@@ -568,6 +569,23 @@ export class FoliateInkInteractionController {
         for (const remove of handlers) remove();
     }
 
+    private resolveUserSelectProperty(element: Element): { property: string; aliases: string[] } {
+        const style = (element as HTMLElement).style as CSSStyleDeclaration | undefined;
+        const supportsStandard = (() => {
+            try {
+                return typeof CSS !== "undefined"
+                    && typeof CSS.supports === "function"
+                    ? CSS.supports("user-select", "none")
+                    : Boolean(style && "userSelect" in style);
+            } catch {
+                return Boolean(style && "userSelect" in style);
+            }
+        })();
+        return supportsStandard
+            ? { property: "user-select", aliases: ["user-select", "-webkit-user-select"] }
+            : { property: "-webkit-user-select", aliases: ["user-select", "-webkit-user-select"] };
+    }
+
     private applyDrawingStyles(session: InkDocSession): void {
         if (!this.isDrawingSupported()) return;
         const elements = new Set<Element>();
@@ -592,9 +610,9 @@ export class FoliateInkInteractionController {
             session.styles.delete(element);
         }
         for (const element of elements) {
-            for (const property of ["touch-action", "user-select", "-webkit-user-select"]) {
-                this.suppressStyle(session, element, property, "none");
-            }
+            this.suppressStyle(session, element, "touch-action", "none");
+            const userSelect = this.resolveUserSelectProperty(element);
+            this.suppressStyle(session, element, userSelect.property, "none", userSelect.aliases);
         }
     }
 
@@ -610,6 +628,9 @@ export class FoliateInkInteractionController {
                     style.setProperty(property, saved.value, saved.priority);
                 } else {
                     style.removeProperty(property);
+                    for (const alias of saved.aliases ?? []) {
+                        if (alias !== property) style.removeProperty(alias);
+                    }
                 }
             } catch {
                 // Ignore restore errors on detached elements.
@@ -622,6 +643,7 @@ export class FoliateInkInteractionController {
         element: Element,
         property: string,
         value: string,
+        aliases: string[] = [],
     ): void {
         const style = (element as HTMLElement).style;
         if (!style) return;
@@ -634,7 +656,7 @@ export class FoliateInkInteractionController {
         const currentPriority = style.getPropertyPriority(property);
         const saved = properties.get(property);
         if (!saved) {
-            properties.set(property, { value: currentValue, priority: currentPriority });
+            properties.set(property, { value: currentValue, priority: currentPriority, aliases });
         } else if (currentValue !== value && currentValue !== saved.value) {
             // Another owner (for example foliate-selection's manipulation
             // value) changed the base style while drawing mode was active;
