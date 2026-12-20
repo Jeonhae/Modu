@@ -542,6 +542,7 @@ describe("transient annotation overlay dismissal", () => {
         const root = mount(<Harness />);
         const payload: ReaderTextSelection = {
             cfi: "epubcfi(/6/2!/4/2)",
+            sectionIndex: 0,
             text: "hello",
             position: { x: 150, y: 90, height: 24 },
             frameOrigin: { left: 100, top: 50 },

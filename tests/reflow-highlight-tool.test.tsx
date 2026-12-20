@@ -14,8 +14,10 @@ const selection = (
     cfi: string,
     text: string,
     position = { x: 120, y: 80, height: 24 },
+    sectionIndex = 0,
 ): ReaderTextSelection => ({
     cfi,
+    sectionIndex,
     text,
     position,
     frameOrigin: { left: 100, top: 50 },

@@ -141,6 +141,7 @@ export class FoliateSelectionController {
                                         const cloned = typeof range.cloneRange === "function" ? range.cloneRange() : range;
                                         payload = createReaderTextSelection({
                                             cfi,
+                                            sectionIndex,
                                             text,
                                             anchor: cloned,
                                             viewScale: scale,
@@ -159,6 +160,7 @@ export class FoliateSelectionController {
                                             });
                                             payload = createReaderTextSelection({
                                                 cfi,
+                                                sectionIndex,
                                                 text,
                                                 anchor: syntheticEvent,
                                                 viewScale: scale,
@@ -339,6 +341,7 @@ export class FoliateSelectionController {
                         try {
                             payload = createReaderTextSelection({
                                 cfi,
+                                sectionIndex: index,
                                 text,
                                 anchor: typeof range.cloneRange === "function" ? range.cloneRange() : range,
                                 viewScale: scale,
@@ -361,6 +364,7 @@ export class FoliateSelectionController {
                                 });
                                 payload = createReaderTextSelection({
                                     cfi,
+                                    sectionIndex: index,
                                     text,
                                     anchor: syntheticEvent,
                                     viewScale: scale,

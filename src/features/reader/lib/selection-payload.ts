@@ -1,6 +1,7 @@
 import { pickVisibleAnchorRect } from "../foliate/selection-anchor";
 import { baseRectToVisualRect } from "./reader-view-geometry";
 import { normalizeViewScale } from "./reader-view-scale";
+import { isValidSectionIndex } from "./selection-lifecycle";
 
 export const MAX_SELECTION_BUBBLE_CHARS = 2000;
 export const MIN_SELECTION_HEIGHT = 24;
@@ -26,6 +27,7 @@ export interface SelectionFrameGeometry {
 
 export interface ReaderTextSelection extends TextSelection, SelectionFrameGeometry {
     cfi: string;
+    sectionIndex: number;
     anchor?: Range | MouseEvent;
     annotationId?: string;
 }
@@ -39,6 +41,7 @@ export interface SelectionViewport {
 
 export interface CreateReaderTextSelectionInput {
     cfi: string;
+    sectionIndex: number;
     text: string;
     anchor?: Range | MouseEvent;
     annotationId?: string;
@@ -100,6 +103,7 @@ export function createReaderTextSelection(
 ): ReaderTextSelection | null {
     const text = input.text.trim();
     if (!input.cfi || (!text && !input.annotationId)) return null;
+    if (!isValidSectionIndex(input.sectionIndex)) return null;
 
     const viewScale = normalizeViewScale(input.viewScale);
     const viewport = viewportOf(input.viewport);
@@ -141,6 +145,7 @@ export function createReaderTextSelection(
 
     return {
         cfi: input.cfi,
+        sectionIndex: input.sectionIndex,
         text,
         position,
         anchor: input.anchor,

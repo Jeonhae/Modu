@@ -40,7 +40,7 @@ describe("selection payload", () => {
     it("snapshots iframe range coordinates with frame origin and view scale", () => {
         const range = iframeRange([rect(10, 20, 30, 10), rect(0, 0, 0, 0)]);
 
-        const payload = createReaderTextSelection({
+        const payload = createReaderTextSelection({ sectionIndex: 0,
             cfi: "epubcfi(/6/2!/4/2,/1:0,/1:5)",
             text: "  hello  ",
             anchor: range,
@@ -62,7 +62,7 @@ describe("selection payload", () => {
         const scales: Array<number | undefined> = [0, -2, Number.NaN, Number.POSITIVE_INFINITY, undefined];
 
         for (const viewScale of scales) {
-            const payload = createReaderTextSelection({
+            const payload = createReaderTextSelection({ sectionIndex: 0,
                 cfi: "cfi",
                 text: "hello",
                 anchor: range,
@@ -77,7 +77,7 @@ describe("selection payload", () => {
     });
 
     it("uses event coordinates for a mouse anchor and rejects empty selections", () => {
-        const payload = createReaderTextSelection({
+        const payload = createReaderTextSelection({ sectionIndex: 0,
             cfi: "epubcfi(/6/2!/4/2,/1:0,/1:5)",
             text: "hello",
             anchor: new MouseEvent("click", { clientX: 12, clientY: 34 }),
@@ -88,12 +88,12 @@ describe("selection payload", () => {
         expect(payload?.frameOrigin).toEqual({ left: 0, top: 0 });
         expect(payload?.viewScale).toBe(1.5);
 
-        expect(createReaderTextSelection({ cfi: "cfi", text: "   ", anchor: undefined })).toBeNull();
-        expect(createReaderTextSelection({ cfi: "", text: "hello", anchor: undefined })).toBeNull();
+        expect(createReaderTextSelection({ sectionIndex: 0, cfi: "cfi", text: "   ", anchor: undefined })).toBeNull();
+        expect(createReaderTextSelection({ sectionIndex: 0, cfi: "", text: "hello", anchor: undefined })).toBeNull();
     });
 
     it("allows empty text only when activating an annotation by id", () => {
-        const activation = createReaderTextSelection({
+        const activation = createReaderTextSelection({ sectionIndex: 0,
             cfi: "epubcfi(/6/2!/4/2)",
             text: "   ",
             annotationId: "a1",
@@ -104,13 +104,13 @@ describe("selection payload", () => {
             text: "",
             annotationId: "a1",
         });
-        expect(createReaderTextSelection({
+        expect(createReaderTextSelection({ sectionIndex: 0,
             cfi: "epubcfi(/6/2!/4/2)",
             text: "",
             annotationId: undefined,
             viewport: { width: 800, height: 600 },
         })).toBeNull();
-        expect(createReaderTextSelection({
+        expect(createReaderTextSelection({ sectionIndex: 0,
             cfi: "",
             text: "",
             annotationId: "a1",
@@ -118,7 +118,7 @@ describe("selection payload", () => {
     });
 
     it("falls back to the viewport center without an anchor", () => {
-        const payload = createReaderTextSelection({
+        const payload = createReaderTextSelection({ sectionIndex: 0,
             cfi: "cfi",
             text: "hello",
             viewport: { width: 800, height: 600 },
@@ -133,7 +133,7 @@ describe("selection payload", () => {
             getBoundingClientRect: () => rect(900, 700, 20, 10),
         } as unknown as Range;
 
-        const payload = createReaderTextSelection({
+        const payload = createReaderTextSelection({ sectionIndex: 0,
             cfi: "cfi",
             text: "hello",
             anchor: range,
@@ -150,7 +150,7 @@ describe("selection payload", () => {
             getBoundingClientRect: () => rect(0, 0, 0, 0),
         } as unknown as Range;
 
-        const payload = createReaderTextSelection({
+        const payload = createReaderTextSelection({ sectionIndex: 0,
             cfi: "cfi",
             text: "hello",
             anchor: range,
@@ -166,7 +166,7 @@ describe("selection payload", () => {
             getBoundingClientRect: () => rect(20, 30, 40, 10),
         } as unknown as Range;
 
-        const payload = createReaderTextSelection({
+        const payload = createReaderTextSelection({ sectionIndex: 0,
             cfi: "cfi",
             text: "hello",
             anchor: range,
@@ -179,7 +179,7 @@ describe("selection payload", () => {
     it("uses the live window viewport when no viewport is supplied", () => {
         const restore = withWindowSize(1000, 700);
         try {
-            const payload = createReaderTextSelection({
+            const payload = createReaderTextSelection({ sectionIndex: 0,
                 cfi: "cfi",
                 text: "hello",
             });
@@ -197,7 +197,7 @@ describe("selection payload", () => {
                 { width: Number.POSITIVE_INFINITY, height: Number.POSITIVE_INFINITY },
                 { width: 0, height: -10 },
             ]) {
-                const payload = createReaderTextSelection({
+                const payload = createReaderTextSelection({ sectionIndex: 0,
                     cfi: "cfi",
                     text: "hello",
                     viewport,
@@ -210,7 +210,7 @@ describe("selection payload", () => {
                 { clientX: 10, clientY: Number.POSITIVE_INFINITY },
                 { clientX: Number.NEGATIVE_INFINITY, clientY: Number.NaN },
             ]) {
-                const payload = createReaderTextSelection({
+                const payload = createReaderTextSelection({ sectionIndex: 0,
                     cfi: "cfi",
                     text: "hello",
                     anchor: anchor as unknown as MouseEvent,

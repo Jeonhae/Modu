@@ -1034,7 +1034,8 @@ export class FoliateEngine {
         });
 
         this.view.addEventListener('show-annotation', (e: any) => {
-            const { value, range } = e.detail;
+            const { value, range, index } = e.detail;
+            const sectionIndex = typeof index === "number" && index >= 0 ? index : 0;
             
             let annotation = this.annotationLocations.get(value);
             if (!annotation) {
@@ -1060,6 +1061,7 @@ export class FoliateEngine {
             let selection = points
                 ? createReaderTextSelection({
                     cfi: annotation.location,
+                    sectionIndex,
                     text: annotation.selectedText || '',
                     anchor: points,
                     annotationId: annotation.id,
@@ -1088,6 +1090,7 @@ export class FoliateEngine {
                 });
                 selection = createReaderTextSelection({
                     cfi: annotation.location,
+                    sectionIndex,
                     text: annotation.selectedText || '',
                     anchor: syntheticEvent,
                     annotationId: annotation.id,
