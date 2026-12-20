@@ -177,6 +177,8 @@ export interface FoliateEngineOptions {
     onError?: (error: Error) => void;
     onTextSelected?: (selection: ReaderTextSelection) => void;
     onTextSelectionCleared?: () => void;
+    onSelectionInteractionStart?: () => void;
+    onSelectionDragConfirmed?: () => void;
     onHighlightActivated?: (selection: ReaderTextSelection) => void;
     onViewportTap?: () => void;
     shouldForceViewportTap?: () => boolean;
@@ -281,6 +283,8 @@ export class FoliateEngine {
             onViewportTap: () => this.options.onViewportTap?.(),
             shouldForceViewportTap: () => this.options.shouldForceViewportTap?.() ?? false,
             onFootnote: (data) => this.options.onFootnote?.(data),
+            onSelectionInteractionStart: () => this.options.onSelectionInteractionStart?.(),
+            onSelectionDragConfirmed: () => this.options.onSelectionDragConfirmed?.(),
         });
     }
 
@@ -2724,7 +2728,7 @@ export class FoliateEngine {
         }
     }
 
-    getSelectionFromDocument(): { text: string; cfi: string; range: Range } | null {
+    getSelectionFromDocument(): { text: string; cfi: string; sectionIndex: number; range: Range } | null {
         return this.selectionController.getSelectionFromDocument();
     }
 

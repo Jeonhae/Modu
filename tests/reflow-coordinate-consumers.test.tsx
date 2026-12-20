@@ -378,6 +378,58 @@ describe("zoomed selection coordinate consumers", () => {
             window.clearTimeout(id);
         }
     });
+
+    it("includes the section index in engine live selection lookup", () => {
+        const engine = new FoliateEngine();
+        const doc = documentWithFrame(
+            document.implementation.createHTMLDocument("section"),
+            frameWithRect(new DOMRect(100, 50, 400, 600)),
+        );
+        const range = {
+            startContainer: { ownerDocument: doc },
+            cloneRange: () => range,
+            getClientRects: () => [new DOMRect(10, 20, 30, 10)],
+            getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+        };
+        Object.defineProperty(doc, "getSelection", {
+            configurable: true,
+            value: () => ({ isCollapsed: false, rangeCount: 1, toString: () => "hello", getRangeAt: () => range }),
+        });
+        Object.assign(engine as any, {
+            view: { renderer: { getContents: () => [{ index: 2, doc }] } },
+            book: {},
+            selectionController: {
+                getSelectionFromDocument: () => ({ text: "hello", cfi: "cfi", sectionIndex: 2, range }),
+                destroy: () => {},
+            },
+        });
+        expect(engine.getSelectionFromDocument()).toMatchObject({ text: "hello", cfi: "cfi", sectionIndex: 2 });
+        engine.destroy();
+    });
+
+    it("forwards gesture-start and drag-confirmed notifications from the selection controller", () => {
+        const onSelectionInteractionStart = vi.fn();
+        const onSelectionDragConfirmed = vi.fn();
+        const engine = new FoliateEngine({ onSelectionInteractionStart, onSelectionDragConfirmed });
+        Object.assign(engine as any, {
+            view: { renderer: { getContents: () => [] } },
+            book: {},
+        });
+        engine.setupIframeSelectionListener(vi.fn());
+
+        window.dispatchEvent(new MessageEvent("message", {
+            source: window,
+            data: { type: "foliate-selection-interaction-start", sectionIndex: 0 },
+        }));
+        window.dispatchEvent(new MessageEvent("message", {
+            source: window,
+            data: { type: "foliate-selection-drag-confirmed", sectionIndex: 0 },
+        }));
+
+        expect(onSelectionInteractionStart).toHaveBeenCalledTimes(1);
+        expect(onSelectionDragConfirmed).toHaveBeenCalledTimes(1);
+        engine.destroy();
+    });
 });
 
 describe("zoomed annotation and footnote coordinate consumers", () => {
@@ -411,6 +463,7 @@ describe("zoomed annotation and footnote coordinate consumers", () => {
         view.dispatchEvent(new CustomEvent("show-annotation", {
             detail: {
                 value: annotation.location,
+                index: 0,
                 range: {
                     startContainer: { ownerDocument: doc },
                     getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
@@ -423,6 +476,7 @@ describe("zoomed annotation and footnote coordinate consumers", () => {
         const activation = onHighlightActivated.mock.calls[0][0] as ReaderTextSelection;
         expect(activation).toMatchObject({
             annotationId: "a1",
+            sectionIndex: 0,
             cfi: "epubcfi(/6/2!/4/2)",
             text: "hello",
             position: { x: 137.5, y: 80, height: 24 },
@@ -458,6 +512,7 @@ describe("zoomed annotation and footnote coordinate consumers", () => {
         view.dispatchEvent(new CustomEvent("show-annotation", {
             detail: {
                 value: annotation.location,
+                index: 0,
                 range: {
                     startContainer: { ownerDocument: doc },
                     getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
@@ -469,6 +524,7 @@ describe("zoomed annotation and footnote coordinate consumers", () => {
         const activation = onHighlightActivated.mock.calls[0][0] as ReaderTextSelection;
         expect(activation).toMatchObject({
             annotationId: "a2",
+            sectionIndex: 0,
             cfi: "epubcfi(/6/2!/4/4)",
             text: "",
             position: { x: 137.5, y: 80, height: 24 },

@@ -25,6 +25,8 @@ export interface UseDocumentReaderOptions {
     onError?: (error: Error) => void;
     onTextSelected?: (selection: ReaderTextSelection) => void;
     onTextSelectionCleared?: () => void;
+    onSelectionInteractionStart?: () => void;
+    onSelectionDragConfirmed?: () => void;
     onHighlightActivated?: (selection: ReaderTextSelection) => void;
     onLocationsSaved?: (locations: string) => void;
     onViewportTap?: () => void;
@@ -69,7 +71,7 @@ export interface UseDocumentReaderReturn {
     goToAnnotation: (annotation: Annotation) => Promise<void>;
     goToInkAnnotation: (annotation: Annotation) => Promise<void>;
     
-    getSelection: () => { text: string; cfi: string } | null;
+    getSelection: () => { text: string; cfi: string; sectionIndex: number } | null;
     clearSelection: () => void;
     getVisibleTextForTts: () => { text: string; startWordId: string } | null;
     getAllSectionsForAudio: () => Promise<{ id: string; title: string; text: string }[]>;
@@ -188,6 +190,8 @@ export function useDocumentReader(options: UseDocumentReaderOptions = {}): UseDo
             },
             onTextSelected: (selection) => callbacksRef.current.onTextSelected?.(selection),
             onTextSelectionCleared: () => callbacksRef.current.onTextSelectionCleared?.(),
+            onSelectionInteractionStart: () => callbacksRef.current.onSelectionInteractionStart?.(),
+            onSelectionDragConfirmed: () => callbacksRef.current.onSelectionDragConfirmed?.(),
             onHighlightActivated: (selection) => callbacksRef.current.onHighlightActivated?.(selection),
             onViewportTap: () => {
                 callbacksRef.current.onViewportTap?.();

@@ -47,6 +47,7 @@ export interface ReaderViewportHandle {
     /** Text a CFI covers in a loaded section; '' when unresolved. */
     resolveCfiText: (cfi: string) => Promise<string>;
     loadAnnotations: (annotations: Annotation[]) => Promise<void>;
+    getSelectionFromDocument: () => { text: string; cfi: string; sectionIndex: number } | null;
     clearSelection: () => void;
     
     getSectionFractions: () => number[];
@@ -69,6 +70,8 @@ interface ReaderViewportProps {
     onError?: (error: Error) => void;
     onTextSelected?: (selection: ReaderTextSelection) => void;
     onTextSelectionCleared?: () => void;
+    onSelectionInteractionStart?: () => void;
+    onSelectionDragConfirmed?: () => void;
     onHighlightActivated?: (selection: ReaderTextSelection) => void;
     onLocationsSaved?: (locations: string) => void;
     onViewportTap?: () => void;
@@ -106,6 +109,8 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
     onError,
     onTextSelected,
     onTextSelectionCleared,
+    onSelectionInteractionStart,
+    onSelectionDragConfirmed,
     onHighlightActivated,
     onLocationsSaved,
     onViewportTap,
@@ -196,6 +201,8 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         onError,
         onTextSelected,
         onTextSelectionCleared,
+        onSelectionInteractionStart,
+        onSelectionDragConfirmed,
         onHighlightActivated,
         onLocationsSaved,
         onViewportTap,
@@ -226,6 +233,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         updateInkAnnotation: (annotation: Annotation) => updateInkAnnotation(annotation),
         resolveCfiText: async (cfi: string) => (await getEngine()?.resolveCfiText(cfi)) ?? '',
         loadAnnotations: (annotations: Annotation[]) => loadAnnotations(annotations),
+        getSelectionFromDocument: () => getSelection(),
         clearSelection: () => clearSelection(),
         getVisibleTextForTts: () => getVisibleTextForTts(),
         getAllSectionsForAudio: () => getAllSectionsForAudio(),
@@ -234,7 +242,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         getMediaOverlay: () => getEngine()?.getMediaOverlay() ?? null,
         startMediaOverlay: async () => { await getEngine()?.startMediaOverlay(); },
         getViewScale: () => getEngine()?.getViewScale?.() ?? 1,
-    }), [next, prev, goToFraction, goTo, goToAnnotation, goToInkAnnotation, goBack, goForward, canGoBack, canGoForward, search, clearSearch, addHighlight, addAnnotation, removeHighlight, addInkAnnotation, removeInkAnnotation, updateInkAnnotation, loadAnnotations, clearSelection, getVisibleTextForTts, getAllSectionsForAudio, getNextPageTextForTts, getEngine]);
+    }), [next, prev, goToFraction, goTo, goToAnnotation, goToInkAnnotation, goBack, goForward, canGoBack, canGoForward, search, clearSearch, addHighlight, addAnnotation, removeHighlight, addInkAnnotation, removeInkAnnotation, updateInkAnnotation, loadAnnotations, getSelection, clearSelection, getVisibleTextForTts, getAllSectionsForAudio, getNextPageTextForTts, getEngine]);
 
     const onHistoryChangeRef = useRef(onHistoryChange);
     onHistoryChangeRef.current = onHistoryChange;
