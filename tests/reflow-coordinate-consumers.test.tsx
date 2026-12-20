@@ -101,6 +101,42 @@ describe("zoomed selection coordinate consumers", () => {
         controller.destroy();
     });
 
+    it("includes the content sectionIndex in live selection snapshots", () => {
+        const doc = document.implementation.createHTMLDocument("section");
+        let range: any;
+        range = {
+            startContainer: { ownerDocument: doc },
+            cloneRange: () => range,
+            getClientRects: () => [new DOMRect(10, 20, 30, 10)],
+            getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+        };
+        Object.defineProperty(doc, "getSelection", {
+            configurable: true,
+            value: () => ({
+                isCollapsed: false,
+                rangeCount: 1,
+                toString: () => "hello",
+                getRangeAt: () => range,
+            }),
+        });
+        const controller = new FoliateSelectionController({
+            getView: () => ({ renderer: { getContents: () => [{ index: 2, doc }] } }),
+            getBook: () => ({}),
+            getViewScale: () => 1,
+            getCFIFromRange: (index) => `epubcfi(/6/${index}!/4/2)`,
+            pendingTimeouts: new Set(),
+            setSelectionNavLockUntil: () => {},
+            getLastAnnotationActivatedAt: () => 0,
+        });
+
+        expect(controller.getSelectionFromDocument()).toMatchObject({
+            text: "hello",
+            cfi: "epubcfi(/6/2!/4/2)",
+            sectionIndex: 2,
+        });
+        controller.destroy();
+    });
+
     it("scales the selection capture fallback synthetic mouseup coordinates", async () => {
         const doc = documentWithFrame(
             document.implementation.createHTMLDocument("frame"),

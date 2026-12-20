@@ -4,6 +4,17 @@ import {
     createReaderTextSelection,
     type ReaderTextSelection,
 } from "../lib/selection-payload";
+import {
+    SELECTION_CAPTURE_DELAY,
+    SELECTION_COMPAT_MOUSE_WINDOW_MS,
+    SELECTION_KEYBOARD_SETTLE_DELAY,
+    SELECTION_TOUCH_SETTLE_DELAY,
+    isDragDistance,
+    isTapGesture,
+    isValidSectionIndex,
+    selectionDistance,
+    selectionIdentityKey,
+} from "../lib/selection-lifecycle";
 
 export interface FoliateSelectionHost {
     getView: () => any;
@@ -17,17 +28,20 @@ export interface FoliateSelectionHost {
     onViewportTap?: () => void;
     shouldForceViewportTap?: () => boolean;
     onFootnote?: (data: FootnoteData) => void;
+    onSelectionInteractionStart?: () => void;
+    onSelectionDragConfirmed?: () => void;
 }
 
 export class FoliateSelectionController {
     private iframeListenersAttached = new WeakSet<Document>();
     private selectionCheckInterval: ReturnType<typeof setInterval> | null = null;
     private postMessageHandler: ((event: MessageEvent) => void) | null = null;
+    private postMessageSelectionKeys = new Map<number, string>();
     private lastTapNotifiedAt = 0;
 
     constructor(private readonly host: FoliateSelectionHost) {}
 
-    getSelectionFromDocument(): { text: string; cfi: string; range: Range } | null {
+    getSelectionFromDocument(): { text: string; cfi: string; sectionIndex: number; range: Range } | null {
         const view = this.host.getView();
         const book = this.host.getBook();
         if (!view || !book) {
@@ -49,8 +63,8 @@ export class FoliateSelectionController {
                     if (text) {
                         const range = selection.getRangeAt(0);
                         const cfi = this.host.getCFIFromRange(content.index, range);
-                        if (cfi) {
-                            return { text, cfi, range };
+                        if (cfi && isValidSectionIndex(content.index)) {
+                            return { text, cfi, sectionIndex: content.index, range };
                         }
                     }
                 }
@@ -170,6 +184,11 @@ export class FoliateSelectionController {
                                         }
                                     }
                                     if (payload) {
+                                        const key = selectionIdentityKey({ sectionIndex, cfi, text: payload.text });
+                                        if (this.postMessageSelectionKeys.get(sectionIndex) === key) {
+                                            return;
+                                        }
+                                        this.postMessageSelectionKeys.set(sectionIndex, key);
                                         try {
                                             callback(payload);
                                         } catch {
@@ -181,6 +200,9 @@ export class FoliateSelectionController {
                         }
                     }
                 } else if (event.data?.type === "foliate-selection-cleared") {
+                    if (isValidSectionIndex(event.data.sectionIndex)) {
+                        this.postMessageSelectionKeys.delete(event.data.sectionIndex);
+                    }
                     this.host.onSelectionCleared?.();
                 } else if (event.data?.type === "foliate-tap") {
                     const hasSelection = Boolean(event.data?.hasSelection);
@@ -252,31 +274,34 @@ export class FoliateSelectionController {
             }
 
             let lastSelectionKey = "";
-            let pointerDownX = 0;
-            let pointerDownY = 0;
-            let pointerDownAt = 0;
-            let pointerMoved = false;
-            const SELECTION_CAPTURE_DELAY = 12;
-            // Native selection handles move without any DOM touch events, so on
-            // touch devices a selectionchange burst is a handle drag in progress.
-            // Wait for it to settle instead of re-anchoring the toolbar every frame.
-            const SELECTION_SETTLE_DELAY_TOUCH = 260;
-            const isCoarsePointer = (): boolean => {
-                try {
-                    return Boolean(win.matchMedia?.("(pointer: coarse)").matches);
-                } catch {
-                    return false;
-                }
-            };
-            const SELECTION_INTERACTION_SUPPRESS_MS = 420;
-            const TAP_MAX_DISTANCE = 12;
-            const TAP_MAX_DURATION = 350;
-            let selectionCaptureTimeout: number | null = null;
+            let captureTimeout: number | null = null;
+            let keyboardTimeout: number | null = null;
             let lastSelectionCapturedAt = 0;
-            // Track whether a touch gesture is active so the selection callback
-            // is deferred to touchend rather than fired on every selectionchange
-            // mid-drag (which caused the toolbar to flash while extending selection).
-            let isTouchActive = false;
+            let pointer: {
+                id: number;
+                type: "mouse" | "pen";
+                x: number;
+                y: number;
+                at: number;
+                moved: boolean;
+                dragConfirmed: boolean;
+            } | null = null;
+            let touchInputContext = false;
+            let touchSequenceActive = false;
+            let touchMoved = false;
+            let touchSelectionStarted = false;
+            let touchDragInteractionStarted = false;
+            let pendingLongPress = false;
+            let lastTouchStartX = 0;
+            let lastTouchStartY = 0;
+            let lastTouchEndedAt = 0;
+            let lastNonTouchDownAt = 0;
+            let touchStartAt = 0;
+            let cancelledGesture = false;
+            let keyboardInteractionActive = false;
+            let lastKeyboardAt = 0;
+            const heldKeys = new Set<string>();
+            const MOVEMENT_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown", " "]);
 
             const getEventPoint = (event?: MouseEvent | PointerEvent | TouchEvent): { x: number; y: number } | null => {
                 if (!event) {
@@ -291,59 +316,91 @@ export class FoliateSelectionController {
                 }
                 return null;
             };
+            const clearCaptureTimer = () => {
+                if (captureTimeout !== null) {
+                    window.clearTimeout(captureTimeout);
+                    this.host.pendingTimeouts.delete(captureTimeout);
+                    captureTimeout = null;
+                }
+            };
+            const clearKeyboardTimer = () => {
+                if (keyboardTimeout !== null) {
+                    window.clearTimeout(keyboardTimeout);
+                    this.host.pendingTimeouts.delete(keyboardTimeout);
+                    keyboardTimeout = null;
+                }
+            };
+            const startInteraction = () => {
+                lastSelectionKey = "";
+                lastSelectionCapturedAt = 0;
+                this.host.onSelectionInteractionStart?.();
+            };
+            const getCurrentSelection = () => {
+                const selection = doc.getSelection();
+                if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
+                const text = selection.toString().trim();
+                if (!text) return null;
+                const range = selection.getRangeAt(0);
+                const cfi = this.host.getCFIFromRange(index, range);
+                if (!cfi || !isValidSectionIndex(index)) return null;
+                return { selection, range, text, cfi };
+            };
+            const currentSelectionKey = () => {
+                const current = getCurrentSelection();
+                return current ? selectionIdentityKey({ sectionIndex: index, cfi: current.cfi, text: current.text }) : "";
+            };
+            const isCompatibilityMouse = (event: unknown) =>
+                Date.now() - lastTouchEndedAt <= SELECTION_COMPAT_MOUSE_WINDOW_MS
+                && lastTouchEndedAt >= lastNonTouchDownAt
+                && pointer === null
+                && !(event && (event as { pointerType?: string }).pointerType);
+            const isTouchLike = (event: { pointerType?: string } | undefined) => event?.pointerType === "touch";
+            const clearGestureState = () => {
+                clearCaptureTimer();
+                clearKeyboardTimer();
+                pointer = null;
+                touchInputContext = false;
+                touchSequenceActive = false;
+                touchSelectionStarted = false;
+                touchDragInteractionStarted = false;
+                pendingLongPress = false;
+                heldKeys.clear();
+                keyboardInteractionActive = false;
+            };
 
             const scheduleSelectionCapture = (
                 event?: MouseEvent | PointerEvent | TouchEvent,
                 delay: number = SELECTION_CAPTURE_DELAY,
             ) => {
-                if (selectionCaptureTimeout !== null) {
-                    window.clearTimeout(selectionCaptureTimeout);
-                    this.host.pendingTimeouts.delete(selectionCaptureTimeout);
-                }
+                clearCaptureTimer();
                 const timerId = window.setTimeout(() => {
                     this.host.pendingTimeouts.delete(timerId);
-                    selectionCaptureTimeout = null;
-                    if (!this.host.getView()) {
-                        return;
-                    }
+                    captureTimeout = null;
+                    if (!this.host.getView()) return;
                     try {
-                        const selection = doc.getSelection();
-                        if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+                        const current = getCurrentSelection();
+                        if (!current) {
                             if (lastSelectionKey) {
                                 lastSelectionKey = "";
                                 this.host.onSelectionCleared?.();
                             }
                             return;
                         }
-
-                        const text = selection.toString().trim();
-                        if (!text) {
-                            if (lastSelectionKey) {
-                                lastSelectionKey = "";
-                                this.host.onSelectionCleared?.();
-                            }
-                            return;
-                        }
-
-                        const range = selection.getRangeAt(0);
-                        const cfi = this.host.getCFIFromRange(index, range);
-                        if (!cfi) {
-                            return;
-                        }
-
-                        const selectionKey = `${cfi}::${text}`;
-                        if (selectionKey === lastSelectionKey) {
-                            return;
-                        }
+                        const selectionKey = selectionIdentityKey({
+                            sectionIndex: index,
+                            cfi: current.cfi,
+                            text: current.text,
+                        });
+                        if (selectionKey === lastSelectionKey) return;
 
                         const scale = normalizeViewScale(this.host.getViewScale?.() ?? 1);
                         let payload: ReaderTextSelection | null = null;
                         try {
                             payload = createReaderTextSelection({
-                                cfi,
                                 sectionIndex: index,
-                                text,
-                                anchor: typeof range.cloneRange === "function" ? range.cloneRange() : range,
+                                cfi: current.cfi,
+                                text: current.text,
+                                anchor: typeof current.range.cloneRange === "function" ? current.range.cloneRange() : current.range,
                                 viewScale: scale,
                             });
                         } catch {
@@ -351,11 +408,8 @@ export class FoliateSelectionController {
                         }
                         if (!payload) {
                             try {
-                                const rect = range.getBoundingClientRect();
-                                const point = getEventPoint(event) ?? {
-                                    x: rect.left + rect.width / 2,
-                                    y: rect.top,
-                                };
+                                const rect = current.range.getBoundingClientRect();
+                                const point = getEventPoint(event) ?? { x: rect.left + rect.width / 2, y: rect.top };
                                 const iframeRect = iframe.getBoundingClientRect();
                                 const syntheticEvent = new MouseEvent("mouseup", {
                                     clientX: iframeRect.left + point.x * scale,
@@ -363,9 +417,9 @@ export class FoliateSelectionController {
                                     bubbles: true,
                                 });
                                 payload = createReaderTextSelection({
-                                    cfi,
                                     sectionIndex: index,
-                                    text,
+                                    cfi: current.cfi,
+                                    text: current.text,
                                     anchor: syntheticEvent,
                                     viewScale: scale,
                                 });
@@ -374,10 +428,16 @@ export class FoliateSelectionController {
                             }
                         }
                         if (!payload) return;
-
                         lastSelectionKey = selectionKey;
                         lastSelectionCapturedAt = Date.now();
                         this.host.setSelectionNavLockUntil(Date.now() + 2000);
+                        if (touchInputContext) {
+                            // A new selection-changing handle drag starts a fresh
+                            // interaction on its first change; after commit reset the
+                            // flags for the next drag.
+                            touchSelectionStarted = false;
+                            touchDragInteractionStarted = false;
+                        }
                         try {
                             callback(payload);
                         } catch {
@@ -385,193 +445,314 @@ export class FoliateSelectionController {
                     } catch {
                     }
                 }, delay);
-                selectionCaptureTimeout = timerId;
+                captureTimeout = timerId;
                 this.host.pendingTimeouts.add(timerId);
             };
 
-            doc.addEventListener(
-                "contextmenu",
-                (event: MouseEvent) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                },
-                true,
-            );
-
-            win.addEventListener(
-                "contextmenu",
-                (event: MouseEvent) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                },
-                true,
-            );
-
-            const suppressDoubleTapZoom = (event: Event) => {
-                event.preventDefault();
+            const scheduleTouchSettle = (event?: TouchEvent | PointerEvent, delay = SELECTION_TOUCH_SETTLE_DELAY) => {
+                scheduleSelectionCapture(event as TouchEvent | PointerEvent | MouseEvent | undefined, delay);
+            };
+            const scheduleKeyboardCommit = () => {
+                clearKeyboardTimer();
+                const timerId = window.setTimeout(() => {
+                    this.host.pendingTimeouts.delete(timerId);
+                    keyboardTimeout = null;
+                    if (heldKeys.size > 0) return;
+                    scheduleSelectionCapture(undefined, 0);
+                }, SELECTION_KEYBOARD_SETTLE_DELAY);
+                keyboardTimeout = timerId;
+                this.host.pendingTimeouts.add(timerId);
+            };
+            const probeLongPress = (event?: TouchEvent | PointerEvent) => {
+                if (touchMoved || cancelledGesture) return;
+                pendingLongPress = true;
+                const check = () => {
+                    if (!pendingLongPress || touchMoved) return;
+                    const current = getCurrentSelection();
+                    if (current) {
+                        pendingLongPress = false;
+                        touchInputContext = true;
+                        if (!touchSelectionStarted) {
+                            touchSelectionStarted = true;
+                            touchDragInteractionStarted = false;
+                            startInteraction();
+                        }
+                        scheduleTouchSettle(event);
+                    }
+                };
+                const timerId = window.setTimeout(() => {
+                    this.host.pendingTimeouts.delete(timerId);
+                    check();
+                }, 30);
+                this.host.pendingTimeouts.add(timerId);
+                const laterId = window.setTimeout(() => {
+                    this.host.pendingTimeouts.delete(laterId);
+                    check();
+                }, 80);
+                this.host.pendingTimeouts.add(laterId);
             };
 
+            doc.addEventListener("contextmenu", (event: MouseEvent) => { event.preventDefault(); event.stopPropagation(); }, true);
+            win.addEventListener("contextmenu", (event: MouseEvent) => { event.preventDefault(); event.stopPropagation(); }, true);
+            const suppressDoubleTapZoom = (event: Event) => event.preventDefault();
             doc.addEventListener("dblclick", suppressDoubleTapZoom, true);
             win.addEventListener("dblclick", suppressDoubleTapZoom, true);
 
-            win.addEventListener(
-                "pointerdown",
-                (event: PointerEvent) => {
-                    if (!event.isPrimary || event.button !== 0) {
+            win.addEventListener("pointerdown", (event: PointerEvent) => {
+                if (!event.isPrimary || event.button !== 0) return;
+                if (isTouchLike(event)) return;
+                cancelledGesture = false;
+                clearKeyboardTimer();
+                heldKeys.clear();
+                keyboardInteractionActive = false;
+                lastNonTouchDownAt = Date.now();
+                pointer = {
+                    id: typeof event.pointerId === "number" ? event.pointerId : 1,
+                    type: event.pointerType === "pen" ? "pen" : "mouse",
+                    x: event.clientX,
+                    y: event.clientY,
+                    at: Date.now(),
+                    moved: false,
+                    dragConfirmed: false,
+                };
+                touchInputContext = false;
+                touchSequenceActive = false;
+                pendingLongPress = false;
+                startInteraction();
+            }, true);
+
+            win.addEventListener("pointermove", (event: PointerEvent) => {
+                if (isTouchLike(event) && pointer === null) return;
+                if (!pointer || pointer.id !== (typeof event.pointerId === "number" ? event.pointerId : pointer.id)) return;
+                const distance = selectionDistance(event.clientX - pointer.x, event.clientY - pointer.y);
+                if (isDragDistance(distance)) {
+                    pointer.moved = true;
+                    if (!pointer.dragConfirmed) {
+                        pointer.dragConfirmed = true;
+                        this.host.onSelectionDragConfirmed?.();
+                    }
+                }
+            }, true);
+
+            const handleTouchStart = (event: TouchEvent) => {
+                const touch = event.changedTouches?.[0] ?? event.touches?.[0];
+                touchStartAt = Date.now();
+                touchSequenceActive = true;
+                touchMoved = false;
+                touchSelectionStarted = false;
+                touchDragInteractionStarted = false;
+                cancelledGesture = false;
+                pendingLongPress = false;
+                lastNonTouchDownAt = 0;
+                if (touch) {
+                    lastTouchStartX = touch.clientX;
+                    lastTouchStartY = touch.clientY;
+                }
+            };
+            const markTouchMoved = (touch?: { clientX: number; clientY: number }) => {
+                if (!touch) return;
+                if (isDragDistance(selectionDistance(touch.clientX - lastTouchStartX, touch.clientY - lastTouchStartY))) {
+                    touchMoved = true;
+                    pendingLongPress = false;
+                    if (touchInputContext) touchInputContext = false;
+                }
+            };
+
+            win.addEventListener("touchstart", (event: TouchEvent) => handleTouchStart(event), { capture: true, passive: true });
+            win.addEventListener("touchmove", (event: TouchEvent) => {
+                markTouchMoved(event.changedTouches?.[0] ?? event.touches?.[0]);
+            }, { capture: true, passive: true });
+
+            win.addEventListener("pointercancel", (event: PointerEvent) => {
+                if (isTouchLike(event)) {
+                    if (touchMoved) {
+                        touchInputContext = false;
+                        pendingLongPress = false;
                         return;
                     }
-                    pointerDownX = event.clientX;
-                    pointerDownY = event.clientY;
-                    pointerDownAt = Date.now();
-                    pointerMoved = false;
-                },
-                true,
-            );
+                    probeLongPress(event);
+                    return;
+                }
+                pointer = null;
+                cancelledGesture = true;
+                clearCaptureTimer();
+                clearKeyboardTimer();
+                touchInputContext = false;
+                pendingLongPress = false;
+            }, true);
 
-            win.addEventListener(
-                "pointermove",
-                (event: PointerEvent) => {
-                    if (pointerDownAt === 0) {
-                        return;
+            win.addEventListener("touchend", (event: TouchEvent) => {
+                lastTouchEndedAt = Date.now();
+                touchSequenceActive = false;
+                if (touchMoved) return;
+                const touch = event.changedTouches?.[0];
+                const current = getCurrentSelection();
+                if (touchInputContext || touchSelectionStarted || current) {
+                    if (!touchSelectionStarted && current) {
+                        touchInputContext = true;
+                        touchSelectionStarted = true;
+                        touchDragInteractionStarted = false;
+                        startInteraction();
                     }
-                    const distance = Math.hypot(
-                        event.clientX - pointerDownX,
-                        event.clientY - pointerDownY,
-                    );
-                    if (distance > TAP_MAX_DISTANCE) {
-                        pointerMoved = true;
-                    }
-                },
-                true,
-            );
+                    if (touchInputContext || touchSelectionStarted) scheduleTouchSettle(event);
+                }
+                const elapsed = Date.now() - touchStartAt;
+                const distance = touch ? selectionDistance(touch.clientX - lastTouchStartX, touch.clientY - lastTouchStartY) : 0;
+                const isTap = isTapGesture({ distance, elapsed, moved: touchMoved });
+                if (!isTap) return;
+                const TAP_DEDUP_MS = 150;
+                if (Date.now() - this.lastTapNotifiedAt < TAP_DEDUP_MS) return;
+                if (Date.now() - lastSelectionCapturedAt < 420) return;
+                if (current && !this.shouldForceViewportTap()) return;
+                this.notifyViewportTap((event.target as EventTarget | null) ?? null);
+            }, { capture: true, passive: true });
 
-            win.addEventListener(
-                "pointercancel",
-                (event: PointerEvent) => {
-                    pointerDownAt = 0;
-                    pointerMoved = false;
-                    isTouchActive = false;
-                    // On mobile (Android), long-press triggers the native selection layer
-                    // and cancels DOM pointer/touch events. Process the pending selection.
-                    scheduleSelectionCapture(event, 30);
-                    const timerId = window.setTimeout(() => {
-                        this.host.pendingTimeouts.delete(timerId);
-                        scheduleSelectionCapture(undefined, 0);
-                    }, 80);
-                    this.host.pendingTimeouts.add(timerId);
-                },
-                true,
-            );
-
-            win.addEventListener(
-                "touchstart",
-                () => {
-                    isTouchActive = true;
-                },
-                { capture: true, passive: true },
-            );
-
-            win.addEventListener(
-                "touchend",
-                (event: TouchEvent) => {
-                    isTouchActive = false;
-                    scheduleSelectionCapture(event);
-                },
-                { capture: true, passive: true },
-            );
-
-            win.addEventListener(
-                "touchcancel",
-                (event: TouchEvent) => {
-                    isTouchActive = false;
-                    pointerDownAt = 0;
-                    pointerMoved = false;
-                    // On mobile (Android), long-press triggers the native selection layer
-                    // and dispatches touchcancel. Capture the committed single-word selection.
-                    scheduleSelectionCapture(event, 30);
-                    const timerId = window.setTimeout(() => {
-                        this.host.pendingTimeouts.delete(timerId);
-                        scheduleSelectionCapture(undefined, 0);
-                    }, 80);
-                    this.host.pendingTimeouts.add(timerId);
-                },
-                { capture: true, passive: true },
-            );
+            win.addEventListener("touchcancel", (event: TouchEvent) => {
+                lastTouchEndedAt = Date.now();
+                touchSequenceActive = false;
+                if (touchMoved) {
+                    touchInputContext = false;
+                    pendingLongPress = false;
+                    return;
+                }
+                probeLongPress(event);
+            }, { capture: true, passive: true });
 
             doc.addEventListener("selectionchange", () => {
                 const sel = doc.getSelection();
-                // Always maintain the nav lock while selection is non-empty.
-                if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
-                    this.host.setSelectionNavLockUntil(Date.now() + 2000);
-                }
-                // While a touch gesture is active, defer the selection callback to
-                // touchend to prevent the toolbar from flashing during drag-to-select.
-                // Mouse/keyboard selections process immediately as before.
-                if (isTouchActive) {
+                const nonCollapsed = Boolean(sel && !sel.isCollapsed && sel.toString().trim().length > 0);
+                if (nonCollapsed) this.host.setSelectionNavLockUntil(Date.now() + 2000);
+                if (cancelledGesture) return;
+                if (pointer) return;
+                if (touchSequenceActive || touchInputContext || pendingLongPress) {
+                    if (!nonCollapsed) {
+                        touchInputContext = false;
+                        touchSelectionStarted = false;
+                        touchDragInteractionStarted = false;
+                        pendingLongPress = false;
+                        if (lastSelectionKey) scheduleSelectionCapture(undefined, SELECTION_CAPTURE_DELAY);
+                        return;
+                    }
+                    if (!touchInputContext) {
+                        touchInputContext = true;
+                        touchSelectionStarted = true;
+                        touchDragInteractionStarted = false;
+                        startInteraction();
+                    } else if (lastSelectionKey) {
+                        // A native handle drag after a prior commit/attempt starts a
+                        // fresh interaction on its first selection-changing move.
+                        const key = currentSelectionKey();
+                        if (key && key !== lastSelectionKey && !touchDragInteractionStarted) {
+                            touchDragInteractionStarted = true;
+                            startInteraction();
+                            touchSelectionStarted = true;
+                        }
+                    }
+                    pendingLongPress = false;
+                    scheduleTouchSettle();
                     return;
                 }
-                scheduleSelectionCapture(
-                    undefined,
-                    isCoarsePointer() ? SELECTION_SETTLE_DELAY_TOUCH : SELECTION_CAPTURE_DELAY,
-                );
+                if (!nonCollapsed) {
+                    if (lastSelectionKey) scheduleSelectionCapture(undefined, SELECTION_CAPTURE_DELAY);
+                    return;
+                }
+                const shiftHeld = heldKeys.has("Shift");
+                const movementHeld = [...heldKeys].some((key) => MOVEMENT_KEYS.has(key));
+                if (shiftHeld || movementHeld) return;
+                if (keyboardInteractionActive || Date.now() - lastKeyboardAt < 500) {
+                    scheduleKeyboardCommit();
+                    return;
+                }
+                scheduleSelectionCapture(undefined, SELECTION_CAPTURE_DELAY);
             }, true);
 
             win.addEventListener("mouseup", (event: MouseEvent) => {
-                scheduleSelectionCapture(event);
+                if (isCompatibilityMouse(event)) return;
+                if (cancelledGesture) return;
+                clearCaptureTimer();
+                scheduleSelectionCapture(event, SELECTION_CAPTURE_DELAY);
             }, true);
 
-            win.addEventListener(
-                "pointerup",
-                (event: PointerEvent) => {
-                    if (!event.isPrimary || event.button !== 0) {
-                        pointerDownAt = 0;
-                        pointerMoved = false;
-                        return;
+            win.addEventListener("pointerup", (event: PointerEvent) => {
+                if (isTouchLike(event)) return;
+                if (!event.isPrimary || event.button !== 0) {
+                    pointer = null;
+                    return;
+                }
+                if (cancelledGesture) {
+                    pointer = null;
+                    return;
+                }
+                const active = pointer;
+                const elapsed = active ? Date.now() - active.at : 0;
+                const distance = active ? selectionDistance(event.clientX - active.x, event.clientY - active.y) : 0;
+                const isTap = active
+                    ? isTapGesture({ distance, elapsed, moved: active.moved })
+                    : false;
+                pointer = null;
+                clearCaptureTimer();
+                scheduleSelectionCapture(event, SELECTION_CAPTURE_DELAY);
+                if (!isTap) return;
+                const TAP_DEDUP_MS = 150;
+                if (Date.now() - this.lastTapNotifiedAt < TAP_DEDUP_MS) return;
+                if (Date.now() - lastSelectionCapturedAt < 420) return;
+                const current = getCurrentSelection();
+                if (current && !this.shouldForceViewportTap()) return;
+                this.notifyViewportTap(event.target);
+            }, true);
+
+            const handleKeyDown = (event: KeyboardEvent) => {
+                const target = event.target as HTMLElement | null;
+                if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+                touchInputContext = false;
+                lastKeyboardAt = Date.now();
+                if (event.key === "Escape") {
+                    clearKeyboardTimer();
+                    keyboardInteractionActive = false;
+                    heldKeys.clear();
+                    return;
+                }
+                heldKeys.add(event.key);
+                const isSelectionKey = event.key === "Shift" || MOVEMENT_KEYS.has(event.key) || (event.ctrlKey && event.key.toLowerCase() === "a");
+                if (isSelectionKey) {
+                    cancelledGesture = false;
+                    if (!keyboardInteractionActive) {
+                        keyboardInteractionActive = true;
+                        startInteraction();
                     }
+                }
+                if (heldKeys.has("Shift") || [...heldKeys].some((key) => MOVEMENT_KEYS.has(key))) {
+                    clearKeyboardTimer();
+                }
+            };
+            const handleKeyUp = (event: KeyboardEvent) => {
+                touchInputContext = false;
+                heldKeys.delete(event.key);
+                const shiftHeld = heldKeys.has("Shift");
+                const movementHeld = [...heldKeys].some((key) => MOVEMENT_KEYS.has(key));
+                if (shiftHeld || movementHeld) return;
+                const current = getCurrentSelection();
+                if (keyboardInteractionActive || current) scheduleKeyboardCommit();
+            };
+            doc.addEventListener("keydown", handleKeyDown, true);
+            win.addEventListener("keydown", handleKeyDown, true);
+            doc.addEventListener("keyup", handleKeyUp, true);
+            win.addEventListener("keyup", handleKeyUp, true);
 
-                    const elapsed = Date.now() - pointerDownAt;
-                    const distance = Math.hypot(
-                        event.clientX - pointerDownX,
-                        event.clientY - pointerDownY,
-                    );
-                    const isTap =
-                        pointerDownAt > 0
-                        && !pointerMoved
-                        && elapsed <= TAP_MAX_DURATION
-                        && distance <= TAP_MAX_DISTANCE;
-
-                    pointerDownAt = 0;
-                    pointerMoved = false;
-                    scheduleSelectionCapture(event);
-
-                    if (!isTap) {
-                        return;
-                    }
-
-                    const TAP_DEDUP_MS = 150;
-                    if (Date.now() - this.lastTapNotifiedAt < TAP_DEDUP_MS) {
-                        return;
-                    }
-
-                    const shouldSuppressInteraction =
-                        Date.now() - lastSelectionCapturedAt < SELECTION_INTERACTION_SUPPRESS_MS;
-                    if (shouldSuppressInteraction) {
-                        return;
-                    }
-
-                    const selection = doc.getSelection();
-                    const hasSelection = Boolean(
-                        selection
-                        && !selection.isCollapsed
-                        && selection.toString().trim().length > 0,
-                    );
-                    if (hasSelection && !this.shouldForceViewportTap()) {
-                        return;
-                    }
-                    this.notifyViewportTap(event.target);
-                },
-                true,
-            );
+            const cancelForInterruption = () => {
+                clearGestureState();
+                cancelledGesture = true;
+            };
+            win.addEventListener("pagehide", cancelForInterruption);
+            win.addEventListener("unload", cancelForInterruption);
+            win.addEventListener("blur", cancelForInterruption);
+            if (typeof window !== "undefined") {
+                window.addEventListener("blur", cancelForInterruption);
+                const onVisibility = () => {
+                    if (document.visibilityState === "hidden") cancelForInterruption();
+                };
+                document.addEventListener("visibilitychange", onVisibility);
+            }
         } catch {
         }
     }
