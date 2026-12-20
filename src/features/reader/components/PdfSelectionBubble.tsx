@@ -1,6 +1,6 @@
 import { BookOpen, Copy } from "lucide-react";
 import type { PdfTextSelection } from "../hooks/usePdfTextSelection";
-import { PICKER_ACTION_BUTTON_CLASS } from "./highlights/HighlightColorPicker";
+import { HIGHLIGHT_POPOVER_ACTION_BUTTON_CLASS } from "./highlights/HighlightPopover";
 
 interface PdfSelectionBubbleProps {
     selection: PdfTextSelection;
@@ -29,10 +29,10 @@ export function PdfSelectionBubble({ selection, onDefine, onCopy }: PdfSelection
                 transform: above ? "translate(-50%, -100%)" : "translateX(-50%)",
             }}
         >
-            <button type="button" className={PICKER_ACTION_BUTTON_CLASS} onClick={onCopy}>
+            <button type="button" className={HIGHLIGHT_POPOVER_ACTION_BUTTON_CLASS} onClick={onCopy}>
                 <Copy className="w-4 h-4 mr-2" /> Copy
             </button>
-            <button type="button" className={PICKER_ACTION_BUTTON_CLASS} onClick={onDefine}>
+            <button type="button" className={HIGHLIGHT_POPOVER_ACTION_BUTTON_CLASS} onClick={onDefine}>
                 <BookOpen className="w-4 h-4 mr-2" /> Define
             </button>
         </div>

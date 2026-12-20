@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sanitizeHtml } from "../src/core/lib/sanitize";
 import { isSafeWebUrl } from "../src/core/lib/url-safety";
 import { ArticleExtractorService } from "../src/core/services/ArticleExtractorService";
-import { HighlightColorPicker } from "../src/features/reader/components/highlights/HighlightColorPicker";
+import { HighlightPopover } from "../src/features/reader/components/highlights/HighlightPopover";
 import { FootnotePopover } from "../src/features/reader/components/FootnotePopover";
 import { ReaderSearch } from "../src/features/reader/components/ReaderSearch";
 
@@ -87,10 +87,10 @@ describe("reader HTML sanitization and XSS guards", () => {
         fetchSpy.mockRestore();
     });
 
-    it("sanitizes dictionary definition HTML in HighlightColorPicker", () => {
+    it("sanitizes dictionary definition HTML in HighlightPopover", () => {
         act(() => {
             root?.render(
-                <HighlightColorPicker
+                <HighlightPopover
                     isOpen={true}
                     position={{ x: 100, y: 100 }}
                     onSelectColor={vi.fn()}

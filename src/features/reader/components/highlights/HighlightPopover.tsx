@@ -28,7 +28,7 @@ interface HighlightDictionaryViewState {
     onLookupTerm?: (term: string) => void;
 }
 
-interface HighlightColorPickerProps {
+interface HighlightPopoverProps {
     isOpen: boolean;
     position: { x: number; y: number; height?: number };
     currentColor?: HighlightColor | null;
@@ -93,9 +93,9 @@ const ANIMATION_STYLES = `
 `;
 
 /** Shared with the PDF selection popup so both look the same. */
-export const PICKER_PANEL_CLASS = "w-[15.5rem] max-w-[calc(100vw-2rem)] bg-[var(--color-surface)] border-2 border-[var(--color-border)] shadow-none p-3";
+export const HIGHLIGHT_POPOVER_PANEL_CLASS = "w-[15.5rem] max-w-[calc(100vw-2rem)] bg-[var(--color-surface)] border-2 border-[var(--color-border)] shadow-none p-3";
 
-export const PICKER_ACTION_BUTTON_CLASS = [
+export const HIGHLIGHT_POPOVER_ACTION_BUTTON_CLASS = [
     "flex w-full items-center justify-center",
     "border border-[var(--color-border)] bg-[var(--color-surface)]",
     "px-3 py-2.5 text-sm text-[color:var(--color-text-secondary)]",
@@ -113,7 +113,7 @@ const PICKER_DANGER_BUTTON_CLASS = [
     "hover:bg-[color:color-mix(in_srgb,var(--color-error)_14%,var(--color-surface))]",
 ].join(" ");
 
-export function HighlightColorPicker({
+export function HighlightPopover({
     isOpen,
     position,
     currentColor,
@@ -126,7 +126,7 @@ export function HighlightColorPicker({
     dictionary,
     viewportPadding,
     onClose,
-}: HighlightColorPickerProps) {
+}: HighlightPopoverProps) {
     const popupRef = useRef<HTMLDivElement>(null);
     const closeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const hasScheduledCloseRef = useRef(false);
@@ -428,7 +428,7 @@ export function HighlightColorPicker({
                 onMouseDownCapture={handlePopupMouseDownCapture}
                 className={cn(
                     "fixed",
-                    PICKER_PANEL_CLASS,
+                    HIGHLIGHT_POPOVER_PANEL_CLASS,
                     isDictionaryView && "w-[20rem] max-w-[calc(100vw-2rem)]",
                     isClosing ? "picker-animate-out" : "picker-animate-in"
                 )}
@@ -565,7 +565,7 @@ export function HighlightColorPicker({
                         <div className="flex gap-1.5">
                             <button
                                 onClick={handleDeleteCancelled}
-                                className={cn(PICKER_ACTION_BUTTON_CLASS, "flex-1 px-2 py-2 text-xs")}
+                                className={cn(HIGHLIGHT_POPOVER_ACTION_BUTTON_CLASS, "flex-1 px-2 py-2 text-xs")}
                             >
                                 Cancel
                             </button>
@@ -607,16 +607,16 @@ export function HighlightColorPicker({
                         <div className="mt-3 grid gap-1.5">
                             {onCopy && (
                                 <button onClick={() => { onCopy(); handleClose(); }}
-                                    className={PICKER_ACTION_BUTTON_CLASS}>
+                                    className={HIGHLIGHT_POPOVER_ACTION_BUTTON_CLASS}>
                                     <Copy className="w-4 h-4 mr-2" /> Copy
                                 </button>
                             )}
                             <button onClick={onAddNote}
-                                className={PICKER_ACTION_BUTTON_CLASS}>
+                                className={HIGHLIGHT_POPOVER_ACTION_BUTTON_CLASS}>
                                 <NotebookPen className="w-4 h-4 mr-2" /> Add Note
                             </button>
                             <button onClick={() => onDefine?.()}
-                                className={PICKER_ACTION_BUTTON_CLASS}
+                                className={HIGHLIGHT_POPOVER_ACTION_BUTTON_CLASS}
                                 disabled={!onDefine}>
                                 <BookOpen className="w-4 h-4 mr-2" /> Define
                             </button>
@@ -646,4 +646,4 @@ export function HighlightColorPicker({
     return createPortal(popupContent, document.body);
 }
 
-export default HighlightColorPicker;
+export default HighlightPopover;

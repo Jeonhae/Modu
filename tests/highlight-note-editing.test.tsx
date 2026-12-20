@@ -2,7 +2,7 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HighlightColorPicker } from "../src/features/reader/components/highlights/HighlightColorPicker";
+import { HighlightPopover } from "../src/features/reader/components/highlights/HighlightPopover";
 import { NoteEditor } from "../src/features/reader/components/highlights/NoteEditor";
 
 describe("highlight note editing", () => {
@@ -34,7 +34,7 @@ describe("highlight note editing", () => {
 
             act(() => {
                 root?.render(
-                    <HighlightColorPicker
+                    <HighlightPopover
                         isOpen={true}
                         position={{ x: 100, y: 100 }}
                         currentColor="yellow"

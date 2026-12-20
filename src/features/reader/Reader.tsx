@@ -51,7 +51,7 @@ import { ReaderNavbar } from "./components/progress/ReaderNavbar";
 import { ReaderViewport } from "./components/ReaderViewport";
 import { resolvePdfDisplayTitle } from "./engines/pdf-display-title";
 import { isMissingPdfBookError } from "./engines/pdf/pdf-load-failure";
-import { HighlightColorPicker } from "./components/highlights/HighlightColorPicker";
+import { HighlightPopover } from "./components/highlights/HighlightPopover";
 import { NoteEditor } from "./components/highlights/NoteEditor";
 const PDFReader = lazy(() => import("./components/PDFReader"));
 import { useReaderFullscreen, useToolbarHeight } from "./hooks";
@@ -2525,7 +2525,7 @@ const BookReaderPage = memo(function BookReaderPage() {
                 <PdfSelectionBubble selection={pdfSelection} onDefine={handlePdfDefine} onCopy={handlePdfCopy} />
             )}
             {isPdfFormat && colorPickerMode === "dictionary" && (
-                <HighlightColorPicker
+                <HighlightPopover
                     isOpen={showColorPicker}
                     position={colorPickerPosition}
                     onSelectColor={() => {}}
@@ -2539,7 +2539,7 @@ const BookReaderPage = memo(function BookReaderPage() {
 
             {!isPdfFormat && (
                 <>
-                    <HighlightColorPicker
+                    <HighlightPopover
                         isOpen={showColorPicker}
                         position={colorPickerPosition}
                         currentColor={activeAnnotation?.color}
