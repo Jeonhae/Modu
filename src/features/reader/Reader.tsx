@@ -63,7 +63,7 @@ import {
     type InkShortcutAction,
     type ReaderAnnotationTool,
 } from "./hooks/useReaderAnnotationController";
-import { PdfSelectionBubble } from "./components/PdfSelectionBubble";
+import { SelectionBubble } from "./components/SelectionBubble";
 import type { PDFJsEngineRef } from "./engines/pdfjs-engine";
 import type { ReaderViewportHandle } from "./components/ReaderViewport";
 import { ReaderAnnotationPanel } from "./components/ReaderAnnotationPanel";
@@ -2522,7 +2522,7 @@ const BookReaderPage = memo(function BookReaderPage() {
             />
 
             {isPdfFormat && pdfSelection && !showColorPicker && (
-                <PdfSelectionBubble selection={pdfSelection} onDefine={handlePdfDefine} onCopy={handlePdfCopy} />
+                <SelectionBubble selection={pdfSelection} onDefine={handlePdfDefine} onCopy={handlePdfCopy} />
             )}
             {isPdfFormat && colorPickerMode === "dictionary" && (
                 <HighlightPopover

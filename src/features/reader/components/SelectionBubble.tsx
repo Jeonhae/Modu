@@ -2,18 +2,17 @@ import { BookOpen, Copy } from "lucide-react";
 import type { PdfTextSelection } from "../hooks/usePdfTextSelection";
 import { HIGHLIGHT_POPOVER_ACTION_BUTTON_CLASS } from "./highlights/HighlightPopover";
 
-interface PdfSelectionBubbleProps {
+interface SelectionBubbleProps {
     selection: PdfTextSelection;
     onDefine: () => void;
     onCopy: () => void;
 }
 
 /**
- * Actions for text selected in a PDF: Copy and Define side by side, with the
- * EPUB selection popup's border and buttons. PDF highlights use the
- * annotation tools.
+ * Copy and Define actions for a text selection, shared by PDF and reflowable
+ * text. Highlights use the annotation tools and HighlightPopover.
  */
-export function PdfSelectionBubble({ selection, onDefine, onCopy }: PdfSelectionBubbleProps) {
+export function SelectionBubble({ selection, onDefine, onCopy }: SelectionBubbleProps) {
     const { x, y, height } = selection.position;
     const above = y > 140;
     return (
