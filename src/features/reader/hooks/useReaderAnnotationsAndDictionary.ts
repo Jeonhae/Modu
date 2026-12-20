@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
 import { toast } from "sonner";
 import { vocabularyTermFromLookup, type DictionaryLookupResult } from "../../../core/services/DictionaryService";
 import type { Annotation, DocLocation, HighlightColor, VocabularyTerm } from "../../../core/types";
@@ -22,6 +22,7 @@ export interface UseReaderAnnotationsAndDictionaryParams {
     isPdfFormat: boolean;
     pdfAnnotationMode: "none" | "highlight" | "pen" | "text" | "erase";
     activeTool: ReaderAnnotationTool;
+    highlightColor?: HighlightColor;
     getCurrentChapterInfo: () => { chapterTitle?: string; chapterIndex?: number };
     addAnnotation: (annotation: Annotation) => void;
     removeAnnotation: (id: string) => void;
@@ -52,6 +53,7 @@ export function useReaderAnnotationsAndDictionary({
     isPdfFormat,
     pdfAnnotationMode,
     activeTool,
+    highlightColor,
     getCurrentChapterInfo,
     addAnnotation,
     removeAnnotation,
@@ -80,6 +82,8 @@ export function useReaderAnnotationsAndDictionary({
     const [dictionaryLookupError, setDictionaryLookupError] = useState<string | null>(null);
     const [dictionaryLookupLoading, setDictionaryLookupLoading] = useState(false);
     const [dictionaryLookupSaved, setDictionaryLookupSaved] = useState(false);
+    const lastHighlightCreationRef = useRef<{ key: string; inFlight: boolean; at: number } | null>(null);
+    const activeHighlightColor = highlightColor ?? "yellow";
 
     useEffect(() => {
         if (typeof window === "undefined") return;
@@ -115,33 +119,6 @@ export function useReaderAnnotationsAndDictionary({
         setDictionaryLookupSaved(false);
         setShowColorPicker(true);
     }, []);
-
-    const handleTextSelected = useCallback((selection: ReaderTextSelection) => {
-        const cfi = selection.cfi;
-        const text = selection.text.trim();
-        debug("[Reader] Text selected:", { cfi: cfi.substring(0, 50), text: text.substring(0, 50) });
-        if (!cfi || !text) return;
-
-        const freshAnnotations = activeDocId ? getBookAnnotations(activeDocId) : [];
-        const existingAnnotation = findAnnotationForSelection(freshAnnotations, cfi, text);
-        if (existingAnnotation) {
-            openHighlightPopover(existingAnnotation, selection.position);
-            return;
-        }
-
-        setEditingHighlightId(null);
-        setActiveAnnotation(null);
-        setSelectedCfi(cfi);
-        setSelectedText(text);
-        setColorPickerPosition(selection.position);
-        setColorPickerMode("actions");
-        setDictionaryLookupTerm("");
-        setDictionaryLookupResult(null);
-        setDictionaryLookupError(null);
-        setDictionaryLookupLoading(false);
-        setDictionaryLookupSaved(false);
-        setShowColorPicker(true);
-    }, [activeDocId, debug, getBookAnnotations, openHighlightPopover]);
 
     const handleHighlightActivated = useCallback((selection: ReaderTextSelection) => {
         if (activeTool === "pen" || activeTool === "eraser") return;
@@ -260,11 +237,15 @@ export function useReaderAnnotationsAndDictionary({
      * notes; the others are removed (with sync tombstones). Null when there is
      * nothing to merge with.
      */
-    const mergeSelectionIntoHighlights = useCallback(async (color: HighlightColor, noteContent?: string): Promise<Annotation | null> => {
-        if (!activeDocId || !selectedCfi) return null;
-        const targets = findMergeTargets(getBookAnnotations(activeDocId), selectedCfi);
+    const mergeSelectionIntoHighlights = useCallback(async (
+        selection: Pick<ReaderTextSelection, "cfi" | "text">,
+        color: HighlightColor,
+        noteContent?: string,
+    ): Promise<Annotation | null> => {
+        if (!activeDocId || !selection.cfi) return null;
+        const targets = findMergeTargets(getBookAnnotations(activeDocId), selection.cfi);
         if (targets.length === 0) return null;
-        const locationUri = unionCfis([selectedCfi, ...targets.map(t => t.location)]);
+        const locationUri = unionCfis([selection.cfi, ...targets.map(t => t.location)]);
         if (!locationUri) return null;
 
         const ordered = [...targets].sort((a, b) => +new Date(a.createdAt) - +new Date(b.createdAt));
@@ -273,9 +254,10 @@ export function useReaderAnnotationsAndDictionary({
 
         const resolvedText = await readerRef.current?.resolveCfiText?.(locationUri);
         const text = resolvedText
-            || [selectedText, ...targets.map(t => t.selectedText ?? "")].reduce((longest, t) => t.length > longest.length ? t : longest, "");
+            || [selection.text, ...targets.map(t => t.selectedText ?? "")]
+                .reduce((longest, current) => current.length > longest.length ? current : longest, "");
         const notes = [...new Set([...targets.map(t => t.noteContent), noteContent]
-            .filter((n): n is string => Boolean(n?.trim())))];
+            .filter((note): note is string => Boolean(note?.trim())))];
         const mergedNote = notes.length > 0 ? notes.join("\n\n") : undefined;
 
         const updated: Annotation = {
@@ -310,7 +292,127 @@ export function useReaderAnnotationsAndDictionary({
             return null;
         }
         return updated;
-    }, [activeDocId, selectedCfi, selectedText, getBookAnnotations, readerRef, removeAnnotation, setAnnotations, updateAnnotation]);
+    }, [activeDocId, getBookAnnotations, readerRef, removeAnnotation, setAnnotations, updateAnnotation]);
+
+    const createHighlightForSelection = useCallback(async (
+        selection: Pick<ReaderTextSelection, "cfi" | "text">,
+        color: HighlightColor,
+        noteContent?: string,
+    ): Promise<Annotation | null> => {
+        if (!activeDocId) return null;
+
+        try {
+            const merged = await mergeSelectionIntoHighlights(selection, color, noteContent);
+            if (merged) return merged;
+
+            const annotation = await readerRef.current?.addHighlight?.(selection.cfi, selection.text, color);
+            if (!annotation) return null;
+            const chapterInfo = getCurrentChapterInfo();
+            const annotationWithBookId: Annotation = {
+                ...annotation,
+                bookId: activeDocId,
+                referenceId: annotation.referenceId || activeDocId,
+                chapterTitle: annotation.chapterTitle || chapterInfo.chapterTitle,
+                chapterIndex: annotation.chapterIndex ?? chapterInfo.chapterIndex,
+            };
+            addAnnotation(annotationWithBookId);
+            setAnnotations(prev => [...prev, annotationWithBookId]);
+            lastCreatedHighlightRef.current = {
+                annotationId: annotationWithBookId.id,
+                text: selection.text,
+                cfi: selection.cfi,
+                sectionIndex: extractSectionIndex(selection.cfi) ?? -1,
+                timestamp: Date.now(),
+            };
+            return annotationWithBookId;
+        } catch {
+            return null;
+        }
+    }, [
+        activeDocId,
+        addAnnotation,
+        getCurrentChapterInfo,
+        lastCreatedHighlightRef,
+        mergeSelectionIntoHighlights,
+        readerRef,
+        setAnnotations,
+    ]);
+
+    const handleTextSelected = useCallback((selection: ReaderTextSelection): void | Promise<void> => {
+        const cfi = selection.cfi;
+        const text = selection.text.trim();
+        debug("[Reader] Text selected:", { cfi: cfi.substring(0, 50), text: text.substring(0, 50) });
+        if (!cfi || !text) return;
+
+        if (activeTool === "highlight") {
+            if (!activeDocId) return;
+            const now = Date.now();
+            const key = `${activeDocId}::${cfi}::${text}`;
+            const last = lastHighlightCreationRef.current;
+            if (last && last.key === key && (last.inFlight || now - last.at < 500)) return;
+
+            const freshAnnotations = getBookAnnotations(activeDocId);
+            const existingAnnotation = findAnnotationForSelection(freshAnnotations, cfi, text);
+            if (existingAnnotation) {
+                openHighlightPopover(existingAnnotation, selection.position);
+                readerRef.current?.clearSelection?.();
+                return;
+            }
+
+            lastHighlightCreationRef.current = { key, inFlight: true, at: now };
+            return (async () => {
+                const created = await createHighlightForSelection(
+                    { cfi, text },
+                    activeHighlightColor,
+                );
+                if (created) {
+                    if (!lastHighlightCreationRef.current || lastHighlightCreationRef.current.key === key) {
+                        lastHighlightCreationRef.current = { key, inFlight: false, at: Date.now() };
+                    }
+                } else if (lastHighlightCreationRef.current?.key === key) {
+                    lastHighlightCreationRef.current = null;
+                }
+                setShowColorPicker(false);
+                setColorPickerMode("actions");
+                setEditingHighlightId(null);
+                setActiveAnnotation(null);
+                setSelectedText("");
+                setSelectedCfi("");
+                readerRef.current?.clearSelection?.();
+            })();
+        }
+
+        if (activeTool === "pen" || activeTool === "eraser") return;
+
+        const freshAnnotations = activeDocId ? getBookAnnotations(activeDocId) : [];
+        const existingAnnotation = findAnnotationForSelection(freshAnnotations, cfi, text);
+        if (existingAnnotation) {
+            openHighlightPopover(existingAnnotation, selection.position);
+            return;
+        }
+
+        setEditingHighlightId(null);
+        setActiveAnnotation(null);
+        setSelectedCfi(cfi);
+        setSelectedText(text);
+        setColorPickerPosition(selection.position);
+        setColorPickerMode("actions");
+        setDictionaryLookupTerm("");
+        setDictionaryLookupResult(null);
+        setDictionaryLookupError(null);
+        setDictionaryLookupLoading(false);
+        setDictionaryLookupSaved(false);
+        setShowColorPicker(true);
+    }, [
+        activeDocId,
+        activeHighlightColor,
+        activeTool,
+        createHighlightForSelection,
+        debug,
+        getBookAnnotations,
+        openHighlightPopover,
+        readerRef,
+    ]);
 
     const handleColorSelect = useCallback(async (color: HighlightColor) => {
         if (!selectedCfi || !activeDocId) return;
@@ -349,38 +451,7 @@ export function useReaderAnnotationsAndDictionary({
             return;
         }
 
-        const merged = await mergeSelectionIntoHighlights(color);
-
-        if (merged) {
-            debug("[Reader] Merged selection into highlight:", merged.id);
-        } else {
-            try {
-                const annotation = await readerRef.current?.addHighlight?.(selectedCfi, selectedText, color);
-                if (annotation) {
-                    const chapterInfo = getCurrentChapterInfo();
-                    const annotationWithBookId: Annotation = {
-                        ...annotation,
-                        bookId: activeDocId,
-                        referenceId: annotation.referenceId || activeDocId,
-                        chapterTitle: annotation.chapterTitle || chapterInfo.chapterTitle,
-                        chapterIndex: annotation.chapterIndex ?? chapterInfo.chapterIndex,
-                    };
-
-                    addAnnotation(annotationWithBookId);
-                    setAnnotations(prev => [...prev, annotationWithBookId]);
-                    debug("[Reader] Created new highlight:", annotationWithBookId.id);
-
-                    lastCreatedHighlightRef.current = {
-                        annotationId: annotationWithBookId.id,
-                        text: selectedText,
-                        cfi: selectedCfi,
-                        sectionIndex: extractSectionIndex(selectedCfi) ?? -1,
-                        timestamp: Date.now(),
-                    };
-                }
-            } catch {
-            }
-        }
+        await createHighlightForSelection({ cfi: selectedCfi, text: selectedText }, color);
 
         setShowColorPicker(false);
         setColorPickerMode("actions");
@@ -390,7 +461,7 @@ export function useReaderAnnotationsAndDictionary({
         setSelectedCfi("");
 
         readerRef.current?.clearSelection?.();
-    }, [selectedCfi, selectedText, activeDocId, addAnnotation, annotationsById, debug, editingHighlightId, getBookAnnotations, getCurrentChapterInfo, lastCreatedHighlightRef, mergeSelectionIntoHighlights, readerRef, setAnnotations, updateAnnotation]);
+    }, [selectedCfi, selectedText, activeDocId, annotationsById, debug, editingHighlightId, getBookAnnotations, createHighlightForSelection, readerRef, setAnnotations, updateAnnotation]);
 
     const handleAddNote = useCallback(() => {
         if (!selectedCfi || !activeDocId) return;
@@ -424,7 +495,7 @@ export function useReaderAnnotationsAndDictionary({
         }
 
         if (!existingHighlight && noteContent) {
-            const merged = await mergeSelectionIntoHighlights(pendingHighlightColor ?? "yellow", noteContent);
+            const merged = await mergeSelectionIntoHighlights({ cfi: selectedCfi, text: selectedText }, pendingHighlightColor ?? "yellow", noteContent);
             if (merged) {
                 setShowNoteEditor(false);
                 setEditingHighlightId(null);

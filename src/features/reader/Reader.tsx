@@ -1524,6 +1524,7 @@ const BookReaderPage = memo(function BookReaderPage() {
         isPdfFormat,
         pdfAnnotationMode,
         activeTool: annotationController.activeTool,
+        highlightColor,
         getCurrentChapterInfo,
         addAnnotation,
         removeAnnotation,
