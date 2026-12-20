@@ -1,5 +1,9 @@
 import type { FootnoteData } from "./foliate-engine";
 import { normalizeViewScale } from "../lib/reader-view-scale";
+import {
+    createReaderTextSelection,
+    type ReaderTextSelection,
+} from "../lib/selection-payload";
 
 export interface FoliateSelectionHost {
     getView: () => any;
@@ -9,6 +13,7 @@ export interface FoliateSelectionHost {
     pendingTimeouts: Set<number>;
     setSelectionNavLockUntil: (until: number) => void;
     getLastAnnotationActivatedAt: () => number;
+    onSelectionCleared?: () => void;
     onViewportTap?: () => void;
     shouldForceViewportTap?: () => boolean;
     onFootnote?: (data: FootnoteData) => void;
@@ -98,7 +103,7 @@ export class FoliateSelectionController {
     }
 
     setupIframeSelectionListener(
-        callback: (cfi: string, text: string, rangeOrEvent: Range | MouseEvent) => void,
+        callback: (selection: ReaderTextSelection) => void,
     ): void {
         const view = this.host.getView();
         if (!view?.renderer) return;
@@ -130,24 +135,51 @@ export class FoliateSelectionController {
                                 const cfi = this.host.getCFIFromRange(sectionIndex, range);
 
                                 if (cfi) {
+                                    const scale = normalizeViewScale(this.host.getViewScale?.() ?? 1);
+                                    let payload: ReaderTextSelection | null = null;
                                     try {
-                                        callback(cfi, text, range.cloneRange());
-                                    } catch {
-                                        const scale = normalizeViewScale(this.host.getViewScale?.() ?? 1);
-                                        const localX = clientX || (rect?.left + rect?.width / 2) || 0;
-                                        const localY = clientY || rect?.top || 0;
-                                        const syntheticEvent = new MouseEvent("mouseup", {
-                                            clientX: frameRect ? frameRect.left + localX * scale : localX,
-                                            clientY: frameRect ? frameRect.top + localY * scale : localY,
-                                            bubbles: true,
+                                        const cloned = typeof range.cloneRange === "function" ? range.cloneRange() : range;
+                                        payload = createReaderTextSelection({
+                                            cfi,
+                                            text,
+                                            anchor: cloned,
+                                            viewScale: scale,
                                         });
-                                        callback(cfi, text, syntheticEvent);
+                                    } catch {
+                                        payload = null;
+                                    }
+                                    if (!payload) {
+                                        try {
+                                            const localX = clientX || (rect?.left + rect?.width / 2) || 0;
+                                            const localY = clientY || rect?.top || 0;
+                                            const syntheticEvent = new MouseEvent("mouseup", {
+                                                clientX: frameRect ? frameRect.left + localX * scale : localX,
+                                                clientY: frameRect ? frameRect.top + localY * scale : localY,
+                                                bubbles: true,
+                                            });
+                                            payload = createReaderTextSelection({
+                                                cfi,
+                                                text,
+                                                anchor: syntheticEvent,
+                                                viewScale: scale,
+                                            });
+                                        } catch {
+                                            payload = null;
+                                        }
+                                    }
+                                    if (payload) {
+                                        try {
+                                            callback(payload);
+                                        } catch {
+                                        }
                                     }
                                 }
                             } catch {
                             }
                         }
                     }
+                } else if (event.data?.type === "foliate-selection-cleared") {
+                    this.host.onSelectionCleared?.();
                 } else if (event.data?.type === "foliate-tap") {
                     const hasSelection = Boolean(event.data?.hasSelection);
                     if (hasSelection && !this.shouldForceViewportTap()) {
@@ -195,7 +227,7 @@ export class FoliateSelectionController {
     private attachSelectionListenersToIframe(
         iframe: HTMLIFrameElement,
         index: number,
-        callback: (cfi: string, text: string, rangeOrEvent: Range | MouseEvent) => void,
+        callback: (selection: ReaderTextSelection) => void,
     ): void {
         try {
             const doc = iframe.contentDocument;
@@ -275,12 +307,19 @@ export class FoliateSelectionController {
                     try {
                         const selection = doc.getSelection();
                         if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
-                            lastSelectionKey = "";
+                            if (lastSelectionKey) {
+                                lastSelectionKey = "";
+                                this.host.onSelectionCleared?.();
+                            }
                             return;
                         }
 
                         const text = selection.toString().trim();
                         if (!text) {
+                            if (lastSelectionKey) {
+                                lastSelectionKey = "";
+                                this.host.onSelectionCleared?.();
+                            }
                             return;
                         }
 
@@ -294,27 +333,50 @@ export class FoliateSelectionController {
                         if (selectionKey === lastSelectionKey) {
                             return;
                         }
+
+                        const scale = normalizeViewScale(this.host.getViewScale?.() ?? 1);
+                        let payload: ReaderTextSelection | null = null;
+                        try {
+                            payload = createReaderTextSelection({
+                                cfi,
+                                text,
+                                anchor: typeof range.cloneRange === "function" ? range.cloneRange() : range,
+                                viewScale: scale,
+                            });
+                        } catch {
+                            payload = null;
+                        }
+                        if (!payload) {
+                            try {
+                                const rect = range.getBoundingClientRect();
+                                const point = getEventPoint(event) ?? {
+                                    x: rect.left + rect.width / 2,
+                                    y: rect.top,
+                                };
+                                const iframeRect = iframe.getBoundingClientRect();
+                                const syntheticEvent = new MouseEvent("mouseup", {
+                                    clientX: iframeRect.left + point.x * scale,
+                                    clientY: iframeRect.top + point.y * scale,
+                                    bubbles: true,
+                                });
+                                payload = createReaderTextSelection({
+                                    cfi,
+                                    text,
+                                    anchor: syntheticEvent,
+                                    viewScale: scale,
+                                });
+                            } catch {
+                                payload = null;
+                            }
+                        }
+                        if (!payload) return;
+
                         lastSelectionKey = selectionKey;
-
                         lastSelectionCapturedAt = Date.now();
-
                         this.host.setSelectionNavLockUntil(Date.now() + 2000);
                         try {
-                            callback(cfi, text, range.cloneRange());
+                            callback(payload);
                         } catch {
-                            const rect = range.getBoundingClientRect();
-                            const point = getEventPoint(event) ?? {
-                                x: rect.left + rect.width / 2,
-                                y: rect.top,
-                            };
-                            const scale = normalizeViewScale(this.host.getViewScale?.() ?? 1);
-                            const iframeRect = iframe.getBoundingClientRect();
-                            const syntheticEvent = new MouseEvent("mouseup", {
-                                clientX: iframeRect.left + point.x * scale,
-                                clientY: iframeRect.top + point.y * scale,
-                                bubbles: true,
-                            });
-                            callback(cfi, text, syntheticEvent);
                         }
                     } catch {
                     }
@@ -526,12 +588,29 @@ export class FoliateSelectionController {
                 function postSelection(clientX, clientY) {
                     var selection = document.getSelection();
                     if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+                        if (lastSelection) {
+                            window.parent.postMessage({
+                                type: 'foliate-selection-cleared',
+                                sectionIndex: ${index},
+                            }, '*');
+                        }
                         lastSelection = '';
                         return false;
                     }
 
                     var text = selection.toString().trim();
-                    if (!text || text === lastSelection) {
+                    if (!text) {
+                        if (lastSelection) {
+                            window.parent.postMessage({
+                                type: 'foliate-selection-cleared',
+                                sectionIndex: ${index},
+                            }, '*');
+                        }
+                        lastSelection = '';
+                        return false;
+                    }
+
+                    if (text === lastSelection) {
                         return false;
                     }
 

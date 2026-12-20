@@ -92,6 +92,31 @@ describe("selection payload", () => {
         expect(createReaderTextSelection({ cfi: "", text: "hello", anchor: undefined })).toBeNull();
     });
 
+    it("allows empty text only when activating an annotation by id", () => {
+        const activation = createReaderTextSelection({
+            cfi: "epubcfi(/6/2!/4/2)",
+            text: "   ",
+            annotationId: "a1",
+            viewport: { width: 800, height: 600 },
+        });
+        expect(activation).toMatchObject({
+            cfi: "epubcfi(/6/2!/4/2)",
+            text: "",
+            annotationId: "a1",
+        });
+        expect(createReaderTextSelection({
+            cfi: "epubcfi(/6/2!/4/2)",
+            text: "",
+            annotationId: undefined,
+            viewport: { width: 800, height: 600 },
+        })).toBeNull();
+        expect(createReaderTextSelection({
+            cfi: "",
+            text: "",
+            annotationId: "a1",
+        })).toBeNull();
+    });
+
     it("falls back to the viewport center without an anchor", () => {
         const payload = createReaderTextSelection({
             cfi: "cfi",

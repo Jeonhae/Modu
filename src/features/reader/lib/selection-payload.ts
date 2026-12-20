@@ -99,7 +99,7 @@ export function createReaderTextSelection(
     input: CreateReaderTextSelectionInput,
 ): ReaderTextSelection | null {
     const text = input.text.trim();
-    if (!input.cfi || !text) return null;
+    if (!input.cfi || (!text && !input.annotationId)) return null;
 
     const viewScale = normalizeViewScale(input.viewScale);
     const viewport = viewportOf(input.viewport);

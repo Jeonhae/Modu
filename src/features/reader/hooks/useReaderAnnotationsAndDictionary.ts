@@ -4,9 +4,10 @@ import { vocabularyTermFromLookup, type DictionaryLookupResult } from "../../../
 import type { Annotation, DocLocation, HighlightColor, VocabularyTerm } from "../../../core/types";
 import { isTextAnnotation } from "../../../core/lib/ink-annotation";
 import type { ReaderViewportHandle } from "../components/ReaderViewport";
-import { findAnnotationForSelection, findMergeTargets, pickVisibleAnchorRect, unionCfis } from "../foliate/selection-anchor";
+import { findAnnotationForSelection, findMergeTargets, unionCfis } from "../foliate/selection-anchor";
 import { resolveEditableTextAnnotation } from "../lib/annotation-index";
-import { baseRectToVisualRect } from "../lib/reader-view-geometry";
+import type { ReaderTextSelection, SelectionPosition } from "../lib/selection-payload";
+import type { ReaderAnnotationTool } from "./useReaderAnnotationController";
 import { usePdfTextSelection } from "./index";
 import { extractSectionIndex } from "../lib/reader-page-helpers";
 
@@ -20,6 +21,7 @@ export interface UseReaderAnnotationsAndDictionaryParams {
     location: DocLocation | null;
     isPdfFormat: boolean;
     pdfAnnotationMode: "none" | "highlight" | "pen" | "text" | "erase";
+    activeTool: ReaderAnnotationTool;
     getCurrentChapterInfo: () => { chapterTitle?: string; chapterIndex?: number };
     addAnnotation: (annotation: Annotation) => void;
     removeAnnotation: (id: string) => void;
@@ -49,6 +51,7 @@ export function useReaderAnnotationsAndDictionary({
     location,
     isPdfFormat,
     pdfAnnotationMode,
+    activeTool,
     getCurrentChapterInfo,
     addAnnotation,
     removeAnnotation,
@@ -98,114 +101,59 @@ export function useReaderAnnotationsAndDictionary({
         return () => window.removeEventListener("modu-reader-stage-transform", closeTransient);
     }, []);
 
-    const handleTextSelected = useCallback((cfi: string, text: string, rangeOrEvent?: Range | MouseEvent) => {
+    const openHighlightPopover = useCallback((annotation: Annotation, position: SelectionPosition) => {
+        setActiveAnnotation(annotation);
+        setEditingHighlightId(annotation.id);
+        setSelectedCfi(annotation.location);
+        setSelectedText(annotation.selectedText || "");
+        setColorPickerPosition(position);
+        setColorPickerMode("actions");
+        setDictionaryLookupTerm("");
+        setDictionaryLookupResult(null);
+        setDictionaryLookupError(null);
+        setDictionaryLookupLoading(false);
+        setDictionaryLookupSaved(false);
+        setShowColorPicker(true);
+    }, []);
+
+    const handleTextSelected = useCallback((selection: ReaderTextSelection) => {
+        const cfi = selection.cfi;
+        const text = selection.text.trim();
         debug("[Reader] Text selected:", { cfi: cfi.substring(0, 50), text: text.substring(0, 50) });
+        if (!cfi || !text) return;
 
         const freshAnnotations = activeDocId ? getBookAnnotations(activeDocId) : [];
-        debug("[Reader] Fresh annotations from store:", freshAnnotations.length);
-        debug(
-            "[Reader] Available highlight/note annotations:",
-            freshAnnotations
-                .filter(isTextAnnotation)
-                .map(a => ({ id: a.id.substring(0, 8), loc: a.location?.substring(0, 40), text: a.selectedText?.substring(0, 30) })),
-        );
-
-        if (!cfi) {
-            debug("[Reader] Empty CFI, ignoring");
+        const existingAnnotation = findAnnotationForSelection(freshAnnotations, cfi, text);
+        if (existingAnnotation) {
+            openHighlightPopover(existingAnnotation, selection.position);
             return;
         }
 
-        const resolvePickerPosition = (anchor?: Range | MouseEvent) => {
-            const viewScale = readerRef.current?.getViewScale?.() ?? 1;
-            if (anchor && "getBoundingClientRect" in anchor) {
-                const rangeDocument = anchor.startContainer?.ownerDocument;
-                const frameElement = rangeDocument?.defaultView?.frameElement;
-                const frameRect = frameElement && typeof frameElement.getBoundingClientRect === "function"
-                    ? frameElement.getBoundingClientRect()
-                    : null;
-                const origin = { left: frameRect?.left ?? 0, top: frameRect?.top ?? 0 };
+        setEditingHighlightId(null);
+        setActiveAnnotation(null);
+        setSelectedCfi(cfi);
+        setSelectedText(text);
+        setColorPickerPosition(selection.position);
+        setColorPickerMode("actions");
+        setDictionaryLookupTerm("");
+        setDictionaryLookupResult(null);
+        setDictionaryLookupError(null);
+        setDictionaryLookupLoading(false);
+        setDictionaryLookupSaved(false);
+        setShowColorPicker(true);
+    }, [activeDocId, debug, getBookAnnotations, openHighlightPopover]);
 
-                // Rects of a selection that runs onto the next page lie outside the
-                // viewport; anchor to one the reader can see.
-                const rects = Array.from(anchor.getClientRects()).map((r) =>
-                    baseRectToVisualRect(r, origin, viewScale));
-                const fallback = baseRectToVisualRect(
-                    anchor.getBoundingClientRect(),
-                    origin,
-                    viewScale,
-                );
-                const targetRect = pickVisibleAnchorRect(
-                    rects.length > 0 ? rects : [fallback],
-                    { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight },
-                );
-                if (targetRect) {
-                    return {
-                        x: targetRect.left + targetRect.width / 2,
-                        y: targetRect.top,
-                        height: Math.max(targetRect.height, 24),
-                    };
-                }
-            }
-
-            if (anchor && "clientX" in anchor) {
-                return {
-                    x: anchor.clientX,
-                    y: anchor.clientY,
-                };
-            }
-
-            return {
-                x: window.innerWidth / 2,
-                y: window.innerHeight / 3,
-            };
-        };
-
-        const existingAnnotation = findAnnotationForSelection(freshAnnotations, cfi, text);
-
-        if (existingAnnotation) {
-            debug("[Reader] ✓ Found existing annotation:", existingAnnotation.id, existingAnnotation.type, "- setting editingHighlightId");
-            setActiveAnnotation(existingAnnotation);
-            setEditingHighlightId(existingAnnotation.id);
-            debug("[Reader] editingHighlightId set to:", existingAnnotation.id);
-            setSelectedCfi(existingAnnotation.location);
-            setSelectedText(existingAnnotation.selectedText || text || "");
-
-            const pickerPosition = resolvePickerPosition(rangeOrEvent);
-            debug("[Reader] Positioning color picker:", pickerPosition);
-            setColorPickerPosition(pickerPosition);
-
-            setColorPickerMode("actions");
-            setDictionaryLookupTerm("");
-            setDictionaryLookupResult(null);
-            setDictionaryLookupError(null);
-            setDictionaryLookupLoading(false);
-            setDictionaryLookupSaved(false);
-            setShowColorPicker(true);
-        } else {
-            debug("[Reader] ✗ No existing annotation found - treating as new selection");
-            if (!text.trim()) {
-                debug("[Reader] Empty text selection, ignoring");
-                return;
-            }
-
-            setEditingHighlightId(null);
-            setActiveAnnotation(null);
-            setSelectedCfi(cfi);
-            setSelectedText(text);
-
-            const pickerPosition = resolvePickerPosition(rangeOrEvent);
-            debug("[Reader] Positioning color picker:", pickerPosition);
-            setColorPickerPosition(pickerPosition);
-
-            setColorPickerMode("actions");
-            setDictionaryLookupTerm("");
-            setDictionaryLookupResult(null);
-            setDictionaryLookupError(null);
-            setDictionaryLookupLoading(false);
-            setDictionaryLookupSaved(false);
-            setShowColorPicker(true);
-        }
-    }, [activeDocId, debug, getBookAnnotations]);
+    const handleHighlightActivated = useCallback((selection: ReaderTextSelection) => {
+        if (activeTool === "pen" || activeTool === "eraser") return;
+        if (!activeDocId) return;
+        const freshAnnotations = getBookAnnotations(activeDocId);
+        const existing = (selection.annotationId
+            ? freshAnnotations.find((annotation) => annotation.id === selection.annotationId)
+            : undefined)
+            ?? findAnnotationForSelection(freshAnnotations, selection.cfi, selection.text);
+        if (!existing || !isTextAnnotation(existing)) return;
+        openHighlightPopover(existing, selection.position);
+    }, [activeDocId, activeTool, getBookAnnotations, openHighlightPopover]);
 
     const handleLookupWord = useCallback(async (word: string) => {
         const term = word.trim();
@@ -672,6 +620,7 @@ export function useReaderAnnotationsAndDictionary({
         setDictionaryLookupLoading,
         setDictionaryLookupSaved,
         handleTextSelected,
+        handleHighlightActivated,
         handleDefineSelection,
         pdfSelection,
         handlePdfDefine,

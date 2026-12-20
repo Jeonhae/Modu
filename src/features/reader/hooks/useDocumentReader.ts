@@ -16,13 +16,16 @@ import type {
     TocItem,
 } from "../../../core/types";
 import type { InkShortcutAction } from "../lib/ink-keyboard";
+import type { ReaderTextSelection } from "../lib/selection-payload";
 
 export interface UseDocumentReaderOptions {
     onLocationChange?: (location: DocLocation) => void;
     onReady?: (metadata: DocMetadata, toc: TocItem[]) => void;
     onLocationsGenerated?: () => void;
     onError?: (error: Error) => void;
-    onTextSelected?: (cfi: string, text: string, rangeOrEvent: Range | MouseEvent) => void;
+    onTextSelected?: (selection: ReaderTextSelection) => void;
+    onTextSelectionCleared?: () => void;
+    onHighlightActivated?: (selection: ReaderTextSelection) => void;
     onLocationsSaved?: (locations: string) => void;
     onViewportTap?: () => void;
     shouldForceViewportTap?: () => boolean;
@@ -183,7 +186,9 @@ export function useDocumentReader(options: UseDocumentReaderOptions = {}): UseDo
                 setInitState(prev => ({ ...prev, isLoading: false }));
                 callbacksRef.current.onError?.(err);
             },
-            onTextSelected: callbacksRef.current.onTextSelected,
+            onTextSelected: (selection) => callbacksRef.current.onTextSelected?.(selection),
+            onTextSelectionCleared: () => callbacksRef.current.onTextSelectionCleared?.(),
+            onHighlightActivated: (selection) => callbacksRef.current.onHighlightActivated?.(selection),
             onViewportTap: () => {
                 callbacksRef.current.onViewportTap?.();
             },

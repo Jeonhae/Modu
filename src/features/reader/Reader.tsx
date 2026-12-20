@@ -1500,6 +1500,7 @@ const BookReaderPage = memo(function BookReaderPage() {
         setDictionaryLookupLoading,
         setDictionaryLookupSaved,
         handleTextSelected,
+        handleHighlightActivated,
         handleDefineSelection,
         pdfSelection,
         handlePdfDefine,
@@ -1522,6 +1523,7 @@ const BookReaderPage = memo(function BookReaderPage() {
         location,
         isPdfFormat,
         pdfAnnotationMode,
+        activeTool: annotationController.activeTool,
         getCurrentChapterInfo,
         addAnnotation,
         removeAnnotation,
@@ -2304,6 +2306,7 @@ const BookReaderPage = memo(function BookReaderPage() {
                         onLocationChange={handleLocationChange}
                         onLocationsSaved={handleLocationsSaved}
                         onTextSelected={handleTextSelected}
+                        onHighlightActivated={handleHighlightActivated}
                         onViewportTap={handleViewportTap}
                         shouldForceViewportTap={shouldForceViewportTap}
                         onZoomGestureChange={handleZoomGestureChange}

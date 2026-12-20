@@ -69,6 +69,10 @@ import {
     SELECTION_OVERLAY_CLASS,
 } from './foliate-styles';
 import { FoliateSelectionController } from './foliate-selection';
+import {
+    createReaderTextSelection,
+    type ReaderTextSelection,
+} from '../lib/selection-payload';
 
 const READER_SEARCH_EXACT_LIMIT = 120;
 const MIN_READER_ZOOM_LEVEL = 0.2;
@@ -171,7 +175,9 @@ export interface FoliateEngineOptions {
     onLocationChange?: (location: DocLocation) => void;
     onReady?: (metadata: DocMetadata, toc: TocItem[]) => void;
     onError?: (error: Error) => void;
-    onTextSelected?: (cfi: string, text: string, rangeOrEvent: Range | MouseEvent) => void;
+    onTextSelected?: (selection: ReaderTextSelection) => void;
+    onTextSelectionCleared?: () => void;
+    onHighlightActivated?: (selection: ReaderTextSelection) => void;
     onViewportTap?: () => void;
     shouldForceViewportTap?: () => boolean;
     onFootnote?: (data: FootnoteData) => void;
@@ -271,6 +277,7 @@ export class FoliateEngine {
             pendingTimeouts: this.pendingTimeouts,
             setSelectionNavLockUntil: (until) => { this.selectionNavLockUntil = until; },
             getLastAnnotationActivatedAt: () => this._lastAnnotationActivatedAt,
+            onSelectionCleared: () => this.options.onTextSelectionCleared?.(),
             onViewportTap: () => this.options.onViewportTap?.(),
             shouldForceViewportTap: () => this.options.shouldForceViewportTap?.() ?? false,
             onFootnote: (data) => this.options.onFootnote?.(data),
@@ -1043,45 +1050,54 @@ export class FoliateEngine {
                     .find(a => a.location && value.startsWith(a.location));
             }
             
-            if (annotation) {
-                
-                if (this.options.onTextSelected) {
-                    // Mark this activation so the viewport-tap handler does not
-                    // immediately close the annotation/action popover that the
-                    // selection callback is about to open.
-                    this._lastAnnotationActivatedAt = Date.now();
-                    if (range && typeof range.cloneRange === 'function') {
-                        this.options.onTextSelected(annotation.location, annotation.selectedText || '', range.cloneRange());
-                    } else {
-                        const rect = range?.getBoundingClientRect?.();
-                        const rangeDoc = range?.startContainer?.ownerDocument;
-                        const frameElement = rangeDoc?.defaultView?.frameElement;
-                        const frameRect = frameElement && typeof frameElement.getBoundingClientRect === 'function'
-                            ? frameElement.getBoundingClientRect()
-                            : null;
-                        const visualRect = rect
-                            ? baseRectToVisualRect(
-                                {
-                                    left: rect.left,
-                                    top: rect.top,
-                                    width: rect.width,
-                                    height: rect.height,
-                                },
-                                { left: frameRect?.left ?? 0, top: frameRect?.top ?? 0 },
-                                this.getViewScale(),
-                            )
-                            : null;
-                        const syntheticEvent = new MouseEvent('click', {
-                            clientX: visualRect
-                                ? visualRect.left + visualRect.width / 2
-                                : window.innerWidth / 2,
-                            clientY: visualRect ? visualRect.top : window.innerHeight / 2,
-                            bubbles: true
-                        });
-                        this.options.onTextSelected(annotation.location, annotation.selectedText || '', syntheticEvent);
-                    }
-                }
-            } else {
+            if (!annotation || !this.options.onHighlightActivated) {
+                return;
+            }
+
+            const points = range && typeof range.getBoundingClientRect === 'function'
+                ? range
+                : (range && typeof range.cloneRange === 'function' ? range.cloneRange() : undefined);
+            let selection = points
+                ? createReaderTextSelection({
+                    cfi: annotation.location,
+                    text: annotation.selectedText || '',
+                    anchor: points,
+                    annotationId: annotation.id,
+                    viewScale: this.getViewScale(),
+                })
+                : null;
+
+            if (!selection) {
+                const rect = range?.getBoundingClientRect?.();
+                const rangeDoc = range?.startContainer?.ownerDocument;
+                const frameElement = rangeDoc?.defaultView?.frameElement;
+                const frameRect = frameElement && typeof frameElement.getBoundingClientRect === 'function'
+                    ? frameElement.getBoundingClientRect()
+                    : null;
+                const visualRect = rect
+                    ? baseRectToVisualRect(
+                        { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+                        { left: frameRect?.left ?? 0, top: frameRect?.top ?? 0 },
+                        this.getViewScale(),
+                    )
+                    : null;
+                const syntheticEvent = new MouseEvent('click', {
+                    clientX: visualRect ? visualRect.left + visualRect.width / 2 : window.innerWidth / 2,
+                    clientY: visualRect ? visualRect.top : window.innerHeight / 2,
+                    bubbles: true,
+                });
+                selection = createReaderTextSelection({
+                    cfi: annotation.location,
+                    text: annotation.selectedText || '',
+                    anchor: syntheticEvent,
+                    annotationId: annotation.id,
+                    viewScale: this.getViewScale(),
+                });
+            }
+
+            if (selection) {
+                this._lastAnnotationActivatedAt = Date.now();
+                this.options.onHighlightActivated(selection);
             }
         });
     }
@@ -2709,7 +2725,7 @@ export class FoliateEngine {
         return this.selectionController.getSelectionFromDocument();
     }
 
-    setupIframeSelectionListener(callback: (cfi: string, text: string, rangeOrEvent: Range | MouseEvent) => void): void {
+    setupIframeSelectionListener(callback: (selection: ReaderTextSelection) => void): void {
         this.selectionController.setupIframeSelectionListener(callback);
     }
 

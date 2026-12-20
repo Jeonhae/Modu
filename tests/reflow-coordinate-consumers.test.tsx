@@ -9,6 +9,7 @@ import {
     type UseReaderAnnotationsAndDictionaryParams,
 } from "../src/features/reader/hooks/useReaderAnnotationsAndDictionary";
 import type { Annotation } from "../src/core/types";
+import type { ReaderTextSelection } from "../src/features/reader/lib/selection-payload";
 import "../src/features/reader/foliate-js-runtime/view.js";
 
 let roots: Root[] = [];
@@ -55,7 +56,11 @@ describe("zoomed selection coordinate consumers", () => {
             document.implementation.createHTMLDocument("section"),
             frameWithRect(new DOMRect(100, 50, 400, 600)),
         );
-        const range = { cloneRange: () => ({ clone: true }) };
+        const range = {
+            cloneRange: () => {
+                throw new Error("force synthetic event");
+            },
+        };
         Object.defineProperty(doc, "getSelection", {
             configurable: true,
             value: () => ({
@@ -76,11 +81,7 @@ describe("zoomed selection coordinate consumers", () => {
             setSelectionNavLockUntil: () => {},
             getLastAnnotationActivatedAt: () => 0,
         });
-        const callback = vi.fn()
-            .mockImplementationOnce(() => {
-                throw new Error("force synthetic event");
-            })
-            .mockImplementation(() => {});
+        const callback = vi.fn();
         controller.setupIframeSelectionListener(callback);
         window.dispatchEvent(new MessageEvent("message", {
             source: window,
@@ -94,10 +95,9 @@ describe("zoomed selection coordinate consumers", () => {
             },
         }));
 
-        expect(callback).toHaveBeenCalledTimes(2);
-        const event = callback.mock.calls[1][2] as MouseEvent;
-        expect(event.clientX).toBe(130);
-        expect(event.clientY).toBe(95);
+        expect(callback).toHaveBeenCalledTimes(1);
+        const payload = callback.mock.calls[0][0] as ReaderTextSelection;
+        expect(payload.position).toEqual({ x: 130, y: 95 });
         controller.destroy();
     });
 
@@ -115,7 +115,9 @@ describe("zoomed selection coordinate consumers", () => {
         };
         Object.defineProperty(doc, "defaultView", { configurable: true, value: win });
         const range = {
-            cloneRange: () => ({ clone: true }),
+            cloneRange: () => {
+                throw new Error("force synthetic event");
+            },
             getBoundingClientRect: () => new DOMRect(30, 40, 10, 5),
         };
         Object.defineProperty(doc, "getSelection", {
@@ -141,19 +143,200 @@ describe("zoomed selection coordinate consumers", () => {
             setSelectionNavLockUntil: () => {},
             getLastAnnotationActivatedAt: () => 0,
         });
-        const callback = vi.fn()
-            .mockImplementationOnce(() => {
-                throw new Error("force synthetic event");
-            })
-            .mockImplementation(() => {});
+        const callback = vi.fn();
         (controller as any).attachSelectionListenersToIframe(iframe, 0, callback);
         winListeners.mouseup[0]({ clientX: 10, clientY: 20 });
         await new Promise((resolve) => setTimeout(resolve, 40));
 
-        expect(callback).toHaveBeenCalledTimes(2);
-        const event = callback.mock.calls[1][2] as MouseEvent;
-        expect(event.clientX).toBe(120);
-        expect(event.clientY).toBe(90);
+        expect(callback).toHaveBeenCalledTimes(1);
+        const payload = callback.mock.calls[0][0] as ReaderTextSelection;
+        expect(payload.position).toEqual({ x: 120, y: 90 });
+        controller.destroy();
+        for (const id of (controller as any).host.pendingTimeouts) {
+            window.clearTimeout(id);
+        }
+    });
+
+    it("does not commit dedup state when a selection capture fails to build a payload", async () => {
+        const doc = documentWithFrame(
+            document.implementation.createHTMLDocument("frame"),
+            frameWithRect(new DOMRect(0, 0, 0, 0)),
+        );
+        const winListeners: Record<string, Array<(event: any) => void>> = {};
+        const win: any = {
+            addEventListener: (type: string, handler: (event: any) => void) => {
+                (winListeners[type] ??= []).push(handler);
+            },
+            matchMedia: () => ({ matches: false }),
+        };
+        Object.defineProperty(doc, "defaultView", { configurable: true, value: win });
+        let failCoordinates = true;
+        const range: any = {
+            startContainer: { ownerDocument: doc },
+            cloneRange: () => {
+                if (failCoordinates) throw new Error("clone failed");
+                return range;
+            },
+            getClientRects: () => [new DOMRect(10, 20, 30, 10)],
+            getBoundingClientRect: () => {
+                if (failCoordinates) throw new Error("rect failed");
+                return new DOMRect(10, 20, 30, 10);
+            },
+        };
+        Object.defineProperty(doc, "getSelection", {
+            configurable: true,
+            value: () => ({
+                isCollapsed: false,
+                rangeCount: 1,
+                toString: () => "hello",
+                getRangeAt: () => range,
+            }),
+        });
+        const iframe = {
+            contentDocument: doc,
+            contentWindow: win,
+            getBoundingClientRect: () => new DOMRect(100, 50, 600, 900),
+        } as unknown as HTMLIFrameElement;
+        const controller = new FoliateSelectionController({
+            getView: () => ({ renderer: { getContents: () => [{ index: 0, doc }] } }),
+            getBook: () => ({}),
+            getViewScale: () => 2,
+            getCFIFromRange: () => "epubcfi(/6/2!/4/2)",
+            pendingTimeouts: new Set(),
+            setSelectionNavLockUntil: () => {},
+            getLastAnnotationActivatedAt: () => 0,
+        });
+        const callback = vi.fn();
+        (controller as any).attachSelectionListenersToIframe(iframe, 0, callback);
+        winListeners.mouseup[0]({ clientX: 10, clientY: 20 });
+        await new Promise((resolve) => setTimeout(resolve, 40));
+
+        expect(callback).not.toHaveBeenCalled();
+
+        failCoordinates = false;
+        winListeners.mouseup[0]({ clientX: 10, clientY: 20 });
+        await new Promise((resolve) => setTimeout(resolve, 40));
+
+        expect(callback).toHaveBeenCalledTimes(1);
+        const payload = callback.mock.calls[0][0] as ReaderTextSelection;
+        expect(payload).toMatchObject({
+            cfi: "epubcfi(/6/2!/4/2)",
+            text: "hello",
+            position: { x: 50, y: 40, height: 24 },
+        });
+        controller.destroy();
+        for (const id of (controller as any).host.pendingTimeouts) {
+            window.clearTimeout(id);
+        }
+    });
+
+    it("emits a selection once when the consumer callback throws", () => {
+        const doc = documentWithFrame(
+            document.implementation.createHTMLDocument("section"),
+            frameWithRect(new DOMRect(100, 50, 400, 600)),
+        );
+        let range: any;
+        range = {
+            startContainer: { ownerDocument: doc },
+            cloneRange: () => range,
+            getClientRects: () => [new DOMRect(10, 20, 30, 10)],
+            getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+        };
+        Object.defineProperty(doc, "getSelection", {
+            configurable: true,
+            value: () => ({
+                isCollapsed: false,
+                toString: () => "hello",
+                getRangeAt: () => range,
+            }),
+        });
+        const view = {
+            renderer: { getContents: () => [{ index: 0, doc, overlayer: null }] },
+        };
+        const controller = new FoliateSelectionController({
+            getView: () => view,
+            getBook: () => ({}),
+            getViewScale: () => 2,
+            getCFIFromRange: () => "epubcfi(/6/2!/4/2)",
+            pendingTimeouts: new Set(),
+            setSelectionNavLockUntil: () => {},
+            getLastAnnotationActivatedAt: () => 0,
+        });
+        const callback = vi.fn(() => {
+            throw new Error("consumer failed");
+        });
+        controller.setupIframeSelectionListener(callback);
+        window.dispatchEvent(new MessageEvent("message", {
+            source: window,
+            data: {
+                type: "foliate-selection",
+                sectionIndex: 0,
+                text: "hello",
+                clientX: 20,
+                clientY: 30,
+                rect: { left: 10, top: 15, width: 40, height: 18 },
+            },
+        }));
+
+        expect(callback).toHaveBeenCalledTimes(1);
+        const payload = callback.mock.calls[0][0] as ReaderTextSelection;
+        expect(payload.position).toEqual({ x: 150, y: 90, height: 24 });
+        controller.destroy();
+    });
+
+    it("does not retry the capture path when the consumer callback throws", async () => {
+        const doc = documentWithFrame(
+            document.implementation.createHTMLDocument("frame"),
+            frameWithRect(new DOMRect(0, 0, 0, 0)),
+        );
+        const winListeners: Record<string, Array<(event: any) => void>> = {};
+        const win: any = {
+            addEventListener: (type: string, handler: (event: any) => void) => {
+                (winListeners[type] ??= []).push(handler);
+            },
+            matchMedia: () => ({ matches: false }),
+        };
+        Object.defineProperty(doc, "defaultView", { configurable: true, value: win });
+        let range: any;
+        range = {
+            startContainer: { ownerDocument: doc },
+            cloneRange: () => range,
+            getClientRects: () => [new DOMRect(10, 20, 30, 10)],
+            getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+        };
+        Object.defineProperty(doc, "getSelection", {
+            configurable: true,
+            value: () => ({
+                isCollapsed: false,
+                rangeCount: 1,
+                toString: () => "hello",
+                getRangeAt: () => range,
+            }),
+        });
+        const iframe = {
+            contentDocument: doc,
+            contentWindow: win,
+            getBoundingClientRect: () => new DOMRect(100, 50, 600, 900),
+        } as unknown as HTMLIFrameElement;
+        const controller = new FoliateSelectionController({
+            getView: () => ({ renderer: { getContents: () => [{ index: 0, doc }] } }),
+            getBook: () => ({}),
+            getViewScale: () => 2,
+            getCFIFromRange: () => "epubcfi(/6/2!/4/2)",
+            pendingTimeouts: new Set(),
+            setSelectionNavLockUntil: () => {},
+            getLastAnnotationActivatedAt: () => 0,
+        });
+        const callback = vi.fn(() => {
+            throw new Error("consumer failed");
+        });
+        (controller as any).attachSelectionListenersToIframe(iframe, 0, callback);
+        winListeners.mouseup[0]({ clientX: 10, clientY: 20 });
+        await new Promise((resolve) => setTimeout(resolve, 40));
+
+        expect(callback).toHaveBeenCalledTimes(1);
+        const payload = callback.mock.calls[0][0] as ReaderTextSelection;
+        expect(payload.position).toEqual({ x: 50, y: 40, height: 24 });
         controller.destroy();
         for (const id of (controller as any).host.pendingTimeouts) {
             window.clearTimeout(id);
@@ -162,9 +345,10 @@ describe("zoomed selection coordinate consumers", () => {
 });
 
 describe("zoomed annotation and footnote coordinate consumers", () => {
-    it("scales engine show-annotation synthetic click coordinates", () => {
+    it("scales engine show-annotation coordinates and emits a highlight activation intent", () => {
         const onTextSelected = vi.fn();
-        const engine = new FoliateEngine({ onTextSelected });
+        const onHighlightActivated = vi.fn();
+        const engine = new FoliateEngine({ onTextSelected, onHighlightActivated });
         const view = new EventTarget() as any;
         const doc = documentWithFrame(
             document.implementation.createHTMLDocument("section"),
@@ -198,10 +382,61 @@ describe("zoomed annotation and footnote coordinate consumers", () => {
             },
         }));
 
-        expect(onTextSelected).toHaveBeenCalledTimes(1);
-        const event = onTextSelected.mock.calls[0][2] as MouseEvent;
-        expect(event.clientX).toBe(137.5);
-        expect(event.clientY).toBe(80);
+        expect(onTextSelected).not.toHaveBeenCalled();
+        expect(onHighlightActivated).toHaveBeenCalledTimes(1);
+        const activation = onHighlightActivated.mock.calls[0][0] as ReaderTextSelection;
+        expect(activation).toMatchObject({
+            annotationId: "a1",
+            cfi: "epubcfi(/6/2!/4/2)",
+            text: "hello",
+            position: { x: 137.5, y: 80, height: 24 },
+        });
+        engine.destroy();
+    });
+
+    it("activates an existing highlight without selectedText", () => {
+        const onHighlightActivated = vi.fn();
+        const engine = new FoliateEngine({ onHighlightActivated });
+        const view = new EventTarget() as any;
+        const doc = documentWithFrame(
+            document.implementation.createHTMLDocument("section"),
+            frameWithRect(new DOMRect(100, 50, 400, 600)),
+        );
+        const annotation: Annotation = {
+            id: "a2",
+            bookId: "book",
+            type: "highlight",
+            location: "epubcfi(/6/2!/4/4)",
+            color: "yellow",
+            createdAt: new Date(),
+        };
+        Object.assign(engine as any, {
+            view,
+            book: {},
+            zoom_level: 1.5,
+            isFixedLayoutFormat: false,
+        });
+        (engine as any).annotations.set(annotation.id, annotation);
+        (engine as any).setupEventListeners();
+
+        view.dispatchEvent(new CustomEvent("show-annotation", {
+            detail: {
+                value: annotation.location,
+                range: {
+                    startContainer: { ownerDocument: doc },
+                    getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+                },
+            },
+        }));
+
+        expect(onHighlightActivated).toHaveBeenCalledTimes(1);
+        const activation = onHighlightActivated.mock.calls[0][0] as ReaderTextSelection;
+        expect(activation).toMatchObject({
+            annotationId: "a2",
+            cfi: "epubcfi(/6/2!/4/4)",
+            text: "",
+            position: { x: 137.5, y: 80, height: 24 },
+        });
         engine.destroy();
     });
 
@@ -287,6 +522,7 @@ describe("transient annotation overlay dismissal", () => {
             location: null,
             isPdfFormat: false,
             pdfAnnotationMode: "none",
+            activeTool: "none",
             getCurrentChapterInfo: () => ({}),
             addAnnotation: vi.fn(),
             removeAnnotation: vi.fn(),
@@ -304,20 +540,16 @@ describe("transient annotation overlay dismissal", () => {
             return null;
         }
         const root = mount(<Harness />);
-        const doc = documentWithFrame(
-            document.implementation.createHTMLDocument("frame"),
-            frameWithRect(new DOMRect(100, 50, 400, 600)),
-        );
-        const localRect = new DOMRect(10, 20, 30, 10);
-        const range = {
-            startContainer: { ownerDocument: doc },
-            getClientRects: () => [localRect],
-            getBoundingClientRect: () => localRect,
-        } as unknown as Range;
-
-        act(() => latest!.handleTextSelected("epubcfi(/6/2!/4/2)", "hello", range));
+        const payload: ReaderTextSelection = {
+            cfi: "epubcfi(/6/2!/4/2)",
+            text: "hello",
+            position: { x: 150, y: 90, height: 24 },
+            frameOrigin: { left: 100, top: 50 },
+            viewScale: 2,
+        };
+        act(() => latest!.handleTextSelected(payload));
         expect(latest!.showColorPicker).toBe(true);
-        expect(latest!.colorPickerPosition).toEqual({ x: 150, y: 90, height: 24 });
+        expect(latest!.colorPickerPosition).toEqual(payload.position);
 
         act(() => {
             latest!.setShowNoteEditor(true);

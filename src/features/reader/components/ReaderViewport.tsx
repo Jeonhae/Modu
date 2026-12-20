@@ -11,6 +11,7 @@ import type { ReaderAnnotationTool } from "../hooks/useReaderAnnotationControlle
 import { isInkShortcutEditableTarget, type InkShortcutAction } from "../lib/ink-keyboard";
 import { shouldPanWithKeyboard } from "../lib/reflow-gesture-rules";
 import { resolveKeyboardPanStep } from "../lib/reader-view-scale";
+import type { ReaderTextSelection } from "../lib/selection-payload";
 
 const FORMAT_EXTENSION_MAP: Record<BookFormat, string> = {
     epub: 'epub',
@@ -66,7 +67,9 @@ interface ReaderViewportProps {
     onReady?: (metadata: DocMetadata, toc: TocItem[]) => void;
     onLocationChange?: (location: DocLocation) => void;
     onError?: (error: Error) => void;
-    onTextSelected?: (cfi: string, text: string, rangeOrEvent?: Range | MouseEvent) => void;
+    onTextSelected?: (selection: ReaderTextSelection) => void;
+    onTextSelectionCleared?: () => void;
+    onHighlightActivated?: (selection: ReaderTextSelection) => void;
     onLocationsSaved?: (locations: string) => void;
     onViewportTap?: () => void;
     shouldForceViewportTap?: () => boolean;
@@ -102,6 +105,8 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
     onLocationChange,
     onError,
     onTextSelected,
+    onTextSelectionCleared,
+    onHighlightActivated,
     onLocationsSaved,
     onViewportTap,
     shouldForceViewportTap,
@@ -189,9 +194,9 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
             onLocationChange?.(loc);
         },
         onError,
-        onTextSelected: onTextSelected ? (cfi, text, rangeOrEvent) => {
-            onTextSelected(cfi, text, rangeOrEvent);
-        } : undefined,
+        onTextSelected,
+        onTextSelectionCleared,
+        onHighlightActivated,
         onLocationsSaved,
         onViewportTap,
         shouldForceViewportTap,
