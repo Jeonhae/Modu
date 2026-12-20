@@ -200,6 +200,13 @@ export class FoliateSelectionController {
                             }
                         }
                     }
+                } else if (event.data?.type === "foliate-selection-interaction-start") {
+                    if (isValidSectionIndex(event.data.sectionIndex)) {
+                        this.postMessageSelectionKeys.delete(event.data.sectionIndex);
+                    }
+                    this.host.onSelectionInteractionStart?.();
+                } else if (event.data?.type === "foliate-selection-drag-confirmed") {
+                    this.host.onSelectionDragConfirmed?.();
                 } else if (event.data?.type === "foliate-selection-cleared") {
                     if (isValidSectionIndex(event.data.sectionIndex)) {
                         this.postMessageSelectionKeys.delete(event.data.sectionIndex);
@@ -1004,17 +1011,165 @@ export class FoliateSelectionController {
         script.textContent = `
             (function() {
                 let lastSelection = '';
-                let pointerDownX = 0;
-                let pointerDownY = 0;
-                let pointerDownAt = 0;
-                let pointerMoved = false;
-                const SELECTION_CAPTURE_DELAY = 24;
-                const TAP_MAX_DISTANCE = 12;
-                const TAP_MAX_DURATION = 350;
+                let lastSelectionKey = '';
+                let lastSelectionCapturedAt = 0;
+                let lastTapNotifiedAt = 0;
+                let captureTimer = null;
+                let keyboardTimer = null;
+                let pointer = null;
+                let touchInputContext = false;
+                let touchSequenceActive = false;
+                let touchMoved = false;
+                let touchSelectionStarted = false;
+                let touchDragInteractionStarted = false;
+                let pendingLongPress = false;
+                let touchInteractionPendingStart = false;
+                let lastTouchStartX = 0;
+                let lastTouchStartY = 0;
+                let lastTouchEndedAt = 0;
+                let lastTouchSelectionEndedAt = 0;
+                let lastNonTouchDownAt = 0;
+                let touchStartAt = 0;
+                let touchStartSelectionKey = '';
+                let cancelledGesture = false;
+                let keyboardInteractionActive = false;
+                let lastKeyboardAt = 0;
+                const heldKeys = new Set();
+                const longPressTimers = new Set();
+                const CAPTURE_DELAY = 12;
+                const TOUCH_SETTLE_DELAY = 260;
+                const KEYBOARD_SETTLE_DELAY = 180;
+                const TAP_MAX_DISTANCE = 10;
+                const TAP_MAX_DURATION = 400;
+                const COMPAT_WINDOW = 1000;
+                const TAP_DEDUP_MS = 150;
+                const MOVEMENT_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
+                const SCROLL_KEYS = new Set([' ', 'PageUp', 'PageDown']);
+
+                function selectionData() {
+                    var sel = document.getSelection();
+                    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
+                    var text = sel.toString().trim();
+                    if (!text) return null;
+                    return { sel: sel, text: text, range: sel.getRangeAt(0) };
+                }
+
+                function selectionKeyOf(data) {
+                    if (!data) return '';
+                    var range = data.range;
+                    return data.text
+                        + '|' + (range && range.startContainer ? 'c' : '')
+                        + '|' + (range && typeof range.startOffset === 'number' ? range.startOffset : 0)
+                        + '|' + (range && typeof range.endOffset === 'number' ? range.endOffset : 0);
+                }
+
+                function currentSelectionKey() {
+                    return selectionKeyOf(selectionData());
+                }
+
+                function isEditableEventTarget(target) {
+                    var element = target;
+                    return Boolean(element && (
+                        element.tagName === 'INPUT'
+                        || element.tagName === 'TEXTAREA'
+                        || element.isContentEditable
+                    ));
+                }
+
+                function isExtensionKeyHeld() {
+                    return heldKeys.has('Shift')
+                        || Array.from(heldKeys).some(function(k) { return MOVEMENT_KEYS.has(k); });
+                }
+
+                function hasRecentTouchEnd() {
+                    return lastTouchEndedAt > 0
+                        && lastNonTouchDownAt < lastTouchEndedAt
+                        && Date.now() - lastTouchEndedAt <= COMPAT_WINDOW;
+                }
+
+                function hasRecentTouchSelectionEnd() {
+                    return lastTouchSelectionEndedAt > 0
+                        && lastNonTouchDownAt < lastTouchSelectionEndedAt
+                        && Date.now() - lastTouchSelectionEndedAt <= COMPAT_WINDOW;
+                }
+
+                function isCompatibilityMouse(e) {
+                    return hasRecentTouchEnd() && !(e && e.pointerType);
+                }
+
+                function clearCapture() {
+                    if (captureTimer !== null) {
+                        clearTimeout(captureTimer);
+                        captureTimer = null;
+                    }
+                }
+
+                function clearKeyboard() {
+                    if (keyboardTimer !== null) {
+                        clearTimeout(keyboardTimer);
+                        keyboardTimer = null;
+                    }
+                }
+
+                function clearLongPressTimers() {
+                    longPressTimers.forEach(function(timerId) {
+                        clearTimeout(timerId);
+                    });
+                    longPressTimers.clear();
+                }
+
+                function clearGestureState() {
+                    clearCapture();
+                    clearKeyboard();
+                    clearLongPressTimers();
+                    pointer = null;
+                    touchInputContext = false;
+                    touchSequenceActive = false;
+                    touchMoved = false;
+                    touchSelectionStarted = false;
+                    touchDragInteractionStarted = false;
+                    pendingLongPress = false;
+                    touchInteractionPendingStart = false;
+                    touchStartSelectionKey = '';
+                    lastTouchSelectionEndedAt = 0;
+                    heldKeys.clear();
+                    keyboardInteractionActive = false;
+                    lastKeyboardAt = 0;
+                }
+
+                function emitStart() {
+                    window.parent.postMessage({
+                        type: 'foliate-selection-interaction-start',
+                        sectionIndex: ${index},
+                    }, '*');
+                }
+
+                function emitDragConfirmed() {
+                    window.parent.postMessage({
+                        type: 'foliate-selection-drag-confirmed',
+                        sectionIndex: ${index},
+                    }, '*');
+                }
+
+                function startInteraction() {
+                    clearCapture();
+                    clearKeyboard();
+                    clearLongPressTimers();
+                    lastSelectionKey = '';
+                    touchInteractionPendingStart = false;
+                    emitStart();
+                }
+
+                function startTouchInteraction() {
+                    touchSelectionStarted = true;
+                    touchDragInteractionStarted = false;
+                    touchInteractionPendingStart = false;
+                    startInteraction();
+                }
 
                 function postSelection(clientX, clientY) {
-                    var selection = document.getSelection();
-                    if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+                    var data = selectionData();
+                    if (!data) {
                         if (lastSelection) {
                             window.parent.postMessage({
                                 type: 'foliate-selection-cleared',
@@ -1022,143 +1177,463 @@ export class FoliateSelectionController {
                             }, '*');
                         }
                         lastSelection = '';
+                        lastSelectionKey = '';
+                        touchInteractionPendingStart = false;
                         return false;
                     }
-
-                    var text = selection.toString().trim();
-                    if (!text) {
-                        if (lastSelection) {
-                            window.parent.postMessage({
-                                type: 'foliate-selection-cleared',
-                                sectionIndex: ${index},
-                            }, '*');
-                        }
-                        lastSelection = '';
-                        return false;
+                    var rect = data.range.getBoundingClientRect();
+                    if (touchInteractionPendingStart) {
+                        touchInteractionPendingStart = false;
+                        emitStart();
                     }
-
-                    if (text === lastSelection) {
-                        return false;
-                    }
-
-                    lastSelection = text;
-                    var range = selection.getRangeAt(0);
-                    var rect = range.getBoundingClientRect();
+                    lastSelection = data.text;
+                    lastSelectionKey = selectionKeyOf(data);
+                    lastSelectionCapturedAt = Date.now();
                     window.parent.postMessage({
                         type: 'foliate-selection',
                         sectionIndex: ${index},
-                        text: text,
+                        text: data.text,
                         clientX: Number.isFinite(clientX) ? clientX : rect.left + rect.width / 2,
                         clientY: Number.isFinite(clientY) ? clientY : rect.top,
                         rect: {
                             left: rect.left,
                             top: rect.top,
                             width: rect.width,
-                            height: rect.height
-                        }
+                            height: rect.height,
+                        },
                     }, '*');
+                    if (touchInputContext) {
+                        touchSelectionStarted = false;
+                        touchDragInteractionStarted = false;
+                    }
                     return true;
                 }
 
-                document.addEventListener('pointerdown', function(e) {
-                    if (!e.isPrimary || e.button !== 0) {
-                        return;
-                    }
-                    pointerDownX = e.clientX;
-                    pointerDownY = e.clientY;
-                    pointerDownAt = Date.now();
-                    pointerMoved = false;
-                });
-
-                document.addEventListener('pointermove', function(e) {
-                    if (pointerDownAt === 0) {
-                        return;
-                    }
-                    var distance = Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY);
-                    if (distance > TAP_MAX_DISTANCE) {
-                        pointerMoved = true;
-                    }
-                });
-
-                function handleCancel(e) {
-                    pointerDownAt = 0;
-                    pointerMoved = false;
-                    var touch = e && e.changedTouches && e.changedTouches.length > 0
-                        ? e.changedTouches[0]
-                        : null;
-                    var clientX = touch ? touch.clientX : (e && typeof e.clientX === 'number' ? e.clientX : undefined);
-                    var clientY = touch ? touch.clientY : (e && typeof e.clientY === 'number' ? e.clientY : undefined);
-                    setTimeout(function() {
-                        postSelection(clientX, clientY);
-                    }, 30);
-                    setTimeout(function() {
-                        postSelection();
-                    }, 80);
+                function scheduleCapture(delay, x, y) {
+                    clearCapture();
+                    captureTimer = setTimeout(function() {
+                        captureTimer = null;
+                        if (cancelledGesture || pointer || touchMoved || touchSequenceActive) return;
+                        postSelection(x, y);
+                    }, delay);
                 }
 
-                document.addEventListener('pointercancel', handleCancel, true);
-                document.addEventListener('touchcancel', handleCancel, { passive: true });
+                function scheduleTouchSettle(x, y) {
+                    scheduleCapture(TOUCH_SETTLE_DELAY, x, y);
+                }
+
+                function scheduleKeyboard() {
+                    clearKeyboard();
+                    keyboardTimer = setTimeout(function() {
+                        keyboardTimer = null;
+                        if (cancelledGesture || pointer || touchMoved || touchSequenceActive) return;
+                        if (isExtensionKeyHeld()) return;
+                        scheduleCapture(0);
+                    }, KEYBOARD_SETTLE_DELAY);
+                }
+
+                function probeLongPress(x, y) {
+                    if (touchMoved || cancelledGesture) return;
+                    clearLongPressTimers();
+                    pendingLongPress = true;
+                    var check = function() {
+                        if (!pendingLongPress || touchMoved) return;
+                        var key = currentSelectionKey();
+                        if (!key || key === touchStartSelectionKey) return;
+                        pendingLongPress = false;
+                        cancelledGesture = false;
+                        touchInputContext = true;
+                        if (!touchSelectionStarted) {
+                            startTouchInteraction();
+                        }
+                        scheduleTouchSettle(x, y);
+                    };
+                    var firstTimer = setTimeout(function() {
+                        longPressTimers.delete(firstTimer);
+                        check();
+                    }, 30);
+                    longPressTimers.add(firstTimer);
+                    var secondTimer = setTimeout(function() {
+                        longPressTimers.delete(secondTimer);
+                        if (!pendingLongPress || touchMoved) return;
+                        check();
+                        if (pendingLongPress) pendingLongPress = false;
+                    }, 80);
+                    longPressTimers.add(secondTimer);
+                }
+
+                function finishMovedTouchCancellation() {
+                    touchSequenceActive = false;
+                    touchMoved = false;
+                    touchInputContext = false;
+                    touchSelectionStarted = false;
+                    touchDragInteractionStarted = false;
+                    pendingLongPress = false;
+                    touchInteractionPendingStart = false;
+                    clearCapture();
+                    clearKeyboard();
+                    clearLongPressTimers();
+                    touchStartSelectionKey = currentSelectionKey();
+                    lastTouchSelectionEndedAt = lastTouchEndedAt;
+                }
+
+                function onTouchStart(e) {
+                    var t = (e.changedTouches && e.changedTouches[0])
+                        || (e.touches && e.touches[0])
+                        || null;
+                    touchStartAt = Date.now();
+                    touchStartSelectionKey = currentSelectionKey();
+                    lastTouchSelectionEndedAt = 0;
+                    cancelledGesture = false;
+                    clearCapture();
+                    clearKeyboard();
+                    clearLongPressTimers();
+                    heldKeys.clear();
+                    keyboardInteractionActive = false;
+                    lastKeyboardAt = 0;
+                    touchSequenceActive = true;
+                    touchMoved = false;
+                    touchInputContext = false;
+                    touchSelectionStarted = false;
+                    touchDragInteractionStarted = false;
+                    pendingLongPress = false;
+                    touchInteractionPendingStart = false;
+                    lastNonTouchDownAt = 0;
+                    if (t) {
+                        lastTouchStartX = t.clientX;
+                        lastTouchStartY = t.clientY;
+                    }
+                }
+
+                function onTouchMove(e) {
+                    var t = (e.changedTouches && e.changedTouches[0])
+                        || (e.touches && e.touches[0])
+                        || null;
+                    if (!t) return;
+                    if (Math.hypot(t.clientX - lastTouchStartX, t.clientY - lastTouchStartY) > TAP_MAX_DISTANCE) {
+                        touchMoved = true;
+                        pendingLongPress = false;
+                        touchInputContext = false;
+                        touchSelectionStarted = false;
+                        touchDragInteractionStarted = false;
+                        touchInteractionPendingStart = false;
+                        clearCapture();
+                        clearKeyboard();
+                        clearLongPressTimers();
+                    }
+                }
+
+                function handleKeyDown(e) {
+                    if (isEditableEventTarget(e.target)) return;
+                    touchInputContext = false;
+                    lastTouchEndedAt = 0;
+                    lastTouchSelectionEndedAt = 0;
+                    if (e.key === 'Escape') {
+                        clearCapture();
+                        clearKeyboard();
+                        clearLongPressTimers();
+                        keyboardInteractionActive = false;
+                        heldKeys.clear();
+                        cancelledGesture = true;
+                        lastKeyboardAt = 0;
+                        return;
+                    }
+                    lastKeyboardAt = Date.now();
+                    heldKeys.add(e.key);
+                    var isSelectionKey = e.key === 'Shift'
+                        || MOVEMENT_KEYS.has(e.key)
+                        || (e.ctrlKey && e.key.toLowerCase() === 'a');
+                    if (isSelectionKey) {
+                        cancelledGesture = false;
+                        touchMoved = false;
+                        clearCapture();
+                        if (!keyboardInteractionActive) {
+                            keyboardInteractionActive = true;
+                            startInteraction();
+                        }
+                    }
+                    if (isExtensionKeyHeld()) {
+                        clearKeyboard();
+                    }
+                }
+
+                function handleKeyUp(e) {
+                    if (cancelledGesture) return;
+                    if (e.key === 'Escape') return;
+                    if (isEditableEventTarget(e.target)) return;
+                    touchInputContext = false;
+                    heldKeys.delete(e.key);
+                    if (isExtensionKeyHeld()) return;
+                    var isPureScrollKey = SCROLL_KEYS.has(e.key);
+                    var current = selectionData();
+                    if (keyboardInteractionActive || (!isPureScrollKey && current)) {
+                        scheduleKeyboard();
+                    }
+                }
+
+                function cancelForInterruption() {
+                    clearGestureState();
+                    cancelledGesture = true;
+                }
 
                 document.addEventListener('contextmenu', function(e) {
                     e.preventDefault();
                     e.stopPropagation();
                 }, true);
 
-                document.addEventListener('pointerup', function(e) {
-                    const elapsed = Date.now() - pointerDownAt;
-                    const distance = Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY);
-                    const isTap =
-                        pointerDownAt > 0
-                        && !pointerMoved
-                        && elapsed <= TAP_MAX_DURATION
-                        && distance <= TAP_MAX_DISTANCE;
-                    pointerDownAt = 0;
-                    pointerMoved = false;
+                document.addEventListener('dblclick', function(e) {
+                    e.preventDefault();
+                }, true);
 
-                    if (isTap) {
-                        var sel = document.getSelection();
-                        var hasSel = Boolean(
-                            sel
-                            && !sel.isCollapsed
-                            && sel.toString().trim().length > 0,
-                        );
-                        if (!hasSel) {
-                            window.parent.postMessage({
-                                type: 'foliate-tap',
-                                sectionIndex: ${index},
-                                hasSelection: false,
-                            }, '*');
-                            return;
+                document.addEventListener('pointerdown', function(e) {
+                    if (!e.isPrimary || e.button !== 0) return;
+                    if (e.pointerType === 'touch') {
+                        cancelledGesture = false;
+                        touchMoved = false;
+                        lastTouchSelectionEndedAt = 0;
+                        clearCapture();
+                        clearKeyboard();
+                        clearLongPressTimers();
+                        heldKeys.clear();
+                        keyboardInteractionActive = false;
+                        lastKeyboardAt = 0;
+                        return;
+                    }
+                    cancelledGesture = false;
+                    clearCapture();
+                    clearKeyboard();
+                    clearLongPressTimers();
+                    heldKeys.clear();
+                    keyboardInteractionActive = false;
+                    lastKeyboardAt = 0;
+                    lastTouchEndedAt = 0;
+                    lastTouchSelectionEndedAt = 0;
+                    lastNonTouchDownAt = Date.now();
+                    pointer = {
+                        id: typeof e.pointerId === 'number' ? e.pointerId : 1,
+                        x: e.clientX,
+                        y: e.clientY,
+                        at: Date.now(),
+                        moved: false,
+                        confirmed: false,
+                    };
+                    touchInputContext = false;
+                    touchSequenceActive = false;
+                    touchMoved = false;
+                    touchSelectionStarted = false;
+                    touchDragInteractionStarted = false;
+                    pendingLongPress = false;
+                    touchInteractionPendingStart = false;
+                    startInteraction();
+                }, true);
+
+                document.addEventListener('pointermove', function(e) {
+                    if (e.pointerType === 'touch' && pointer === null) return;
+                    if (!pointer) return;
+                    if (typeof e.pointerId === 'number' && e.pointerId !== pointer.id) return;
+                    var distance = Math.hypot(e.clientX - pointer.x, e.clientY - pointer.y);
+                    if (distance > TAP_MAX_DISTANCE) {
+                        pointer.moved = true;
+                        if (!pointer.confirmed) {
+                            pointer.confirmed = true;
+                            emitDragConfirmed();
                         }
                     }
+                }, true);
 
-                    // Check selection after a short delay
-                    setTimeout(function() {
-                        var hasSelection = postSelection(e.clientX, e.clientY);
-                        if (isTap) {
-                            window.parent.postMessage({
-                                type: 'foliate-tap',
-                                sectionIndex: ${index},
-                                hasSelection: hasSelection,
-                            }, '*');
+                document.addEventListener('touchstart', onTouchStart, { capture: true, passive: true });
+                document.addEventListener('touchmove', onTouchMove, { capture: true, passive: true });
+
+                document.addEventListener('pointercancel', function(e) {
+                    if (e.pointerType === 'touch') {
+                        lastTouchEndedAt = Date.now();
+                        if (touchMoved) {
+                            finishMovedTouchCancellation();
+                            return;
                         }
-                    }, SELECTION_CAPTURE_DELAY);
-                });
+                        touchSequenceActive = false;
+                        probeLongPress(e.clientX, e.clientY);
+                        return;
+                    }
+                    pointer = null;
+                    cancelledGesture = true;
+                    clearCapture();
+                    clearKeyboard();
+                    clearLongPressTimers();
+                    touchInputContext = false;
+                    touchSequenceActive = false;
+                    touchSelectionStarted = false;
+                    touchDragInteractionStarted = false;
+                    pendingLongPress = false;
+                    touchInteractionPendingStart = false;
+                }, true);
 
                 document.addEventListener('touchend', function(e) {
-                    setTimeout(function() {
-                        var touch = e.changedTouches && e.changedTouches.length > 0
-                            ? e.changedTouches[0]
-                            : null;
-                        postSelection(touch ? touch.clientX : undefined, touch ? touch.clientY : undefined);
-                    }, SELECTION_CAPTURE_DELAY);
-                }, { passive: true });
+                    lastTouchEndedAt = Date.now();
+                    touchSequenceActive = false;
+                    if (touchMoved) {
+                        finishMovedTouchCancellation();
+                        return;
+                    }
+                    lastTouchSelectionEndedAt = lastTouchEndedAt;
+                    var t = (e.changedTouches && e.changedTouches[0])
+                        || (e.touches && e.touches[0])
+                        || null;
+                    var current = selectionData();
+                    if (!current) {
+                        if (lastSelection) scheduleCapture(CAPTURE_DELAY);
+                    } else if (touchInputContext || touchSelectionStarted) {
+                        scheduleTouchSettle(t ? t.clientX : undefined, t ? t.clientY : undefined);
+                    }
+                    var elapsed = Date.now() - touchStartAt;
+                    var distance = t ? Math.hypot(t.clientX - lastTouchStartX, t.clientY - lastTouchStartY) : 0;
+                    var isTap = !touchMoved && elapsed <= TAP_MAX_DURATION && distance <= TAP_MAX_DISTANCE;
+                    if (!isTap) return;
+                    if (current) return;
+                    if (Date.now() - lastTapNotifiedAt < TAP_DEDUP_MS) return;
+                    if (Date.now() - lastSelectionCapturedAt < 420) return;
+                    lastTapNotifiedAt = Date.now();
+                    window.parent.postMessage({
+                        type: 'foliate-tap',
+                        sectionIndex: ${index},
+                        hasSelection: false,
+                    }, '*');
+                }, { capture: true, passive: true });
+
+                document.addEventListener('touchcancel', function(e) {
+                    lastTouchEndedAt = Date.now();
+                    touchSequenceActive = false;
+                    if (touchMoved) {
+                        finishMovedTouchCancellation();
+                        return;
+                    }
+                    var t = (e.changedTouches && e.changedTouches[0])
+                        || (e.touches && e.touches[0])
+                        || null;
+                    probeLongPress(t ? t.clientX : undefined, t ? t.clientY : undefined);
+                }, { capture: true, passive: true });
+
+                document.addEventListener('mouseup', function(e) {
+                    if (isCompatibilityMouse(e)) return;
+                    if (cancelledGesture) {
+                        pointer = null;
+                        return;
+                    }
+                    pointer = null;
+                    clearCapture();
+                    scheduleCapture(CAPTURE_DELAY, e.clientX, e.clientY);
+                }, true);
+
+                document.addEventListener('pointerup', function(e) {
+                    if (e.pointerType === 'touch') return;
+                    if (e.isPrimary === false || (typeof e.button === 'number' && e.button !== 0)) {
+                        pointer = null;
+                        return;
+                    }
+                    if (cancelledGesture) {
+                        pointer = null;
+                        return;
+                    }
+                    var active = pointer;
+                    var elapsed = active ? Date.now() - active.at : 0;
+                    var distance = active ? Math.hypot(e.clientX - active.x, e.clientY - active.y) : 0;
+                    var isTap = active
+                        ? (!active.moved && elapsed <= TAP_MAX_DURATION && distance <= TAP_MAX_DISTANCE)
+                        : false;
+                    pointer = null;
+                    clearCapture();
+                    scheduleCapture(CAPTURE_DELAY, e.clientX, e.clientY);
+                    if (!isTap) return;
+                    if (selectionData()) return;
+                    if (Date.now() - lastTapNotifiedAt < TAP_DEDUP_MS) return;
+                    if (Date.now() - lastSelectionCapturedAt < 420) return;
+                    lastTapNotifiedAt = Date.now();
+                    window.parent.postMessage({
+                        type: 'foliate-tap',
+                        sectionIndex: ${index},
+                        hasSelection: false,
+                    }, '*');
+                }, true);
 
                 document.addEventListener('selectionchange', function() {
-                    setTimeout(function() {
-                        postSelection();
-                    }, SELECTION_CAPTURE_DELAY);
-                });
+                    var data = selectionData();
+                    var nonCollapsed = Boolean(data);
+                    if (pointer) return;
+                    if (touchMoved) return;
+                    var key = nonCollapsed ? selectionKeyOf(data) : '';
+                    if (!nonCollapsed) touchStartSelectionKey = '';
+                    var touchSelectionChanged = Boolean(key) && key !== touchStartSelectionKey;
+                    if (cancelledGesture) {
+                        if (!(touchSequenceActive && nonCollapsed && touchSelectionChanged)) return;
+                        cancelledGesture = false;
+                    }
+                    if (touchSequenceActive || touchInputContext || pendingLongPress) {
+                        if (!nonCollapsed) {
+                            touchInputContext = false;
+                            touchSelectionStarted = false;
+                            touchDragInteractionStarted = false;
+                            pendingLongPress = false;
+                            touchInteractionPendingStart = false;
+                            if (lastSelection) scheduleCapture(CAPTURE_DELAY);
+                            return;
+                        }
+                        if (!touchInputContext) {
+                            if (!touchSelectionChanged) {
+                                if (pendingLongPress) pendingLongPress = false;
+                                return;
+                            }
+                            cancelledGesture = false;
+                            touchInputContext = true;
+                            touchSelectionStarted = true;
+                            touchDragInteractionStarted = false;
+                            startInteraction();
+                        } else if (lastSelectionKey) {
+                            if (key && key !== lastSelectionKey && !touchDragInteractionStarted) {
+                                touchDragInteractionStarted = true;
+                                emitDragConfirmed();
+                                touchSelectionStarted = true;
+                                startInteraction();
+                            }
+                        }
+                        pendingLongPress = false;
+                        scheduleTouchSettle();
+                        return;
+                    }
+                    if (!touchSequenceActive && nonCollapsed && hasRecentTouchSelectionEnd()) {
+                        if (!touchSelectionChanged) return;
+                        cancelledGesture = false;
+                        touchInputContext = true;
+                        touchSelectionStarted = true;
+                        touchDragInteractionStarted = false;
+                        pendingLongPress = false;
+                        touchInteractionPendingStart = true;
+                        scheduleTouchSettle();
+                        return;
+                    }
+                    if (!nonCollapsed) {
+                        if (lastSelection) scheduleCapture(CAPTURE_DELAY);
+                        return;
+                    }
+                    if (isExtensionKeyHeld()) return;
+                    if (keyboardInteractionActive || Date.now() - lastKeyboardAt < 500) {
+                        if (!keyboardInteractionActive) {
+                            keyboardInteractionActive = true;
+                            startInteraction();
+                        }
+                        scheduleKeyboard();
+                        return;
+                    }
+                    scheduleCapture(CAPTURE_DELAY);
+                }, true);
+
+                document.addEventListener('keydown', handleKeyDown, true);
+                document.addEventListener('keyup', handleKeyUp, true);
+
+                if (typeof window.addEventListener === 'function') {
+                    window.addEventListener('pagehide', cancelForInterruption);
+                    window.addEventListener('unload', cancelForInterruption);
+                    window.addEventListener('blur', cancelForInterruption);
+                }
             })();
         `;
 

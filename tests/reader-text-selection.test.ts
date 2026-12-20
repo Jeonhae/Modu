@@ -934,4 +934,77 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         vi.advanceTimersByTime(100);
         expect(h.callback).not.toHaveBeenCalled();
     });
+
+    it("deduplicates fallback postMessage selections by section, cfi, and text", () => {
+        const doc = document.implementation.createHTMLDocument("fallback");
+        const frame = { getBoundingClientRect: () => new DOMRect(0, 0, 400, 600) };
+        Object.defineProperty(doc, "defaultView", { configurable: true, value: { frameElement: frame, matchMedia: () => ({ matches: false }) } });
+        const range = { cloneRange: () => range, getClientRects: () => [new DOMRect(10, 20, 30, 10)], getBoundingClientRect: () => new DOMRect(10, 20, 30, 10) };
+        Object.defineProperty(doc, "getSelection", {
+            configurable: true,
+            value: () => ({ isCollapsed: false, rangeCount: 1, toString: () => "hello", getRangeAt: () => range }),
+        });
+        const callback = vi.fn();
+        let cfi = "cfi-a";
+        const controller = new FoliateSelectionController({
+            getView: () => ({ renderer: { getContents: () => [{ index: 0, doc }] } }),
+            getBook: () => ({}),
+            getViewScale: () => 1,
+            getCFIFromRange: () => cfi,
+            pendingTimeouts: new Set(),
+            setSelectionNavLockUntil: () => {},
+            getLastAnnotationActivatedAt: () => 0,
+        });
+        controller.setupIframeSelectionListener(callback);
+        const message = (sectionIndex: number) => window.dispatchEvent(new MessageEvent("message", {
+            source: window,
+            data: { type: "foliate-selection", sectionIndex, text: "hello", clientX: 20, clientY: 30, rect: { left: 10, top: 15, width: 40, height: 18 } },
+        }));
+        message(0);
+        message(0);
+        expect(callback).toHaveBeenCalledTimes(1);
+        cfi = "cfi-b";
+        message(0);
+        expect(callback).toHaveBeenCalledTimes(2);
+        controller.destroy();
+    });
+
+    it("uses touch settle in the injected fallback script and ignores compatibility mouseup", async () => {
+        vi.useFakeTimers();
+        const doc = document.implementation.createHTMLDocument("fallback-script");
+        const frame = { getBoundingClientRect: () => new DOMRect(0, 0, 400, 600) };
+        const win: any = { frameElement: frame, matchMedia: () => ({ matches: false }), parent: { postMessage: vi.fn() } };
+        Object.defineProperty(doc, "defaultView", { configurable: true, value: win });
+        const range = { getBoundingClientRect: () => new DOMRect(10, 20, 30, 10) };
+        let selected = false;
+        Object.defineProperty(doc, "getSelection", {
+            configurable: true,
+            value: () => selected
+                ? { isCollapsed: false, rangeCount: 1, toString: () => "hello", getRangeAt: () => range }
+                : { isCollapsed: true, rangeCount: 0, toString: () => "", getRangeAt: () => range },
+        });
+        const controller = new FoliateSelectionController({
+            getView: () => ({ renderer: { getContents: () => [{ index: 0, doc }] } }),
+            getBook: () => ({}),
+            getCFIFromRange: () => "cfi",
+            pendingTimeouts: new Set(),
+            setSelectionNavLockUntil: () => {},
+            getLastAnnotationActivatedAt: () => 0,
+        });
+        (controller as any).injectSelectionScript(doc, 0);
+        const script = doc.head.querySelector("script") as HTMLScriptElement;
+        const run = new Function("window", "document", "setTimeout", "clearTimeout", script.textContent ?? "");
+        run(win, doc, window.setTimeout.bind(window), window.clearTimeout.bind(window));
+        doc.dispatchEvent(new Event("touchstart"));
+        selected = true;
+        doc.dispatchEvent(new Event("touchend"));
+        doc.dispatchEvent(new Event("selectionchange"));
+        doc.dispatchEvent(new MouseEvent("mouseup"));
+        vi.advanceTimersByTime(100);
+        expect(win.parent.postMessage).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(300);
+        expect(win.parent.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "foliate-selection", sectionIndex: 0 }), "*");
+        controller.destroy();
+        vi.useRealTimers();
+    });
 });
