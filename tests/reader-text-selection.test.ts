@@ -665,6 +665,66 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         expect(touch.callback).toHaveBeenCalledTimes(1);
     });
 
+    it("starts a fresh keyboard interaction for each gesture and recommits the same selection", () => {
+        const h = makeSelectionControllerHarness();
+        const runGesture = () => {
+            h.fireDoc("keydown", { key: "Shift", shiftKey: true });
+            h.fireDoc("keydown", { key: "ArrowRight", shiftKey: true });
+            h.setSelection("hello");
+            h.fireDoc("keyup", { key: "ArrowRight", shiftKey: true });
+            h.fireDoc("keyup", { key: "Shift", shiftKey: false });
+            vi.advanceTimersByTime(200);
+        };
+        runGesture();
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        expect(h.onSelectionInteractionStart).toHaveBeenCalledTimes(1);
+        expect(h.onSelectionDragConfirmed).toHaveBeenCalledTimes(1);
+
+        runGesture();
+        expect(h.callback).toHaveBeenCalledTimes(2);
+        expect(h.onSelectionInteractionStart).toHaveBeenCalledTimes(2);
+        expect(h.onSelectionDragConfirmed).toHaveBeenCalledTimes(2);
+
+        const ctrl = makeSelectionControllerHarness();
+        const runCtrlA = () => {
+            ctrl.fireDoc("keydown", { key: "Control", ctrlKey: true });
+            ctrl.fireDoc("keydown", { key: "a", ctrlKey: true });
+            ctrl.setSelection("hello");
+            ctrl.fireDoc("keyup", { key: "a", ctrlKey: true });
+            vi.advanceTimersByTime(200);
+        };
+        runCtrlA();
+        expect(ctrl.callback).toHaveBeenCalledTimes(1);
+        expect(ctrl.onSelectionInteractionStart).toHaveBeenCalledTimes(1);
+        expect(ctrl.onSelectionDragConfirmed).toHaveBeenCalledTimes(1);
+        runCtrlA();
+        expect(ctrl.callback).toHaveBeenCalledTimes(2);
+        expect(ctrl.onSelectionInteractionStart).toHaveBeenCalledTimes(2);
+        expect(ctrl.onSelectionDragConfirmed).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps one keyboard interaction across Shift+Arrow auto-repeat keydowns", () => {
+        const h = makeSelectionControllerHarness();
+        h.fireDoc("keydown", { key: "Shift", shiftKey: true });
+        h.fireDoc("keydown", { key: "ArrowRight", shiftKey: true });
+        h.setSelection("hello");
+        expect(h.onSelectionInteractionStart).toHaveBeenCalledTimes(1);
+        expect(h.onSelectionDragConfirmed).toHaveBeenCalledTimes(1);
+        h.fireDoc("keydown", { key: "ArrowRight", shiftKey: true });
+        h.setSelection("hello");
+        h.fireDoc("keydown", { key: "ArrowRight", shiftKey: true });
+        h.setSelection("hello");
+        h.fireDoc("keydown", { key: "Shift", shiftKey: true });
+        expect(h.onSelectionInteractionStart).toHaveBeenCalledTimes(1);
+        expect(h.onSelectionDragConfirmed).toHaveBeenCalledTimes(1);
+        h.fireDoc("keyup", { key: "ArrowRight", shiftKey: true });
+        h.fireDoc("keyup", { key: "Shift", shiftKey: false });
+        vi.advanceTimersByTime(200);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        expect(h.onSelectionInteractionStart).toHaveBeenCalledTimes(1);
+        expect(h.onSelectionDragConfirmed).toHaveBeenCalledTimes(1);
+    });
+
     it("clears a pending long-press probe after its windows so later selectionchange is not hijacked", () => {
         const h = makeSelectionControllerHarness();
         h.fireWin("touchstart", { changedTouches: [{ clientX: 10, clientY: 20 }] });
@@ -1703,6 +1763,88 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         doc.dispatchEvent(new Event("selectionchange"));
         expect(dragMessages()).toHaveLength(2);
         expect(messages().every((data) => data?.type !== "foliate-selection-drag-confirmed" || data.sectionIndex === 0)).toBe(true);
+        controller.destroy();
+        vi.useRealTimers();
+    });
+
+    it("starts a fresh fallback keyboard interaction for each same-identity gesture", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
+        const doc = document.implementation.createHTMLDocument("fallback-keyboard-repeat-gesture");
+        const node = {};
+        const range = {
+            startContainer: node,
+            startOffset: 0,
+            endContainer: node,
+            endOffset: 5,
+            getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+        };
+        const { controller, postMessage } = runFallbackSelectionScript(doc, () => ({
+            isCollapsed: false,
+            rangeCount: 1,
+            toString: () => "hello",
+            getRangeAt: () => range,
+        }));
+        const messages = () => postMessage.mock.calls.map(([data]: any[]) => data);
+        const count = (type: string) => messages().filter((data) => data?.type === type).length;
+        const runGesture = () => {
+            dispatchFallbackKey(doc, "keydown", "Shift", { shiftKey: true });
+            dispatchFallbackKey(doc, "keydown", "ArrowRight", { shiftKey: true });
+            doc.dispatchEvent(new Event("selectionchange"));
+            dispatchFallbackKey(doc, "keyup", "ArrowRight", { shiftKey: true });
+            dispatchFallbackKey(doc, "keyup", "Shift", { shiftKey: false });
+            vi.advanceTimersByTime(200);
+        };
+        runGesture();
+        expect(count("foliate-selection")).toBe(1);
+        expect(count("foliate-selection-interaction-start")).toBe(1);
+        expect(count("foliate-selection-drag-confirmed")).toBe(1);
+        runGesture();
+        expect(count("foliate-selection")).toBe(2);
+        expect(count("foliate-selection-interaction-start")).toBe(2);
+        expect(count("foliate-selection-drag-confirmed")).toBe(2);
+        controller.destroy();
+        vi.useRealTimers();
+    });
+
+    it("keeps one fallback keyboard interaction across Shift+Arrow auto-repeat keydowns", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
+        const doc = document.implementation.createHTMLDocument("fallback-keyboard-repeat-key");
+        const node = {};
+        const range = {
+            startContainer: node,
+            startOffset: 0,
+            endContainer: node,
+            endOffset: 5,
+            getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+        };
+        const { controller, postMessage } = runFallbackSelectionScript(doc, () => ({
+            isCollapsed: false,
+            rangeCount: 1,
+            toString: () => "hello",
+            getRangeAt: () => range,
+        }));
+        const messages = () => postMessage.mock.calls.map(([data]: any[]) => data);
+        const count = (type: string) => messages().filter((data) => data?.type === type).length;
+        dispatchFallbackKey(doc, "keydown", "Shift", { shiftKey: true });
+        dispatchFallbackKey(doc, "keydown", "ArrowRight", { shiftKey: true });
+        doc.dispatchEvent(new Event("selectionchange"));
+        expect(count("foliate-selection-interaction-start")).toBe(1);
+        expect(count("foliate-selection-drag-confirmed")).toBe(1);
+        dispatchFallbackKey(doc, "keydown", "ArrowRight", { shiftKey: true });
+        doc.dispatchEvent(new Event("selectionchange"));
+        dispatchFallbackKey(doc, "keydown", "ArrowRight", { shiftKey: true });
+        doc.dispatchEvent(new Event("selectionchange"));
+        dispatchFallbackKey(doc, "keydown", "Shift", { shiftKey: true });
+        expect(count("foliate-selection-interaction-start")).toBe(1);
+        expect(count("foliate-selection-drag-confirmed")).toBe(1);
+        dispatchFallbackKey(doc, "keyup", "ArrowRight", { shiftKey: true });
+        dispatchFallbackKey(doc, "keyup", "Shift", { shiftKey: false });
+        vi.advanceTimersByTime(200);
+        expect(count("foliate-selection")).toBe(1);
+        expect(count("foliate-selection-interaction-start")).toBe(1);
+        expect(count("foliate-selection-drag-confirmed")).toBe(1);
         controller.destroy();
         vi.useRealTimers();
     });
