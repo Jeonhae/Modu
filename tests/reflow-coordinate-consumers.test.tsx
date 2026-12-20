@@ -385,6 +385,7 @@ describe("zoomed selection coordinate consumers", () => {
             document.implementation.createHTMLDocument("section"),
             frameWithRect(new DOMRect(100, 50, 400, 600)),
         );
+        const cfi = "epubcfi(/6/6!/4/2,/1:0,/1:5)";
         const range = {
             startContainer: { ownerDocument: doc },
             cloneRange: () => range,
@@ -395,15 +396,19 @@ describe("zoomed selection coordinate consumers", () => {
             configurable: true,
             value: () => ({ isCollapsed: false, rangeCount: 1, toString: () => "hello", getRangeAt: () => range }),
         });
+        const getCFI = vi.fn(() => cfi);
         Object.assign(engine as any, {
-            view: { renderer: { getContents: () => [{ index: 2, doc }] } },
-            book: {},
-            selectionController: {
-                getSelectionFromDocument: () => ({ text: "hello", cfi: "cfi", sectionIndex: 2, range }),
-                destroy: () => {},
+            view: {
+                renderer: { getContents: () => [{ index: 2, doc, overlayer: null }] },
+                getCFI,
             },
+            book: {},
         });
-        expect(engine.getSelectionFromDocument()).toMatchObject({ text: "hello", cfi: "cfi", sectionIndex: 2 });
+
+        const selection = engine.getSelectionFromDocument();
+        expect(selection).toMatchObject({ text: "hello", cfi, sectionIndex: 2 });
+        expect(selection?.range).toBe(range);
+        expect(getCFI).toHaveBeenCalledWith(2, range);
         engine.destroy();
     });
 
@@ -463,7 +468,7 @@ describe("zoomed annotation and footnote coordinate consumers", () => {
         view.dispatchEvent(new CustomEvent("show-annotation", {
             detail: {
                 value: annotation.location,
-                index: 0,
+                index: 2,
                 range: {
                     startContainer: { ownerDocument: doc },
                     getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
@@ -476,7 +481,7 @@ describe("zoomed annotation and footnote coordinate consumers", () => {
         const activation = onHighlightActivated.mock.calls[0][0] as ReaderTextSelection;
         expect(activation).toMatchObject({
             annotationId: "a1",
-            sectionIndex: 0,
+            sectionIndex: 2,
             cfi: "epubcfi(/6/2!/4/2)",
             text: "hello",
             position: { x: 137.5, y: 80, height: 24 },
@@ -512,7 +517,7 @@ describe("zoomed annotation and footnote coordinate consumers", () => {
         view.dispatchEvent(new CustomEvent("show-annotation", {
             detail: {
                 value: annotation.location,
-                index: 0,
+                index: 2,
                 range: {
                     startContainer: { ownerDocument: doc },
                     getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
@@ -524,7 +529,7 @@ describe("zoomed annotation and footnote coordinate consumers", () => {
         const activation = onHighlightActivated.mock.calls[0][0] as ReaderTextSelection;
         expect(activation).toMatchObject({
             annotationId: "a2",
-            sectionIndex: 0,
+            sectionIndex: 2,
             cfi: "epubcfi(/6/2!/4/4)",
             text: "",
             position: { x: 137.5, y: 80, height: 24 },
