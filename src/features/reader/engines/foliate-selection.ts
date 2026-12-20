@@ -296,8 +296,10 @@ export class FoliateSelectionController {
             let lastTouchStartX = 0;
             let lastTouchStartY = 0;
             let lastTouchEndedAt = 0;
+            let lastTouchSelectionEndedAt = 0;
             let lastNonTouchDownAt = 0;
             let touchStartAt = 0;
+            let touchStartSelectionKey = "";
             let cancelledGesture = false;
             let keyboardInteractionActive = false;
             let lastKeyboardAt = 0;
@@ -355,11 +357,17 @@ export class FoliateSelectionController {
                 const current = getCurrentSelection();
                 return current ? selectionIdentityKey({ sectionIndex: index, cfi: current.cfi, text: current.text }) : "";
             };
-            const isCompatibilityMouse = (event: unknown) =>
+            const hasRecentTouchEnd = () =>
                 lastTouchEndedAt > 0
                 && lastNonTouchDownAt < lastTouchEndedAt
-                && Date.now() - lastTouchEndedAt <= SELECTION_COMPAT_MOUSE_WINDOW_MS
+                && Date.now() - lastTouchEndedAt <= SELECTION_COMPAT_MOUSE_WINDOW_MS;
+            const isCompatibilityMouse = (event: unknown) =>
+                hasRecentTouchEnd()
                 && !(event && (event as { pointerType?: string }).pointerType);
+            const hasRecentTouchSelectionEnd = () =>
+                lastTouchSelectionEndedAt > 0
+                && lastNonTouchDownAt < lastTouchSelectionEndedAt
+                && Date.now() - lastTouchSelectionEndedAt <= SELECTION_COMPAT_MOUSE_WINDOW_MS;
             const isTouchLike = (event: { pointerType?: string } | undefined) => event?.pointerType === "touch";
             const clearGestureState = () => {
                 clearCaptureTimer();
@@ -371,6 +379,8 @@ export class FoliateSelectionController {
                 touchSelectionStarted = false;
                 touchDragInteractionStarted = false;
                 pendingLongPress = false;
+                touchStartSelectionKey = "";
+                lastTouchSelectionEndedAt = 0;
                 heldKeys.clear();
                 keyboardInteractionActive = false;
                 lastKeyboardAt = 0;
@@ -385,7 +395,7 @@ export class FoliateSelectionController {
                     this.host.pendingTimeouts.delete(timerId);
                     captureTimeout = null;
                     if (!this.host.getView()) return;
-                    if (cancelledGesture || pointer || touchMoved) return;
+                    if (cancelledGesture || pointer || touchMoved || touchSequenceActive) return;
                     try {
                         const current = getCurrentSelection();
                         if (!current) {
@@ -466,7 +476,7 @@ export class FoliateSelectionController {
                 const timerId = window.setTimeout(() => {
                     this.host.pendingTimeouts.delete(timerId);
                     keyboardTimeout = null;
-                    if (cancelledGesture || pointer || touchMoved) return;
+                    if (cancelledGesture || pointer || touchMoved || touchSequenceActive) return;
                     if (isExtensionKeyHeld()) return;
                     scheduleSelectionCapture(undefined, 0);
                 }, SELECTION_KEYBOARD_SETTLE_DELAY);
@@ -478,17 +488,17 @@ export class FoliateSelectionController {
                 pendingLongPress = true;
                 const check = () => {
                     if (!pendingLongPress || touchMoved) return;
-                    const current = getCurrentSelection();
-                    if (current) {
-                        pendingLongPress = false;
-                        touchInputContext = true;
-                        if (!touchSelectionStarted) {
-                            touchSelectionStarted = true;
-                            touchDragInteractionStarted = false;
-                            startInteraction();
-                        }
-                        scheduleTouchSettle(event);
+                    const key = currentSelectionKey();
+                    if (!key || key === touchStartSelectionKey) return;
+                    pendingLongPress = false;
+                    cancelledGesture = false;
+                    touchInputContext = true;
+                    if (!touchSelectionStarted) {
+                        touchSelectionStarted = true;
+                        touchDragInteractionStarted = false;
+                        startInteraction();
                     }
+                    scheduleTouchSettle(event);
                 };
                 const timerId = window.setTimeout(() => {
                     this.host.pendingTimeouts.delete(timerId);
@@ -512,7 +522,17 @@ export class FoliateSelectionController {
 
             win.addEventListener("pointerdown", (event: PointerEvent) => {
                 if (!event.isPrimary || event.button !== 0) return;
-                if (isTouchLike(event)) return;
+                if (isTouchLike(event)) {
+                    cancelledGesture = false;
+                    touchMoved = false;
+                    lastTouchSelectionEndedAt = 0;
+                    clearCaptureTimer();
+                    clearKeyboardTimer();
+                    heldKeys.clear();
+                    keyboardInteractionActive = false;
+                    lastKeyboardAt = 0;
+                    return;
+                }
                 cancelledGesture = false;
                 clearCaptureTimer();
                 clearKeyboardTimer();
@@ -520,6 +540,7 @@ export class FoliateSelectionController {
                 keyboardInteractionActive = false;
                 lastKeyboardAt = 0;
                 lastTouchEndedAt = 0;
+                lastTouchSelectionEndedAt = 0;
                 lastNonTouchDownAt = Date.now();
                 pointer = {
                     id: typeof event.pointerId === "number" ? event.pointerId : 1,
@@ -555,6 +576,14 @@ export class FoliateSelectionController {
             const handleTouchStart = (event: TouchEvent) => {
                 const touch = event.changedTouches?.[0] ?? event.touches?.[0];
                 touchStartAt = Date.now();
+                touchStartSelectionKey = currentSelectionKey();
+                lastTouchSelectionEndedAt = 0;
+                cancelledGesture = false;
+                clearCaptureTimer();
+                clearKeyboardTimer();
+                heldKeys.clear();
+                keyboardInteractionActive = false;
+                lastKeyboardAt = 0;
                 touchSequenceActive = true;
                 touchMoved = false;
                 touchInputContext = false;
@@ -597,6 +626,7 @@ export class FoliateSelectionController {
                         clearKeyboardTimer();
                         return;
                     }
+                    touchSequenceActive = false;
                     probeLongPress(event);
                     return;
                 }
@@ -623,6 +653,7 @@ export class FoliateSelectionController {
                     clearKeyboardTimer();
                     return;
                 }
+                lastTouchSelectionEndedAt = lastTouchEndedAt;
                 const touch = event.changedTouches?.[0];
                 const current = getCurrentSelection();
                 if (touchInputContext || touchSelectionStarted) {
@@ -660,8 +691,11 @@ export class FoliateSelectionController {
                 if (nonCollapsed) this.host.setSelectionNavLockUntil(Date.now() + 2000);
                 if (pointer) return;
                 if (touchMoved) return;
+                const key = nonCollapsed ? currentSelectionKey() : "";
+                if (!nonCollapsed) touchStartSelectionKey = "";
+                const touchSelectionChanged = Boolean(key) && key !== touchStartSelectionKey;
                 if (cancelledGesture) {
-                    if (!(touchSequenceActive && nonCollapsed)) return;
+                    if (!(touchSequenceActive && nonCollapsed && touchSelectionChanged)) return;
                     cancelledGesture = false;
                 }
                 if (touchSequenceActive || touchInputContext || pendingLongPress) {
@@ -674,6 +708,11 @@ export class FoliateSelectionController {
                         return;
                     }
                     if (!touchInputContext) {
+                        if (!touchSelectionChanged) {
+                            if (pendingLongPress) pendingLongPress = false;
+                            return;
+                        }
+                        cancelledGesture = false;
                         touchInputContext = true;
                         touchSelectionStarted = true;
                         touchDragInteractionStarted = false;
@@ -681,7 +720,6 @@ export class FoliateSelectionController {
                     } else if (lastSelectionKey) {
                         // A native handle drag after a prior commit/attempt starts a
                         // fresh interaction on its first selection-changing move.
-                        const key = currentSelectionKey();
                         if (key && key !== lastSelectionKey && !touchDragInteractionStarted) {
                             touchDragInteractionStarted = true;
                             startInteraction();
@@ -689,6 +727,20 @@ export class FoliateSelectionController {
                         }
                     }
                     pendingLongPress = false;
+                    scheduleTouchSettle();
+                    return;
+                }
+                if (!touchSequenceActive && nonCollapsed && hasRecentTouchSelectionEnd()) {
+                    // A touch selection change can arrive just after touchend
+                    // (e.g. double-tap word selection). Treat it as a touch
+                    // settlement only when the selection actually changed.
+                    if (!touchSelectionChanged) return;
+                    cancelledGesture = false;
+                    touchInputContext = true;
+                    touchSelectionStarted = true;
+                    touchDragInteractionStarted = false;
+                    pendingLongPress = false;
+                    startInteraction();
                     scheduleTouchSettle();
                     return;
                 }
@@ -747,6 +799,8 @@ export class FoliateSelectionController {
                 const target = event.target as HTMLElement | null;
                 if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
                 touchInputContext = false;
+                lastTouchEndedAt = 0;
+                lastTouchSelectionEndedAt = 0;
                 if (event.key === "Escape") {
                     clearCaptureTimer();
                     clearKeyboardTimer();
