@@ -2,11 +2,11 @@
 
 ## Architecture
 
-Settings live in `settingsStore` (Zustand, version 16, persisted). `AppSettings` holds syncable user preferences, divided into sub-stores for logical grouping:
+Settings live in `settingsStore` (Zustand, version 17, persisted). `AppSettings` holds syncable user preferences, divided into sub-stores for logical grouping:
 
 | Sub-store | What it controls |
 |-----------|-----------------|
-| `ReaderSettings` | Theme, font, layout, margins, zoom, animations, ink colour/width defaults (`blue`, medium) |
+| `ReaderSettings` | Theme, font, layout, margins, zoom, animations, ink colour/width defaults (`blue`, medium), highlight color default (`yellow`) |
 | `VocabularySettings` | Toggle vocabulary lookups, pronunciation |
 | `TtsSettings` | Voice, speed, enable/disable |
 | `VaultIntegrationSettings` | Vault path, auto-export, filenames |
@@ -87,7 +87,7 @@ three-column, two-row grid with every tab visible (inherited upstream/out-of-sco
 
 ## Migration Strategy
 
-Settings have the longest migration chain (v0 → v16). Each migration maps the previous schema to the next. `readerSettings.inkColor` and `readerSettings.inkWidth` are optional in `ReaderSettingsSchema` (so older peers may drop the preference without affecting ink annotations); new stores and migrations default them to blue and width level 2 (medium). The pattern:
+Settings have the longest migration chain (v0 → v17). Each migration maps the previous schema to the next. `readerSettings.inkColor`, `readerSettings.inkWidth` and `readerSettings.highlightColor` are optional in `ReaderSettingsSchema` (so older peers may drop the preference without affecting ink or highlight annotations); new stores and migrations default ink to blue, width level 2 (medium) and highlight color to yellow. The pattern:
 
 ```typescript
 migrate: (persisted, version) => {
@@ -104,6 +104,7 @@ Visibility lives in persisted store fields `showDiscover` and `showFeeds`, outsi
 `settingsLastModifiedAt`. Existing peers keep the same synced settings format.
 
 Key migrations in history:
+- **v16→v17**: Added highlight color default (`yellow`) and preserved independent ink/highlight preferences.
 - **v15→v16**: Added ink color/width defaults (`blue`, width 2) and normalized persisted reader settings.
 - **v14→v15**: Added device-local Discover/Feeds visibility, defaulting to visible for older stores.
 - **v0→v1**: Initial structured settings

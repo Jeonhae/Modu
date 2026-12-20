@@ -33,27 +33,34 @@ Both pages render `components/AnnotationListCard.tsx`. Cards fit their content, 
 
 The top-bar Pen button opens one unified annotation panel. Reflowable text formats (EPUB, MOBI, AZW, AZW3, FB2 and RSS articles) show Pen, Eraser, Highlighter (`Highlight`, title `Highlight text`), six shared color swatches, three widths, Undo, Redo and Done. PDFs show the same panel with Highlight and Text note tools plus page navigation; CBZ/CBR comics omit Highlighter and keep page navigation. Pen and PDF Text share the persisted `readerSettings.inkColor` (default blue); PDF Highlight and reflowable Highlighter share a separate persisted `readerSettings.highlightColor` preference (default yellow). Eraser disables swatches, and width controls are disabled for Highlight/Text. Recoloring an existing highlight in `HighlightPopover` edits that annotation only and does not change the global highlight preference.
 
-### Creating a Highlight (Non-PDF)
+### Creating a highlight (reflowable text)
 
-1. User selects text in the iframe
-2. `foliate-view web component` fires a selection event
-3. `FoliateEngine` receives the event, creates the annotation object with location CFI
-4. Calls `libraryStore.addAnnotation()`
-5. Store mutation triggers `queueVaultSync()` (for Markdown export)
-6. If sync is active, `scheduleMutationSync()` propagates to paired devices
+1. Open the annotation panel from the top-bar Pen button, choose **Highlight**, and choose a color (yellow by default; the choice persists in `readerSettings.highlightColor`).
+2. Select text in the section iframe. `FoliateSelectionController` settles the selection (including touch handles) and sends an explicit `ReaderTextSelection` payload (text, CFI, range/event anchor, iframe origin and view scale) through `FoliateEngine` and `onTextSelected`.
+3. With Highlighter active, the reader creates or merges the highlight directly with the active highlight color, clears the selection, keeps Highlighter active, and never opens a selection color popup. Selections wholly inside an existing highlight open `HighlightPopover` for that highlight instead of duplicating it. Empty, collapsed or whitespace-only selections do nothing; touch settling creates one highlight; Highlighter is not limited by the 2000-character ordinary bubble cap.
+4. CFI anchoring, adjacent/overlapping merge, store persistence, sync tombstones and deletion-entry behavior are reused unchanged.
 
 ### Cross-page highlights (EPUB)
 
 A highlight is one CFI range; the overlayer draws it as per-line rects, so a sentence split across a page or column break is already a single highlight. To keep it that way, a new selection that **overlaps or exactly touches** existing highlights in the same section is merged (`mergeSelectionIntoHighlights` in `Reader.tsx`, logic in `foliate/selection-anchor.ts`): the oldest highlight keeps its id and notes, its CFI becomes the union, and the others are removed with tombstones. A selection fully inside a highlight edits that highlight instead. Highlights never span spine sections. PDF highlights are per page and are not merged.
 
+### Ordinary text selection (reflowable text)
+
+When Highlighter, Pen and Eraser are inactive, a finished reflowable selection shows the same lightweight `SelectionBubble` as PDF text selection, offering Copy and Define with no color swatches, no Add Note and no automatic highlight. The bubble uses the explicit selection payload for its position and the same 2000-character cap as PDF; selections over the cap show no bubble and create nothing. Collapsing the selection, opening another action or starting a transform clears the bubble. Copy writes the selected text and dismisses; Define opens the dictionary view in `HighlightPopover` with origin `selection-bubble`.
+
+For an ordinary-selection Define, both Back and Close dismiss `HighlightPopover` and never reveal color swatches or Add Note. For Define opened from an existing highlight, Back returns to that highlight's actions while Close dismisses the popover. Pen/Eraser drawing mode continues to suppress text selection. Right-clicking text or highlights opens no popover and no native context menu; the iframe context-menu suppression stays in place.
+
+### Managing existing reflow highlights
+
+A primary left-click (desktop) or touch tap on an existing highlight opens `HighlightPopover` at the highlight with its current color selected and no new highlight. It remains active while Highlighter is active; dragging a selection across a highlight does not open the popover, and Pen/Eraser drawing mode suppresses it. The popover keeps recolor, Copy, Add Note, Define and Delete; recoloring edits that annotation only and does not change `readerSettings.highlightColor`. `FoliateEngine` emits existing-highlight activation separately through `onHighlightActivated` using an explicit payload, so drag selections and selection completion cannot accidentally open the edit popover.
+
 ### Selecting on touch devices (EPUB)
 
-- **Toolbar anchor.** The highlight toolbar hangs from a rect that is actually on screen
+- **Selection anchor.** The selection bubble or highlight popover hangs from a rect that is actually on screen
   (`pickVisibleAnchorRect`). For a selection that runs onto the next page the last text rect is on
   the other page, so the nearest visible one is used (clamped into the viewport if none is).
 - **Handle drags settle.** Native selection handles move without any DOM touch events, so on
-  coarse-pointer devices a burst of `selectionchange` is a drag in progress. The toolbar is
-  re-anchored 260 ms after the selection stops moving instead of on every frame.
+  coarse-pointer devices a burst of `selectionchange` is a drag in progress. The selection bubble or highlight popover is re-anchored 260 ms after the selection stops moving instead of on every frame.
 - **No page travel on touch.** The paginator's auto-turn while dragging a selection applies to
   mouse and pen only (`pointerType !== 'touch'`); touch selections never carry the reader to
   another page.

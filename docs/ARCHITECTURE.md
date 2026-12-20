@@ -141,7 +141,7 @@ libraryStore (persisted, version 11)
   ├─ collections: Collection[]
   └─ deletionTombstones: DeletionTombstone[]
 
-settingsStore (persisted, version 16)
+settingsStore (persisted, version 17)
   ├─ settings: AppSettings
   ├─ stats: ReadingStats
   └─ settingsLastModifiedAt: string

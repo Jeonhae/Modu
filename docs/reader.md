@@ -142,13 +142,15 @@ Navigation targets (TOC, bookmarks, annotations, search results, progress restor
 and footnote returns) resolve in base content geometry and convert through the active scale once
 (`#scrollToRect` centers/clamps paged pan at non-100% scale). Selection, dictionary/action
 popovers, annotation activation and footnote placement convert iframe-local rects once with the
-visual frame origin and `viewScale` (`baseRectToVisualRect` in
-`useReaderAnnotationsAndDictionary.ts`, `foliate-selection.ts`, `foliate-engine.ts`,
+visual frame origin and `viewScale` (`createReaderTextSelection` in
+`src/features/reader/lib/selection-payload.ts`, the `foliate-engine.ts` activation fallback,
 `view.js` footnote messages, and the ink overlay offset in `foliate-ink-core.ts`);
 `reader-view-geometry.ts` supplies base/visual point and rect helpers. Empty, zero-size,
 failed-section and error states keep stage footprint, focal math, pan/scroll offsets and transforms
 finite through `finitePositive`/`normalizeViewScale` guards and recover when a valid section
 loads. Synthetic RSS EPUBs use the same reflow engine, forced Scroll flow and 50-200% Zoom range.
+
+Selection completion and existing-highlight activation are distinct intents: `onTextSelected` receives an explicit `ReaderTextSelection` payload built with `createReaderTextSelection` (`src/features/reader/lib/selection-payload.ts`), while `show-annotation` invokes `onHighlightActivated`. The payload snapshots text, CFI, range/event anchor, iframe origin and `viewScale`; `useReaderAnnotationsAndDictionary` uses it for Highlighter creation/merge, Copy/Define, dictionary positioning and existing-highlight editing instead of reading asynchronous selected-state fields. `HighlightPopover` owns existing-highlight actions and the dictionary view; `SelectionBubble` owns ordinary-selection Copy/Define for both PDF and reflowable text. `useDocumentReader` wraps the engine callbacks through its latest-options ref so changing Highlighter/color settings cannot leave a stale callback captured on the engine.
 
 ## Modu Lens (Footnote & Citation Peek Portals)
 
