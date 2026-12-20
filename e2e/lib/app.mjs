@@ -333,12 +333,14 @@ return out;`);
     }
 
     /** Press and drag with the mouse between two viewport points (selects text). */
-    async drag(from, to) {
+    async drag(from, to, { pauseMs = 0 } = {}) {
+        const mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
         await this.session.pointer([
             { type: "move", ...from },
             { type: "down" },
-            { type: "move", x: (from.x + to.x) / 2, y: (from.y + to.y) / 2, duration: 150 },
-            { type: "move", ...to, duration: 150 },
+            { type: "move", ...mid, duration: 120 },
+            ...(pauseMs > 0 ? [{ type: "pause", ms: pauseMs }] : []),
+            { type: "move", ...to, duration: 120 },
             { type: "up" },
         ]);
     }
