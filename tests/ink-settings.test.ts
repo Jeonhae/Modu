@@ -184,4 +184,67 @@ describe("ink settings preferences", () => {
             expect(migrated.settings.theme).toBe("dark");
         },
     );
+
+    it("defaults highlight color to yellow independently from ink", () => {
+        const reader = useSettingsStore.getState().settings.readerSettings;
+        expect(reader.highlightColor).toBe("yellow");
+        expect(reader.inkColor).toBe("blue");
+    });
+
+    it("persists updated highlight color without changing ink", () => {
+        const original = useSettingsStore.getState();
+        try {
+            useSettingsStore.getState().updateReaderSettings({ highlightColor: "green" });
+            const reader = useSettingsStore.getState().settings.readerSettings;
+            expect(reader.highlightColor).toBe("green");
+            expect(reader.inkColor).toBe("blue");
+            useSettingsStore.getState().resetReaderSettings();
+            expect(useSettingsStore.getState().settings.readerSettings.highlightColor).toBe("yellow");
+        } finally {
+            useSettingsStore.setState(original);
+        }
+    });
+
+    it("keeps highlight color through sync schema validation and accepts old settings without it", () => {
+        const settings = useSettingsStore.getState().settings;
+        const validated = validateSyncDomain("settings", JSON.stringify({
+            ...settings,
+            readerSettings: { ...settings.readerSettings, highlightColor: "green" },
+        })) as { readerSettings: { highlightColor?: string; inkColor?: string } };
+        expect(validated.readerSettings.highlightColor).toBe("green");
+
+        const { highlightColor: _omitted, ...legacyReaderSettings } = settings.readerSettings;
+        const legacy = validateSyncDomain("settings", JSON.stringify({
+            ...settings,
+            readerSettings: legacyReaderSettings,
+        })) as { readerSettings: { highlightColor?: string } };
+        expect(legacy.readerSettings.highlightColor).toBeUndefined();
+    });
+
+    it("fills highlight default when rehydrating or migrating settings without it", async () => {
+        const persisted = persistedSnapshot((state) => {
+            delete state.settings.readerSettings.highlightColor;
+            state.settings.readerSettings.inkColor = "red";
+            state.settings.readerSettings.fontSize = 24;
+        });
+        await withRehydrated(persisted, () => {
+            const reader = useSettingsStore.getState().settings.readerSettings;
+            expect(reader.highlightColor).toBe("yellow");
+            expect(reader.inkColor).toBe("red");
+            expect(reader.fontSize).toBe(24);
+        });
+
+        const migrated = migrate()({
+            settings: {
+                readerSettings: {
+                    theme: "light",
+                    fontSize: 22,
+                    inkColor: "green",
+                },
+            },
+        }, 16);
+        expect(migrated.settings.readerSettings.highlightColor).toBe("yellow");
+        expect(migrated.settings.readerSettings.inkColor).toBe("green");
+        expect(migrated.settings.readerSettings.fontSize).toBe(22);
+    });
 });

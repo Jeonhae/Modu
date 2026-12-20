@@ -329,6 +329,7 @@ export interface ReaderSettings {
     mediaOverlaySpeed?: number;
     inkColor?: HighlightColor;
     inkWidth?: InkWidthLevel;
+    highlightColor?: HighlightColor;
 }
 
 export type LibraryViewMode = "grid" | "list" | "compact";

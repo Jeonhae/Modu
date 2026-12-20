@@ -239,6 +239,7 @@ const ReaderSettingsSchema = z.object({
     virtualScrolling: z.boolean(),
     inkColor: highlightColor.optional(),
     inkWidth: z.number().int().min(1).max(3).optional(),
+    highlightColor: highlightColor.optional(),
 });
 
 const VocabularySettingsSchema = z.object({

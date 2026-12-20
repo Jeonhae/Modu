@@ -40,6 +40,7 @@ const defaultReaderSettings: ReaderSettings = {
     virtualScrolling: false,
     inkColor: "blue",
     inkWidth: 2,
+    highlightColor: "yellow",
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -256,7 +257,7 @@ export const useSettingsStore = create<SettingsStore>()(
         }),
         {
             name: "modu-settings",
-            version: 16,
+            version: 17,
             storage: deferredJsonStorage,
             partialize: memoizePartialize(
                 (state) => [state.showDiscover, state.showFeeds, state.settings, state.stats, state.settingsLastModifiedAt, state.readingSetupStep, state.readingOutbox, state.rhythmOutbox],
@@ -383,6 +384,10 @@ export const useSettingsStore = create<SettingsStore>()(
                 // default rather than persisting a value the UI can no longer select.
                 if (state.settings?.librarySortBy === "series") {
                     state.settings.librarySortBy = defaultAppSettings.librarySortBy;
+                }
+
+                if (version < 17 && state.settings && isRecord(state.settings.readerSettings) && state.settings.readerSettings.highlightColor === undefined) {
+                    state.settings.readerSettings.highlightColor = defaultReaderSettings.highlightColor;
                 }
 
                 if (!state.settings) {
