@@ -5,6 +5,25 @@ export type PdfAnnotationMode = "none" | "highlight" | "pen" | "text" | "erase";
 
 export type AnnotationColorTarget = "ink" | "highlight" | "none";
 
+const REFLOWABLE_TEXT_FORMATS = new Set(["epub", "mobi", "azw", "azw3", "fb2"]);
+
+export function isReflowableTextFormat(format: BookFormat | string | undefined): boolean {
+    return typeof format === "string" && REFLOWABLE_TEXT_FORMATS.has(format);
+}
+
+export function isHighlightToolAvailable(format: BookFormat | string | undefined): boolean {
+    return format === "pdf" || isReflowableTextFormat(format);
+}
+
+export function isAnnotationToolAvailable(
+    format: BookFormat | string | undefined,
+    tool: ReaderAnnotationTool,
+): boolean {
+    if (tool === "text") return format === "pdf";
+    if (tool === "highlight") return isHighlightToolAvailable(format);
+    return true;
+}
+
 export type ReaderBackAction =
     | "closeAnnotation"
     | "closeColorPicker"
@@ -28,6 +47,8 @@ export interface AnnotationColorChangeHandlers {
     onInkColorChange: (color: HighlightColor) => void;
     /** Persist the ink preference; Highlight never touches the ink preference. */
     onInkPreferencePersist?: (color: HighlightColor) => void;
+    /** Persist the shared PDF/reflow highlight preference. */
+    onHighlightPreferencePersist?: (color: HighlightColor) => void;
 }
 
 /**
@@ -54,13 +75,13 @@ export function mapAnnotationToolToPdfMode(
     }
 }
 
-/** Pen and PDF Text notes share the persisted ink colour; PDF Highlight keeps its own. */
+/** Pen and PDF Text notes share ink; PDF Highlight and reflow Highlighter share highlight. */
 export function resolveAnnotationColorTarget(
     tool: ReaderAnnotationTool,
-    isPdfFormat: boolean,
+    _isPdfFormat: boolean,
 ): AnnotationColorTarget {
     if (tool === "eraser") return "none";
-    if (isPdfFormat && tool === "highlight") return "highlight";
+    if (tool === "highlight") return "highlight";
     return "ink";
 }
 
@@ -74,6 +95,7 @@ export function applyAnnotationColorChange(
     if (target === "none") return;
     if (target === "highlight") {
         handlers.onHighlightColorChange(color);
+        handlers.onHighlightPreferencePersist?.(color);
         return;
     }
     handlers.onInkColorChange(color);

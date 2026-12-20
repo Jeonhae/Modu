@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReaderAnnotationPanel } from "../src/features/reader/components/ReaderAnnotationPanel";
 import {
   isAnnotationPanelPageNavigationEnabled,
+  isAnnotationToolAvailable,
+  isHighlightToolAvailable,
   isReaderChromeVisible,
   mapAnnotationToolToPdfMode,
   resolveAndroidBackAction,
@@ -86,21 +88,33 @@ describe("ReaderAnnotationPanel", () => {
     expect(document.body.textContent).toBe("");
   });
 
-  it("shows shared tools and no PDF-only tools for reflowable books", () => {
-    renderPanel({ format: "epub" });
-    expect(buttonByName("Pen")).toBeTruthy();
-    expect(buttonByName("Eraser")).toBeTruthy();
-    expect(buttonByName("Highlight")).toBeUndefined();
+  it("shows Highlight for reflowable text formats and keeps Text PDF-only", () => {
+    for (const format of ["epub", "mobi", "azw", "azw3", "fb2"] as const) {
+      renderPanel({ format, activeTool: "highlight", annotationMode: "none" });
+      const highlight = buttonByName("Highlight");
+      expect(highlight, `missing Highlight for ${format}`).toBeTruthy();
+      expect(highlight?.getAttribute("title")).toBe("Highlight text");
+      expect(buttonByName("Text")).toBeUndefined();
+      expect(buttonByName("Pen")).toBeTruthy();
+      expect(buttonByName("Eraser")).toBeTruthy();
+      expect(swatches()).toHaveLength(6);
+      expect(buttonByName("Previous page")).toBeUndefined();
+      act(() => root?.unmount());
+      host = document.createElement("div");
+      document.body.append(host);
+      root = createRoot(host);
+    }
+  });
+
+  it("exposes reflowable Highlight state and title accessibly and disables widths", () => {
+    const props = renderPanel({ format: "epub", activeTool: "highlight", annotationMode: "none" });
+    const highlight = buttonByName("Highlight");
+    expect(highlight?.getAttribute("title")).toBe("Highlight text");
+    expect(highlight?.getAttribute("aria-pressed")).toBe("true");
     expect(buttonByName("Text")).toBeUndefined();
-    expect(swatches()).toHaveLength(6);
-    expect(buttonByName("Thin")).toBeTruthy();
-    expect(buttonByName("Medium")).toBeTruthy();
-    expect(buttonByName("Thick")).toBeTruthy();
-    expect(buttonByName("Undo")).toBeTruthy();
-    expect(buttonByName("Redo")).toBeTruthy();
-    expect(buttonByName("Done")).toBeTruthy();
-    expect(buttonByName("Previous page")).toBeUndefined();
-    expect(buttonByName("Next page")).toBeUndefined();
+    expect(buttonByName("Thin")?.disabled).toBe(true);
+    act(() => highlight?.click());
+    expect(props.onToolChange).toHaveBeenCalledWith("highlight");
   });
 
   it("shows PDF Highlight and Text tools plus fixed-layout page navigation", () => {
@@ -342,13 +356,19 @@ describe("annotation panel reader helpers", () => {
     expect(mapAnnotationToolToPdfMode("text", false)).toBe("none");
   });
 
-  it("routes colour changes by active tool", () => {
+  it("routes reflow highlight swatches to the highlight category", () => {
     expect(resolveAnnotationColorTarget("pen", false)).toBe("ink");
     expect(resolveAnnotationColorTarget("text", true)).toBe("ink");
     expect(resolveAnnotationColorTarget("highlight", true)).toBe("highlight");
-    expect(resolveAnnotationColorTarget("highlight", false)).toBe("ink");
+    expect(resolveAnnotationColorTarget("highlight", false)).toBe("highlight");
     expect(resolveAnnotationColorTarget("eraser", true)).toBe("none");
     expect(resolveAnnotationColorTarget("eraser", false)).toBe("none");
+    expect(isHighlightToolAvailable("epub")).toBe(true);
+    expect(isHighlightToolAvailable("pdf")).toBe(true);
+    expect(isHighlightToolAvailable("cbz")).toBe(false);
+    expect(isAnnotationToolAvailable("cbz", "highlight")).toBe(false);
+    expect(isAnnotationToolAvailable("epub", "text")).toBe(false);
+    expect(isAnnotationToolAvailable("pdf", "text")).toBe(true);
   });
 
   it("pins reader chrome whenever the annotation panel is open or drawing mode is active", () => {

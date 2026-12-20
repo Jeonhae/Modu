@@ -92,6 +92,7 @@ import {
 } from "./hooks/useReactiveDocumentAnnotations";
 import {
     applyAnnotationColorChange,
+    isAnnotationToolAvailable,
     isReaderChromeVisible,
     mapAnnotationToolToPdfMode,
     resolveAndroidBackAction,
@@ -150,6 +151,7 @@ const BookReaderPage = memo(function BookReaderPage() {
             speedReadEnabled: state.settings.speedReadEnabled,
         }))
     );
+    const highlightColor = settings.readerSettings.highlightColor ?? "yellow";
     const persistReaderSettings = useSettingsStore((state) => state.updateReaderSettings);
     const updateTtsSettings = useSettingsStore((state) => state.updateTtsSettings);
     const readerZoomRef = useRef(settings.readerSettings.zoom);
@@ -175,7 +177,6 @@ const BookReaderPage = memo(function BookReaderPage() {
     const [resolvedPdfPath, setResolvedPdfPath] = useState("");
     const [resolvedNativePath, setResolvedNativePath] = useState("");
     const [isPresentationFullscreen, setIsPresentationFullscreen] = useState(false);
-    const [pdfHighlightColor, setPdfHighlightColor] = useState<HighlightColor>("yellow");
     const [pdfHasOutline, setPdfHasOutline] = useState(false);
 
     const pageTurnWordTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1340,15 +1341,17 @@ const BookReaderPage = memo(function BookReaderPage() {
     }, []);
 
     const handleAnnotationToolChange = useCallback((tool: ReaderAnnotationTool) => {
-        if (!isPdfFormat && (tool === "highlight" || tool === "text")) {
+        const activeFormat = currentBook?.format ?? "epub";
+        if (!isAnnotationToolAvailable(activeFormat, tool)) {
             return;
         }
         annotationController.selectTool(tool);
-    }, [annotationController.selectTool, isPdfFormat]);
+    }, [annotationController.selectTool, currentBook?.format]);
 
     const handleAnnotationColorChange = useCallback((color: HighlightColor) => {
         applyAnnotationColorChange(annotationController.activeTool, isPdfFormat, color, {
-            onHighlightColorChange: setPdfHighlightColor,
+            onHighlightColorChange: () => { },
+            onHighlightPreferencePersist: (nextHighlightColor) => updateReaderSettings({ highlightColor: nextHighlightColor }),
             onInkColorChange: annotationController.setInkColor,
             onInkPreferencePersist: (inkColor) => updateReaderSettings({ inkColor }),
         });
@@ -1356,7 +1359,6 @@ const BookReaderPage = memo(function BookReaderPage() {
         annotationController.activeTool,
         annotationController.setInkColor,
         isPdfFormat,
-        setPdfHighlightColor,
         updateReaderSettings,
     ]);
 
@@ -1719,7 +1721,7 @@ const BookReaderPage = memo(function BookReaderPage() {
         const normalizedAnnotation = normalizePdfAnnotation(partialAnnotation, {
             bookId: currentBookId,
             pageNumber: pdfCurrentPage,
-            highlightColor: pdfHighlightColor,
+            highlightColor,
             inkColor: annotationController.inkColor,
             inkWidth: annotationController.inkWidth,
             chapterInfo,
@@ -1762,8 +1764,8 @@ const BookReaderPage = memo(function BookReaderPage() {
         currentBookId,
         getBookAnnotations,
         getCurrentChapterInfo,
+        highlightColor,
         pdfCurrentPage,
-        pdfHighlightColor,
         recordInkHistory,
         updateAnnotation,
     ]);
@@ -2273,7 +2275,7 @@ const BookReaderPage = memo(function BookReaderPage() {
                                 showControls={shouldShowReaderChrome}
                                 annotations={annotations}
                                 annotationMode={pdfAnnotationMode}
-                                highlightColor={pdfHighlightColor}
+                                highlightColor={highlightColor}
                                 penColor={annotationController.inkColor}
                                 penWidth={INK_WIDTH_VALUES[annotationController.inkWidth]}
                                 onAnnotationAdd={handlePdfAnnotationAdd}
@@ -2325,7 +2327,7 @@ const BookReaderPage = memo(function BookReaderPage() {
                 activeTool={annotationController.activeTool}
                 inkColor={annotationController.inkColor}
                 inkWidth={annotationController.inkWidth}
-                highlightColor={pdfHighlightColor}
+                highlightColor={highlightColor}
                 annotationMode={pdfAnnotationMode}
                 pageNumber={isPdfFormat ? pdfCurrentPage : (location?.pageInfo?.currentPage ?? 1)}
                 totalPages={isPdfFormat ? pdfTotalPages : (location?.pageInfo?.totalPages ?? 0)}

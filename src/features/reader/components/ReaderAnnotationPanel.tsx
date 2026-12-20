@@ -14,7 +14,11 @@ import { INK_WIDTH_VALUES } from "../../../core/lib/ink-annotation";
 import { cn } from "../../../core/lib/utils";
 import type { BookFormat, HighlightColor, InkWidthLevel } from "../../../core/types";
 import type { ReaderAnnotationTool } from "../hooks/useReaderAnnotationController";
-import { isAnnotationPanelPageNavigationEnabled, type PdfAnnotationMode } from "../lib/annotation-panel";
+import {
+    isAnnotationPanelPageNavigationEnabled,
+    isHighlightToolAvailable,
+    type PdfAnnotationMode,
+} from "../lib/annotation-panel";
 import { Button, IconButton } from "../../../ui";
 
 export interface ReaderAnnotationPanelProps {
@@ -85,6 +89,7 @@ export function ReaderAnnotationPanel({
     if (!open) return null;
 
     const isPdf = format === "pdf";
+    const showsHighlight = isHighlightToolAvailable(format);
     const showsPageNavigation = isAnnotationPanelPageNavigationEnabled(format);
     const effectiveTool: ReaderAnnotationTool = activeTool !== "none"
         ? activeTool
@@ -100,7 +105,7 @@ export function ReaderAnnotationPanel({
 
     const isEraser = effectiveTool === "eraser";
     const isInkTool = effectiveTool === "pen" || effectiveTool === "eraser";
-    const usesHighlightColor = isPdf && effectiveTool === "highlight";
+    const usesHighlightColor = effectiveTool === "highlight";
     const activeColor = isEraser ? null : usesHighlightColor ? highlightColor : inkColor;
 
     const tools: Array<{
@@ -111,8 +116,10 @@ export function ReaderAnnotationPanel({
     }> = [
         { tool: "pen", label: "Pen", title: "Freehand pen", icon: <Pencil className="h-4 w-4" /> },
         { tool: "eraser", label: "Eraser", title: "Eraser", icon: <Eraser className="h-4 w-4" /> },
-        ...(isPdf ? [
+        ...(showsHighlight ? [
             { tool: "highlight" as const, label: "Highlight", title: "Highlight text", icon: <Highlighter className="h-4 w-4" /> },
+        ] : []),
+        ...(isPdf ? [
             { tool: "text" as const, label: "Text", title: "Add note", icon: <Type className="h-4 w-4" /> },
         ] : []),
     ];

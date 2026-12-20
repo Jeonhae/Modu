@@ -200,16 +200,19 @@ describe("PDF colour routing", () => {
 
     it("routes highlight colours separately from ink tools and ignores the eraser", () => {
         const onHighlightColorChange = vi.fn();
+        const onHighlightPreferencePersist = vi.fn();
         const onInkColorChange = vi.fn();
         const onInkPreferencePersist = vi.fn();
         const handlers = {
             onHighlightColorChange,
+            onHighlightPreferencePersist,
             onInkColorChange,
             onInkPreferencePersist,
         };
 
         applyAnnotationColorChange("highlight", true, "green", handlers);
         expect(onHighlightColorChange).toHaveBeenCalledWith("green");
+        expect(onHighlightPreferencePersist).toHaveBeenCalledWith("green");
         expect(onInkColorChange).not.toHaveBeenCalled();
         expect(onInkPreferencePersist).not.toHaveBeenCalled();
 
@@ -217,6 +220,7 @@ describe("PDF colour routing", () => {
         expect(onInkColorChange).toHaveBeenLastCalledWith("red");
         expect(onInkPreferencePersist).toHaveBeenLastCalledWith("red");
         expect(onHighlightColorChange).toHaveBeenCalledTimes(1);
+        expect(onHighlightPreferencePersist).toHaveBeenCalledTimes(1);
 
         applyAnnotationColorChange("text", true, "purple", handlers);
         expect(onInkColorChange).toHaveBeenLastCalledWith("purple");
@@ -226,6 +230,7 @@ describe("PDF colour routing", () => {
         expect(onInkColorChange).toHaveBeenCalledTimes(2);
         expect(onInkPreferencePersist).toHaveBeenCalledTimes(2);
         expect(onHighlightColorChange).toHaveBeenCalledTimes(1);
+        expect(onHighlightPreferencePersist).toHaveBeenCalledTimes(1);
     });
 
     it("keeps highlight and ink colour selections separate in a wired panel", () => {
@@ -249,6 +254,7 @@ describe("PDF colour routing", () => {
                     onToolChange={setActiveTool}
                     onColorChange={(color) => applyAnnotationColorChange(activeTool, true, color, {
                         onHighlightColorChange: setHighlightColor,
+                        onHighlightPreferencePersist: vi.fn(),
                         onInkColorChange: setInkColor,
                         onInkPreferencePersist,
                     })}
@@ -294,6 +300,70 @@ describe("PDF colour routing", () => {
         expect(pressed()).toEqual(["Purple colour"]);
         expect(onInkPreferencePersist).toHaveBeenLastCalledWith("purple");
         expect(onInkPreferencePersist).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps reflow highlight and ink colors independent and persists highlight color", () => {
+        const onHighlightPreferencePersist = vi.fn();
+        const onInkPreferencePersist = vi.fn();
+
+        function ReflowPanelHarness() {
+            const [activeTool, setActiveTool] = React.useState<ReaderAnnotationTool>("highlight");
+            const [inkColor, setInkColor] = React.useState<HighlightColor>("blue");
+            const [highlightColor, setHighlightColor] = React.useState<HighlightColor>("yellow");
+            return (
+                <ReaderAnnotationPanel
+                    open
+                    format="epub"
+                    activeTool={activeTool}
+                    inkColor={inkColor}
+                    inkWidth={2}
+                    highlightColor={highlightColor}
+                    annotationMode="none"
+                    pageNumber={1}
+                    totalPages={10}
+                    onToolChange={setActiveTool}
+                    onColorChange={(color) => applyAnnotationColorChange(activeTool, false, color, {
+                        onHighlightColorChange: setHighlightColor,
+                        onHighlightPreferencePersist,
+                        onInkColorChange: setInkColor,
+                        onInkPreferencePersist,
+                    })}
+                    onWidthChange={() => { }}
+                    onUndo={() => { }}
+                    onRedo={() => { }}
+                    onClose={() => { }}
+                    onPrevPage={() => { }}
+                    onNextPage={() => { }}
+                />
+            );
+        }
+
+        const container = render(<ReflowPanelHarness />);
+        const pressed = () => swatches(container)
+            .filter((button) => button.getAttribute("aria-pressed") === "true")
+            .map((button) => button.getAttribute("aria-label"));
+        const clickSwatch = (label: string) => {
+            const button = swatches(container).find((swatch) => swatch.getAttribute("aria-label") === label)!;
+            act(() => { button.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+        };
+        const clickButton = (label: string) => {
+            const button = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+            act(() => { button.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+        };
+
+        expect(pressed()).toEqual(["Yellow colour"]);
+        clickSwatch("Purple colour");
+        expect(pressed()).toEqual(["Purple colour"]);
+        expect(onHighlightPreferencePersist).toHaveBeenLastCalledWith("purple");
+        expect(onInkPreferencePersist).not.toHaveBeenCalled();
+        expect(container.querySelector<HTMLButtonElement>('button[aria-label="Thin"]')?.disabled).toBe(true);
+
+        clickButton("Pen");
+        expect(pressed()).toEqual(["Blue colour"]);
+        clickSwatch("Red colour");
+        expect(pressed()).toEqual(["Red colour"]);
+        expect(onInkPreferencePersist).toHaveBeenLastCalledWith("red");
+        expect(onHighlightPreferencePersist).toHaveBeenCalledTimes(1);
     });
 });
 
