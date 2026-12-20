@@ -209,6 +209,46 @@ function makeSelectionControllerHarness(options: { failRangeAnchor?: boolean } =
     };
 }
 
+function runFallbackSelectionScript(
+    doc: Document,
+    getSelection: () => any,
+    options: { cfi?: string; setSelectionNavLockUntil?: (until: number) => void } = {},
+) {
+    const frame = { getBoundingClientRect: () => new DOMRect(0, 0, 400, 600) };
+    const win: any = { frameElement: frame, matchMedia: () => ({ matches: false }), parent: { postMessage: vi.fn() } };
+    Object.defineProperty(doc, "defaultView", { configurable: true, value: win });
+    Object.defineProperty(doc, "getSelection", { configurable: true, value: getSelection });
+    const controller = new FoliateSelectionController({
+        getView: () => ({ renderer: { getContents: () => [{ index: 0, doc }] } }),
+        getBook: () => ({}),
+        getCFIFromRange: () => options.cfi ?? "cfi",
+        pendingTimeouts: new Set(),
+        setSelectionNavLockUntil: options.setSelectionNavLockUntil ?? (() => {}),
+        getLastAnnotationActivatedAt: () => 0,
+    });
+    (controller as any).injectSelectionScript(doc, 0);
+    const script = doc.head.querySelector("script") as HTMLScriptElement;
+    const run = new Function("window", "document", "setTimeout", "clearTimeout", script.textContent ?? "");
+    run(win, doc, window.setTimeout.bind(window), window.clearTimeout.bind(window));
+    return {
+        controller,
+        win,
+        postMessage: win.parent.postMessage as ReturnType<typeof vi.fn>,
+    };
+}
+
+function dispatchFallbackPointer(doc: Document, type: string, props: Record<string, unknown>) {
+    const event = new Event(type, { bubbles: true });
+    Object.assign(event, props);
+    doc.dispatchEvent(event);
+}
+
+function dispatchFallbackTouch(doc: Document, type: string, touch: { clientX: number; clientY: number }) {
+    const event = new Event(type, { bubbles: true });
+    Object.assign(event, { changedTouches: [touch], touches: type === "touchend" ? [] : [touch] });
+    doc.dispatchEvent(event);
+}
+
 afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -1001,9 +1041,148 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         doc.dispatchEvent(new Event("selectionchange"));
         doc.dispatchEvent(new MouseEvent("mouseup"));
         vi.advanceTimersByTime(100);
-        expect(win.parent.postMessage).not.toHaveBeenCalled();
+        const messages = () => win.parent.postMessage.mock.calls.map(([data]: any[]) => data);
+        expect(messages().some((data) => data?.type === "foliate-selection")).toBe(false);
+        expect(messages()).toContainEqual(expect.objectContaining({
+            type: "foliate-selection-interaction-start",
+            sectionIndex: 0,
+        }));
         vi.advanceTimersByTime(300);
         expect(win.parent.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "foliate-selection", sectionIndex: 0 }), "*");
+        const types = messages().map((data) => data?.type);
+        expect(types.lastIndexOf("foliate-selection")).toBeGreaterThan(types.indexOf("foliate-selection-interaction-start"));
+        controller.destroy();
+        vi.useRealTimers();
+    });
+
+    it("sets nav lock and resets fallback dedup on cleared and interaction-start messages", () => {
+        const doc = document.implementation.createHTMLDocument("fallback-lifecycle");
+        const frame = { getBoundingClientRect: () => new DOMRect(0, 0, 400, 600) };
+        Object.defineProperty(doc, "defaultView", { configurable: true, value: { frameElement: frame, matchMedia: () => ({ matches: false }) } });
+        const range = { cloneRange: () => range, getClientRects: () => [new DOMRect(10, 20, 30, 10)], getBoundingClientRect: () => new DOMRect(10, 20, 30, 10) };
+        Object.defineProperty(doc, "getSelection", {
+            configurable: true,
+            value: () => ({ isCollapsed: false, rangeCount: 1, toString: () => "hello", getRangeAt: () => range }),
+        });
+        const order: string[] = [];
+        const callback = vi.fn(() => order.push("callback"));
+        const navLock = vi.fn(() => order.push("navLock"));
+        const onSelectionCleared = vi.fn();
+        const onSelectionInteractionStart = vi.fn();
+        const controller = new FoliateSelectionController({
+            getView: () => ({ renderer: { getContents: () => [{ index: 0, doc }] } }),
+            getBook: () => ({}),
+            getViewScale: () => 1,
+            getCFIFromRange: () => "cfi-a",
+            pendingTimeouts: new Set(),
+            setSelectionNavLockUntil: navLock,
+            getLastAnnotationActivatedAt: () => 0,
+            onSelectionCleared,
+            onSelectionInteractionStart,
+        });
+        controller.setupIframeSelectionListener(callback);
+        const message = (type: string) => window.dispatchEvent(new MessageEvent("message", {
+            source: window,
+            data: { type, sectionIndex: 0, text: "hello", clientX: 20, clientY: 30, rect: { left: 10, top: 15, width: 40, height: 18 } },
+        }));
+        const selection = () => message("foliate-selection");
+        selection();
+        expect(callback).toHaveBeenCalledTimes(1);
+        expect(navLock).toHaveBeenCalledWith(Date.now() + 2000);
+        expect(order.slice(0, 2)).toEqual(["navLock", "callback"]);
+
+        selection();
+        expect(callback).toHaveBeenCalledTimes(1);
+
+        message("foliate-selection-cleared");
+        expect(onSelectionCleared).toHaveBeenCalledTimes(1);
+        selection();
+        expect(callback).toHaveBeenCalledTimes(2);
+        selection();
+        expect(callback).toHaveBeenCalledTimes(2);
+
+        message("foliate-selection-interaction-start");
+        expect(onSelectionInteractionStart).toHaveBeenCalledTimes(1);
+        selection();
+        expect(callback).toHaveBeenCalledTimes(3);
+        controller.destroy();
+    });
+
+    it("detects a changed fallback selection when only the range nodes differ", () => {
+        vi.useFakeTimers();
+        const doc = document.implementation.createHTMLDocument("fallback-node-key");
+        const nodeA = {};
+        const nodeB = {};
+        const makeRange = (node: any) => ({
+            startContainer: node,
+            startOffset: 0,
+            endContainer: node,
+            endOffset: 5,
+            getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+        });
+        let currentRange = makeRange(nodeA);
+        const { controller, postMessage } = runFallbackSelectionScript(doc, () => ({
+            isCollapsed: false,
+            rangeCount: 1,
+            toString: () => "hello",
+            getRangeAt: () => currentRange,
+        }));
+        doc.dispatchEvent(new Event("touchstart"));
+        doc.dispatchEvent(new Event("touchend"));
+        currentRange = makeRange(nodeB);
+        doc.dispatchEvent(new Event("selectionchange"));
+        const messages = () => postMessage.mock.calls.map(([data]: any[]) => data);
+        expect(messages()).toContainEqual(expect.objectContaining({
+            type: "foliate-selection-interaction-start",
+            sectionIndex: 0,
+        }));
+        vi.advanceTimersByTime(300);
+        expect(messages()).toContainEqual(expect.objectContaining({
+            type: "foliate-selection",
+            sectionIndex: 0,
+            text: "hello",
+        }));
+        controller.destroy();
+        vi.useRealTimers();
+    });
+
+    it("posts foliate-tap with hasSelection true when tapping over an existing fallback selection", () => {
+        vi.useFakeTimers();
+        const doc = document.implementation.createHTMLDocument("fallback-tap-selection");
+        const node = {};
+        const range = {
+            startContainer: node,
+            startOffset: 0,
+            endContainer: node,
+            endOffset: 5,
+            getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+        };
+        const { controller, postMessage } = runFallbackSelectionScript(doc, () => ({
+            isCollapsed: false,
+            rangeCount: 1,
+            toString: () => "hello",
+            getRangeAt: () => range,
+        }));
+        dispatchFallbackPointer(doc, "pointerdown", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+        });
+        dispatchFallbackPointer(doc, "pointerup", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+        });
+        expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
+            type: "foliate-tap",
+            sectionIndex: 0,
+            hasSelection: true,
+        }), "*");
+
+        postMessage.mockClear();
+        dispatchFallbackTouch(doc, "touchstart", { clientX: 10, clientY: 20 });
+        dispatchFallbackTouch(doc, "touchend", { clientX: 10, clientY: 20 });
+        expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
+            type: "foliate-tap",
+            sectionIndex: 0,
+            hasSelection: true,
+        }), "*");
         controller.destroy();
         vi.useRealTimers();
     });

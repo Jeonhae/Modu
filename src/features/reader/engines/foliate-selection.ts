@@ -190,6 +190,7 @@ export class FoliateSelectionController {
                                             return;
                                         }
                                         this.postMessageSelectionKeys.set(sectionIndex, key);
+                                        this.host.setSelectionNavLockUntil(Date.now() + 2000);
                                         try {
                                             callback(payload);
                                         } catch {
@@ -1012,8 +1013,6 @@ export class FoliateSelectionController {
             (function() {
                 let lastSelection = '';
                 let lastSelectionKey = '';
-                let lastSelectionCapturedAt = 0;
-                let lastTapNotifiedAt = 0;
                 let captureTimer = null;
                 let keyboardTimer = null;
                 let pointer = null;
@@ -1023,7 +1022,6 @@ export class FoliateSelectionController {
                 let touchSelectionStarted = false;
                 let touchDragInteractionStarted = false;
                 let pendingLongPress = false;
-                let touchInteractionPendingStart = false;
                 let lastTouchStartX = 0;
                 let lastTouchStartY = 0;
                 let lastTouchEndedAt = 0;
@@ -1036,15 +1034,30 @@ export class FoliateSelectionController {
                 let lastKeyboardAt = 0;
                 const heldKeys = new Set();
                 const longPressTimers = new Set();
+                const nodeIds = new WeakMap();
+                let nextNodeId = 1;
                 const CAPTURE_DELAY = 12;
                 const TOUCH_SETTLE_DELAY = 260;
                 const KEYBOARD_SETTLE_DELAY = 180;
                 const TAP_MAX_DISTANCE = 10;
                 const TAP_MAX_DURATION = 400;
                 const COMPAT_WINDOW = 1000;
-                const TAP_DEDUP_MS = 150;
                 const MOVEMENT_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
                 const SCROLL_KEYS = new Set([' ', 'PageUp', 'PageDown']);
+
+                function isNodeObject(value) {
+                    return Boolean(value) && (typeof value === 'object' || typeof value === 'function');
+                }
+
+                function nodeId(node) {
+                    if (!isNodeObject(node)) return '';
+                    var id = nodeIds.get(node);
+                    if (!id) {
+                        id = nextNodeId++;
+                        nodeIds.set(node, id);
+                    }
+                    return String(id);
+                }
 
                 function selectionData() {
                     var sel = document.getSelection();
@@ -1057,10 +1070,14 @@ export class FoliateSelectionController {
                 function selectionKeyOf(data) {
                     if (!data) return '';
                     var range = data.range;
+                    var startOffset = range && typeof range.startOffset === 'number' ? range.startOffset : 0;
+                    var endOffset = range && typeof range.endOffset === 'number' ? range.endOffset : 0;
+                    if (!range || !isNodeObject(range.startContainer) || !isNodeObject(range.endContainer)) {
+                        return data.text + '|' + startOffset + '|' + endOffset;
+                    }
                     return data.text
-                        + '|' + (range && range.startContainer ? 'c' : '')
-                        + '|' + (range && typeof range.startOffset === 'number' ? range.startOffset : 0)
-                        + '|' + (range && typeof range.endOffset === 'number' ? range.endOffset : 0);
+                        + '|' + nodeId(range.startContainer) + ':' + startOffset
+                        + '|' + nodeId(range.endContainer) + ':' + endOffset;
                 }
 
                 function currentSelectionKey() {
@@ -1129,7 +1146,6 @@ export class FoliateSelectionController {
                     touchSelectionStarted = false;
                     touchDragInteractionStarted = false;
                     pendingLongPress = false;
-                    touchInteractionPendingStart = false;
                     touchStartSelectionKey = '';
                     lastTouchSelectionEndedAt = 0;
                     heldKeys.clear();
@@ -1156,14 +1172,12 @@ export class FoliateSelectionController {
                     clearKeyboard();
                     clearLongPressTimers();
                     lastSelectionKey = '';
-                    touchInteractionPendingStart = false;
                     emitStart();
                 }
 
                 function startTouchInteraction() {
                     touchSelectionStarted = true;
                     touchDragInteractionStarted = false;
-                    touchInteractionPendingStart = false;
                     startInteraction();
                 }
 
@@ -1178,17 +1192,11 @@ export class FoliateSelectionController {
                         }
                         lastSelection = '';
                         lastSelectionKey = '';
-                        touchInteractionPendingStart = false;
                         return false;
                     }
                     var rect = data.range.getBoundingClientRect();
-                    if (touchInteractionPendingStart) {
-                        touchInteractionPendingStart = false;
-                        emitStart();
-                    }
                     lastSelection = data.text;
                     lastSelectionKey = selectionKeyOf(data);
-                    lastSelectionCapturedAt = Date.now();
                     window.parent.postMessage({
                         type: 'foliate-selection',
                         sectionIndex: ${index},
@@ -1269,7 +1277,6 @@ export class FoliateSelectionController {
                     touchSelectionStarted = false;
                     touchDragInteractionStarted = false;
                     pendingLongPress = false;
-                    touchInteractionPendingStart = false;
                     clearCapture();
                     clearKeyboard();
                     clearLongPressTimers();
@@ -1297,7 +1304,6 @@ export class FoliateSelectionController {
                     touchSelectionStarted = false;
                     touchDragInteractionStarted = false;
                     pendingLongPress = false;
-                    touchInteractionPendingStart = false;
                     lastNonTouchDownAt = 0;
                     if (t) {
                         lastTouchStartX = t.clientX;
@@ -1316,7 +1322,6 @@ export class FoliateSelectionController {
                         touchInputContext = false;
                         touchSelectionStarted = false;
                         touchDragInteractionStarted = false;
-                        touchInteractionPendingStart = false;
                         clearCapture();
                         clearKeyboard();
                         clearLongPressTimers();
@@ -1423,7 +1428,6 @@ export class FoliateSelectionController {
                     touchSelectionStarted = false;
                     touchDragInteractionStarted = false;
                     pendingLongPress = false;
-                    touchInteractionPendingStart = false;
                     startInteraction();
                 }, true);
 
@@ -1465,7 +1469,6 @@ export class FoliateSelectionController {
                     touchSelectionStarted = false;
                     touchDragInteractionStarted = false;
                     pendingLongPress = false;
-                    touchInteractionPendingStart = false;
                 }, true);
 
                 document.addEventListener('touchend', function(e) {
@@ -1489,14 +1492,10 @@ export class FoliateSelectionController {
                     var distance = t ? Math.hypot(t.clientX - lastTouchStartX, t.clientY - lastTouchStartY) : 0;
                     var isTap = !touchMoved && elapsed <= TAP_MAX_DURATION && distance <= TAP_MAX_DISTANCE;
                     if (!isTap) return;
-                    if (current) return;
-                    if (Date.now() - lastTapNotifiedAt < TAP_DEDUP_MS) return;
-                    if (Date.now() - lastSelectionCapturedAt < 420) return;
-                    lastTapNotifiedAt = Date.now();
                     window.parent.postMessage({
                         type: 'foliate-tap',
                         sectionIndex: ${index},
-                        hasSelection: false,
+                        hasSelection: Boolean(current),
                     }, '*');
                 }, { capture: true, passive: true });
 
@@ -1544,14 +1543,10 @@ export class FoliateSelectionController {
                     clearCapture();
                     scheduleCapture(CAPTURE_DELAY, e.clientX, e.clientY);
                     if (!isTap) return;
-                    if (selectionData()) return;
-                    if (Date.now() - lastTapNotifiedAt < TAP_DEDUP_MS) return;
-                    if (Date.now() - lastSelectionCapturedAt < 420) return;
-                    lastTapNotifiedAt = Date.now();
                     window.parent.postMessage({
                         type: 'foliate-tap',
                         sectionIndex: ${index},
-                        hasSelection: false,
+                        hasSelection: Boolean(selectionData()),
                     }, '*');
                 }, true);
 
@@ -1573,7 +1568,6 @@ export class FoliateSelectionController {
                             touchSelectionStarted = false;
                             touchDragInteractionStarted = false;
                             pendingLongPress = false;
-                            touchInteractionPendingStart = false;
                             if (lastSelection) scheduleCapture(CAPTURE_DELAY);
                             return;
                         }
@@ -1590,7 +1584,6 @@ export class FoliateSelectionController {
                         } else if (lastSelectionKey) {
                             if (key && key !== lastSelectionKey && !touchDragInteractionStarted) {
                                 touchDragInteractionStarted = true;
-                                emitDragConfirmed();
                                 touchSelectionStarted = true;
                                 startInteraction();
                             }
@@ -1606,7 +1599,7 @@ export class FoliateSelectionController {
                         touchSelectionStarted = true;
                         touchDragInteractionStarted = false;
                         pendingLongPress = false;
-                        touchInteractionPendingStart = true;
+                        startInteraction();
                         scheduleTouchSettle();
                         return;
                     }
