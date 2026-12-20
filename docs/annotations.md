@@ -29,6 +29,10 @@ Both pages render `components/AnnotationListCard.tsx`. Cards fit their content, 
 
 ## Reader Annotation Flow
 
+### Annotation panel and color preferences
+
+The top-bar Pen button opens one unified annotation panel. Reflowable text formats (EPUB, MOBI, AZW, AZW3, FB2 and RSS articles) show Pen, Eraser, Highlighter (`Highlight`, title `Highlight text`), six shared color swatches, three widths, Undo, Redo and Done. PDFs show the same panel with Highlight and Text note tools plus page navigation; CBZ/CBR comics omit Highlighter and keep page navigation. Pen and PDF Text share the persisted `readerSettings.inkColor` (default blue); PDF Highlight and reflowable Highlighter share a separate persisted `readerSettings.highlightColor` preference (default yellow). Eraser disables swatches, and width controls are disabled for Highlight/Text. Recoloring an existing highlight in `HighlightPopover` edits that annotation only and does not change the global highlight preference.
+
 ### Creating a Highlight (Non-PDF)
 
 1. User selects text in the iframe
