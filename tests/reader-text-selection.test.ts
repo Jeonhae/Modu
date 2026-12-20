@@ -75,13 +75,16 @@ describe("selection lifecycle rules", () => {
     });
 });
 
-function makeSelectionControllerHarness() {
+function makeSelectionControllerHarness(options: { failRangeAnchor?: boolean } = {}) {
     const doc = document.implementation.createHTMLDocument("section");
     const listeners = new Map<string, Array<(event: any) => void>>();
     const winListeners = new Map<string, Array<(event: any) => void>>();
     const range = {
         startContainer: { ownerDocument: doc },
-        cloneRange: () => range,
+        cloneRange: () => {
+            if (options.failRangeAnchor) throw new Error("force synthetic anchor");
+            return range;
+        },
         getClientRects: () => [new DOMRect(10, 20, 30, 10)],
         getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
     };
@@ -106,12 +109,17 @@ function makeSelectionControllerHarness() {
     };
     const win: any = {
         addEventListener: (type: string, handler: (event: any) => void) => add(winListeners, type, handler),
+        removeEventListener: (type: string, handler: (event: any) => void) => remove(winListeners, type, handler),
         matchMedia: () => ({ matches: false }),
     };
     Object.defineProperty(doc, "defaultView", { configurable: true, value: win });
     Object.defineProperty(doc, "addEventListener", {
         configurable: true,
         value: (type: string, handler: (event: any) => void) => add(listeners, type, handler),
+    });
+    Object.defineProperty(doc, "removeEventListener", {
+        configurable: true,
+        value: (type: string, handler: (event: any) => void) => remove(listeners, type, handler),
     });
     const ownerDocListeners = new Map<string, Array<(event: any) => void>>();
     const ownerWinListeners = new Map<string, Array<(event: any) => void>>();
@@ -132,16 +140,19 @@ function makeSelectionControllerHarness() {
         getBoundingClientRect: () => new DOMRect(100, 50, 600, 900),
     } as unknown as HTMLIFrameElement;
     const callback = vi.fn();
+    const onSelectionCleared = vi.fn();
     const onSelectionInteractionStart = vi.fn();
     const onSelectionDragConfirmed = vi.fn();
+    const contents: Array<{ index: number; doc: Document }> = [{ index: 0, doc }];
     const controller = new FoliateSelectionController({
-        getView: () => ({ renderer: { getContents: () => [{ index: 0, doc }] } }),
+        getView: () => ({ renderer: { getContents: () => contents } }),
         getBook: () => ({}),
         getViewScale: () => 2,
         getCFIFromRange: () => "epubcfi(/6/2!/4/2,/1:0,/1:5)",
         pendingTimeouts: new Set(),
         setSelectionNavLockUntil: () => {},
         getLastAnnotationActivatedAt: () => 0,
+        onSelectionCleared,
         onSelectionInteractionStart,
         onSelectionDragConfirmed,
     });
@@ -158,15 +169,27 @@ function makeSelectionControllerHarness() {
     const fireOwnerDoc = (type: string, event: any = {}) => {
         for (const listener of ownerDocListeners.get(type) ?? []) listener(event);
     };
-    const setSelection = (text: string, collapsed = false) => {
+    const setSelectionValue = (text: string, collapsed = false) => {
         selection = collapsed
             ? { isCollapsed: true, rangeCount: 0, toString: () => "", getRangeAt: () => range }
             : { isCollapsed: false, rangeCount: 1, toString: () => text, getRangeAt: () => range };
+    };
+    const setSelection = (text: string, collapsed = false) => {
+        setSelectionValue(text, collapsed);
         fireDoc("selectionchange");
+    };
+    const setOwnerVisibility = (state: "visible" | "hidden") => {
+        ownerDoc.visibilityState = state;
+        fireOwnerDoc("visibilitychange");
+    };
+    const setContents = (next: Array<{ index: number; doc: Document }>) => {
+        contents.splice(0, contents.length, ...next);
     };
     return {
         controller,
+        doc,
         callback,
+        onSelectionCleared,
         onSelectionInteractionStart,
         onSelectionDragConfirmed,
         fireDoc,
@@ -174,9 +197,15 @@ function makeSelectionControllerHarness() {
         fireOwnerWin,
         fireOwnerDoc,
         setSelection,
+        setSelectionValue,
+        setOwnerVisibility,
+        setContents,
         ownerListenerCount: () =>
             [...ownerDocListeners.values()].reduce((total, list) => total + list.length, 0)
             + [...ownerWinListeners.values()].reduce((total, list) => total + list.length, 0),
+        iframeListenerCount: () =>
+            [...listeners.values()].reduce((total, list) => total + list.length, 0)
+            + [...winListeners.values()].reduce((total, list) => total + list.length, 0),
     };
 }
 
@@ -443,11 +472,27 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         expect(h.callback.mock.calls[0][0]).toMatchObject({ text: "world" });
     });
 
-    it("removes owner-window and owner-document listeners on destroy", () => {
+    it("removes owner and iframe listeners and clears pending timers on destroy", () => {
         const h = makeSelectionControllerHarness();
         expect(h.ownerListenerCount()).toBeGreaterThan(0);
+        expect(h.iframeListenerCount()).toBeGreaterThan(0);
+        h.setSelection("hello");
         h.controller.destroy();
         expect(h.ownerListenerCount()).toBe(0);
+        expect(h.iframeListenerCount()).toBe(0);
+        vi.advanceTimersByTime(500);
+        expect(h.callback).not.toHaveBeenCalled();
+        h.setSelection("world");
+        vi.advanceTimersByTime(500);
+        expect(h.callback).not.toHaveBeenCalled();
+
+        const keyboardHarness = makeSelectionControllerHarness();
+        keyboardHarness.fireDoc("keydown", { key: "Shift", shiftKey: true });
+        keyboardHarness.setSelection("hello");
+        keyboardHarness.fireDoc("keyup", { key: "Shift", shiftKey: false });
+        keyboardHarness.controller.destroy();
+        vi.advanceTimersByTime(500);
+        expect(keyboardHarness.callback).not.toHaveBeenCalled();
     });
 
     it("clears the touch compatibility mouse guard on a real pointerdown in the same millisecond", () => {
@@ -654,5 +699,239 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         expect(blurHarness.onSelectionInteractionStart.mock.calls.length).toBe(blurStarts + 1);
         expect(blurHarness.callback).toHaveBeenCalledTimes(1);
         expect(blurHarness.callback.mock.calls[0][0]).toMatchObject({ text: "after blur" });
+    });
+
+    it("clears a reported selection after mouse click collapse exactly once", () => {
+        const h = makeSelectionControllerHarness();
+        h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        h.setSelection("hello");
+        h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20 });
+        vi.advanceTimersByTime(20);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        expect(h.onSelectionCleared).not.toHaveBeenCalled();
+
+        h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 2, clientX: 40, clientY: 20 });
+        h.setSelection("", true);
+        vi.advanceTimersByTime(500);
+        expect(h.onSelectionCleared).not.toHaveBeenCalled();
+        h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 2, clientX: 40, clientY: 20 });
+        vi.advanceTimersByTime(20);
+        expect(h.onSelectionCleared).toHaveBeenCalledTimes(1);
+        h.setSelection("", true);
+        vi.advanceTimersByTime(100);
+        expect(h.onSelectionCleared).toHaveBeenCalledTimes(1);
+
+        h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 3, clientX: 10, clientY: 20 });
+        h.setSelection("again");
+        h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 3, clientX: 40, clientY: 20 });
+        vi.advanceTimersByTime(20);
+        expect(h.callback).toHaveBeenCalledTimes(2);
+        h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 4, clientX: 40, clientY: 20 });
+        h.setSelection("", true);
+        h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 4, clientX: 40, clientY: 20 });
+        vi.advanceTimersByTime(20);
+        expect(h.onSelectionCleared).toHaveBeenCalledTimes(2);
+    });
+
+    it("clears a reported selection after keyboard collapse exactly once", () => {
+        const h = makeSelectionControllerHarness();
+        h.fireDoc("keydown", { key: "Shift", shiftKey: true });
+        h.setSelection("hello");
+        h.fireDoc("keyup", { key: "Shift", shiftKey: false });
+        vi.advanceTimersByTime(200);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+
+        h.fireDoc("keydown", { key: "Shift", shiftKey: true });
+        h.setSelection("", true);
+        h.fireDoc("keyup", { key: "Shift", shiftKey: false });
+        vi.advanceTimersByTime(20);
+        expect(h.onSelectionCleared).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(500);
+        expect(h.onSelectionCleared).toHaveBeenCalledTimes(1);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+    });
+
+    it("clears a reported selection after a touch tap collapse exactly once", () => {
+        const h = makeSelectionControllerHarness();
+        h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        h.setSelection("hello");
+        h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20 });
+        vi.advanceTimersByTime(20);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+
+        h.fireWin("touchstart", { changedTouches: [{ clientX: 10, clientY: 20 }] });
+        h.setSelection("", true);
+        vi.advanceTimersByTime(100);
+        expect(h.onSelectionCleared).not.toHaveBeenCalled();
+        h.fireWin("touchend", { changedTouches: [{ clientX: 10, clientY: 20 }] });
+        vi.advanceTimersByTime(20);
+        expect(h.onSelectionCleared).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(300);
+        expect(h.onSelectionCleared).toHaveBeenCalledTimes(1);
+    });
+
+    it("ignores unrelated owner mouseup/pointerup without active pointer and preserves pending timers", () => {
+        const h = makeSelectionControllerHarness();
+        h.fireDoc("keydown", { key: "Shift", shiftKey: true });
+        h.setSelection("hello");
+        h.fireDoc("keyup", { key: "Shift", shiftKey: false });
+        vi.advanceTimersByTime(50);
+        h.fireOwnerWin("mouseup", { clientX: 200, clientY: 200 });
+        h.fireOwnerDoc("mouseup", { clientX: 200, clientY: 200 });
+        h.fireOwnerWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 9, clientX: 200, clientY: 200 });
+        h.fireOwnerDoc("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 9, clientX: 200, clientY: 200 });
+        vi.advanceTimersByTime(100);
+        expect(h.callback).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(50);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+
+        const touchHarness = makeSelectionControllerHarness();
+        touchHarness.fireWin("touchstart", { changedTouches: [{ clientX: 10, clientY: 20 }] });
+        touchHarness.setSelection("hello");
+        touchHarness.fireWin("touchend", { changedTouches: [{ clientX: 10, clientY: 20 }] });
+        vi.advanceTimersByTime(100);
+        touchHarness.fireOwnerWin("mouseup", { clientX: 200, clientY: 200 });
+        touchHarness.fireOwnerDoc("mouseup", { clientX: 200, clientY: 200 });
+        vi.advanceTimersByTime(100);
+        expect(touchHarness.callback).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(100);
+        expect(touchHarness.callback).toHaveBeenCalledTimes(1);
+    });
+
+    it("commits once when the same owner pointerup/mouseup reaches both owner targets", () => {
+        const h = makeSelectionControllerHarness();
+        h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        h.setSelection("hello");
+        const pointerup = { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 140, clientY: 70 };
+        h.fireOwnerWin("pointerup", pointerup);
+        h.fireOwnerDoc("pointerup", pointerup);
+        h.fireOwnerWin("mouseup", { clientX: 140, clientY: 70 });
+        h.fireOwnerDoc("mouseup", { clientX: 140, clientY: 70 });
+        vi.advanceTimersByTime(20);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+    });
+
+    it("converts owner-window release anchors into iframe-local fallback coordinates", () => {
+        const h = makeSelectionControllerHarness({ failRangeAnchor: true });
+        h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        h.setSelection("hello");
+        h.fireOwnerWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 120, clientY: 90 });
+        vi.advanceTimersByTime(20);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        expect(h.callback.mock.calls[0][0].position).toEqual({ x: 120, y: 90 });
+    });
+
+    it("allows native handle drags after a cancelled scroll", () => {
+        const h = makeSelectionControllerHarness();
+        h.fireWin("touchstart", { changedTouches: [{ clientX: 10, clientY: 20 }] });
+        h.fireWin("touchmove", { changedTouches: [{ clientX: 40, clientY: 20 }] });
+        h.fireWin("touchend", { changedTouches: [{ clientX: 40, clientY: 20 }] });
+        vi.advanceTimersByTime(400);
+        expect(h.callback).not.toHaveBeenCalled();
+        const starts = h.onSelectionInteractionStart.mock.calls.length;
+        h.setSelection("hello");
+        expect(h.onSelectionInteractionStart.mock.calls.length).toBe(starts + 1);
+        vi.advanceTimersByTime(100);
+        expect(h.callback).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(200);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        expect(h.callback.mock.calls[0][0]).toMatchObject({ text: "hello" });
+
+        const cancelHarness = makeSelectionControllerHarness();
+        cancelHarness.fireWin("touchstart", { changedTouches: [{ clientX: 10, clientY: 20 }] });
+        cancelHarness.fireWin("touchmove", { changedTouches: [{ clientX: 40, clientY: 20 }] });
+        cancelHarness.fireWin("touchcancel", { changedTouches: [{ clientX: 40, clientY: 20 }] });
+        vi.advanceTimersByTime(400);
+        expect(cancelHarness.callback).not.toHaveBeenCalled();
+        const cancelStarts = cancelHarness.onSelectionInteractionStart.mock.calls.length;
+        cancelHarness.setSelection("world");
+        expect(cancelHarness.onSelectionInteractionStart.mock.calls.length).toBe(cancelStarts + 1);
+        vi.advanceTimersByTime(300);
+        expect(cancelHarness.callback).toHaveBeenCalledTimes(1);
+        expect(cancelHarness.callback.mock.calls[0][0]).toMatchObject({ text: "world" });
+    });
+
+    it("drops a pending capture when its section document has been replaced", () => {
+        const h = makeSelectionControllerHarness();
+        h.setSelection("hello");
+        const otherDoc = document.implementation.createHTMLDocument("other");
+        h.setContents([{ index: 1, doc: otherDoc }]);
+        vi.advanceTimersByTime(50);
+        expect(h.callback).not.toHaveBeenCalled();
+
+        h.setContents([{ index: 0, doc: h.doc }]);
+        h.setSelection("hello world");
+        vi.advanceTimersByTime(20);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        expect(h.callback.mock.calls[0][0]).toMatchObject({ text: "hello world" });
+    });
+
+    it("does not start interaction or commit for pure scroll keys without a selection change", () => {
+        const h = makeSelectionControllerHarness();
+        h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        h.setSelection("hello");
+        h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20 });
+        vi.advanceTimersByTime(20);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        const starts = h.onSelectionInteractionStart.mock.calls.length;
+
+        h.fireDoc("keydown", { key: "PageDown", shiftKey: false });
+        h.fireDoc("keyup", { key: "PageDown", shiftKey: false });
+        vi.advanceTimersByTime(500);
+        expect(h.onSelectionInteractionStart.mock.calls.length).toBe(starts);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+
+        h.fireDoc("keydown", { key: "PageDown", shiftKey: false });
+        h.setSelection("hello world");
+        vi.advanceTimersByTime(200);
+        expect(h.onSelectionInteractionStart.mock.calls.length).toBe(starts + 1);
+        expect(h.callback).toHaveBeenCalledTimes(2);
+        expect(h.callback.mock.calls[1][0]).toMatchObject({ text: "hello world" });
+        h.fireDoc("keyup", { key: "PageDown", shiftKey: false });
+        vi.advanceTimersByTime(300);
+        expect(h.callback).toHaveBeenCalledTimes(2);
+    });
+
+    it("commits an Android long-press selection after touchcancel or touch pointercancel", () => {
+        const h = makeSelectionControllerHarness();
+        h.fireWin("touchstart", { changedTouches: [{ clientX: 10, clientY: 20 }] });
+        h.setSelectionValue("word");
+        h.fireWin("touchcancel", { changedTouches: [{ clientX: 10, clientY: 20 }] });
+        vi.advanceTimersByTime(30);
+        expect(h.onSelectionInteractionStart).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(100);
+        expect(h.callback).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(200);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        expect(h.callback.mock.calls[0][0]).toMatchObject({ text: "word" });
+
+        const pointerHarness = makeSelectionControllerHarness();
+        pointerHarness.fireWin("touchstart", { changedTouches: [{ clientX: 10, clientY: 20 }] });
+        pointerHarness.setSelectionValue("pen");
+        pointerHarness.fireWin("pointercancel", { pointerType: "touch", pointerId: 5, clientX: 10, clientY: 20 });
+        vi.advanceTimersByTime(330);
+        expect(pointerHarness.onSelectionInteractionStart).toHaveBeenCalledTimes(1);
+        expect(pointerHarness.callback).toHaveBeenCalledTimes(1);
+        expect(pointerHarness.callback.mock.calls[0][0]).toMatchObject({ text: "pen" });
+    });
+
+    it("suppresses compatibility mouseup after a touch pointercancel", () => {
+        const h = makeSelectionControllerHarness();
+        h.fireWin("touchstart", { changedTouches: [{ clientX: 10, clientY: 20 }] });
+        h.fireWin("pointercancel", { pointerType: "touch", pointerId: 5, clientX: 10, clientY: 20 });
+        h.setSelectionValue("ignored");
+        h.fireWin("mouseup", { clientX: 10, clientY: 20 });
+        vi.advanceTimersByTime(20);
+        expect(h.callback).not.toHaveBeenCalled();
+    });
+
+    it("cancels pending state and listeners when the owner document becomes hidden", () => {
+        const h = makeSelectionControllerHarness();
+        h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        h.setSelection("hello");
+        h.setOwnerVisibility("hidden");
+        h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20 });
+        vi.advanceTimersByTime(100);
+        expect(h.callback).not.toHaveBeenCalled();
     });
 });
