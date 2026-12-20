@@ -321,9 +321,18 @@ export class FoliateSelectionController {
 
             const sectionCleanups = new Set<() => void>();
             this.sectionCleanups.set(doc, sectionCleanups);
-            const addCleanup = (cleanup: () => void) => {
-                sectionCleanups.add(cleanup);
-                this.attachedCleanups.add(cleanup);
+            const addCleanup = (cleanup: () => void): (() => void) => {
+                let active = true;
+                const wrapped = () => {
+                    if (!active) return;
+                    active = false;
+                    sectionCleanups.delete(wrapped);
+                    this.attachedCleanups.delete(wrapped);
+                    cleanup();
+                };
+                sectionCleanups.add(wrapped);
+                this.attachedCleanups.add(wrapped);
+                return wrapped;
             };
             addCleanup(() => {
                 try {
@@ -338,6 +347,7 @@ export class FoliateSelectionController {
             let captureTimeout: number | null = null;
             let keyboardTimeout: number | null = null;
             let pointerReleaseHandled = false;
+            let clickReleasePending = false;
             let lastSelectionCapturedAt = 0;
             let pointer: {
                 id: number;
@@ -390,6 +400,7 @@ export class FoliateSelectionController {
                     this.host.pendingTimeouts.delete(captureTimeout);
                     captureTimeout = null;
                 }
+                clickReleasePending = false;
             };
             const clearKeyboardTimer = () => {
                 if (keyboardTimeout !== null) {
@@ -413,14 +424,11 @@ export class FoliateSelectionController {
             ) => {
                 if (!target || typeof target.addEventListener !== "function") return;
                 target.addEventListener(type, handler as EventListener, options);
-                const cleanup = () => {
+                addCleanup(() => {
                     if (typeof target.removeEventListener === "function") {
                         target.removeEventListener(type, handler as EventListener, options);
                     }
-                    sectionCleanups.delete(cleanup);
-                    this.attachedCleanups.delete(cleanup);
-                };
-                addCleanup(cleanup);
+                });
             };
             addCleanup(() => {
                 clearCaptureTimer();
@@ -533,6 +541,7 @@ export class FoliateSelectionController {
                 const timerId = window.setTimeout(() => {
                     this.host.pendingTimeouts.delete(timerId);
                     captureTimeout = null;
+                    clickReleasePending = false;
                     if (!this.host.getView()) return;
                     if (cancelledGesture || pointer || touchMoved) return;
                     if (!isSectionCurrent()) return;
@@ -614,6 +623,14 @@ export class FoliateSelectionController {
 
             const scheduleTouchSettle = (event?: TouchEvent | PointerEvent, delay = SELECTION_TOUCH_SETTLE_DELAY) => {
                 scheduleSelectionCapture(event as TouchEvent | PointerEvent | MouseEvent | undefined, delay);
+            };
+            const scheduleAutoSelectionCapture = () => {
+                if (clickReleasePending) {
+                    scheduleSelectionCapture(undefined, SELECTION_CLICK_SETTLE_DELAY);
+                    clickReleasePending = true;
+                } else {
+                    scheduleSelectionCapture(undefined, SELECTION_CAPTURE_DELAY);
+                }
             };
             const scheduleKeyboardCommit = () => {
                 clearKeyboardTimer();
@@ -903,7 +920,7 @@ export class FoliateSelectionController {
                 }
                 if (!nonCollapsed) {
                     closeKeyboardGesture();
-                    if (hasReportedSelection) scheduleSelectionCapture(undefined, SELECTION_CAPTURE_DELAY);
+                    if (hasReportedSelection) scheduleAutoSelectionCapture();
                     return;
                 }
                 if (isExtensionKeyHeld()) {
@@ -922,7 +939,7 @@ export class FoliateSelectionController {
                     scheduleKeyboardCommit();
                     return;
                 }
-                scheduleSelectionCapture(undefined, SELECTION_CAPTURE_DELAY);
+                scheduleAutoSelectionCapture();
             }, true);
 
             trackedAdd(win, "mouseup", (event: MouseEvent) => {
@@ -943,6 +960,7 @@ export class FoliateSelectionController {
                     ? releaseCaptureDelay(active, event.clientX, event.clientY)
                     : SELECTION_CAPTURE_DELAY;
                 scheduleSelectionCapture(event, delay);
+                clickReleasePending = active !== null && delay === SELECTION_CLICK_SETTLE_DELAY;
             }, true);
 
             trackedAdd(win, "pointerup", (event: PointerEvent) => {
@@ -968,7 +986,9 @@ export class FoliateSelectionController {
                 pointer = null;
                 pointerReleaseHandled = true;
                 clearCaptureTimer();
-                scheduleSelectionCapture(event, releaseCaptureDelay(active, event.clientX, event.clientY));
+                const delay = releaseCaptureDelay(active, event.clientX, event.clientY);
+                scheduleSelectionCapture(event, delay);
+                clickReleasePending = delay === SELECTION_CLICK_SETTLE_DELAY;
                 if (!isTap) return;
                 const TAP_DEDUP_MS = 150;
                 if (Date.now() - this.lastTapNotifiedAt < TAP_DEDUP_MS) return;
@@ -1078,10 +1098,9 @@ export class FoliateSelectionController {
                 pointerReleaseHandled = true;
                 clearCaptureTimer();
                 const localEvent = toIframeLocalEvent(event);
-                scheduleSelectionCapture(
-                    localEvent,
-                    releaseCaptureDelay(active, localEvent.clientX, localEvent.clientY),
-                );
+                const delay = releaseCaptureDelay(active, localEvent.clientX, localEvent.clientY);
+                scheduleSelectionCapture(localEvent, delay);
+                clickReleasePending = delay === SELECTION_CLICK_SETTLE_DELAY;
             };
 
             const handleOwnerPointerCancel = (event: PointerEvent) => {
@@ -1117,10 +1136,9 @@ export class FoliateSelectionController {
                 if (!active) return;
                 clearCaptureTimer();
                 const localEvent = toIframeLocalEvent(event);
-                scheduleSelectionCapture(
-                    localEvent,
-                    releaseCaptureDelay(active, localEvent.clientX, localEvent.clientY),
-                );
+                const delay = releaseCaptureDelay(active, localEvent.clientX, localEvent.clientY);
+                scheduleSelectionCapture(localEvent, delay);
+                clickReleasePending = delay === SELECTION_CLICK_SETTLE_DELAY;
             };
 
             const isFocusInsideSectionIframe = () => {
@@ -1141,7 +1159,13 @@ export class FoliateSelectionController {
                     return false;
                 }
             };
-            const handleOwnerBlur = () => {
+            const isOwnerDeactivationBlurTarget = (event?: Event) => {
+                const target = event?.target ?? null;
+                if (!target) return true;
+                return target === ownerWindow || target === ownerDocument;
+            };
+            const handleOwnerBlur = (event?: Event) => {
+                if (!isOwnerDeactivationBlurTarget(event)) return;
                 if (isFocusInsideSectionIframe()) return;
                 cancelForInterruption();
             };
@@ -1149,7 +1173,7 @@ export class FoliateSelectionController {
             trackedAdd(ownerWindow, "pointerup", handleOwnerPointerUp, true);
             trackedAdd(ownerWindow, "pointercancel", handleOwnerPointerCancel, true);
             trackedAdd(ownerWindow, "mouseup", handleOwnerMouseUp, true);
-            trackedAdd(ownerWindow, "blur", handleOwnerBlur);
+            trackedAdd(ownerWindow, "blur", handleOwnerBlur, true);
             if (ownerDocument) {
                 trackedAdd(ownerDocument, "pointerup", handleOwnerPointerUp, true);
                 trackedAdd(ownerDocument, "pointercancel", handleOwnerPointerCancel, true);
@@ -1168,6 +1192,9 @@ export class FoliateSelectionController {
         if ((doc as any).__modu_selection_attached_fallback) {
             return;
         }
+        // Fallback listeners have no explicit teardown; they are document-scoped
+        // and released when the replaced section document is collected. The
+        // marker prevents reinjecting the script into the same document.
         (doc as any).__modu_selection_attached_fallback = true;
         const script = doc.createElement("script");
         script.textContent = `
@@ -1181,6 +1208,7 @@ export class FoliateSelectionController {
                 let pointer = null;
                 let touchInputContext = false;
                 let pointerReleaseHandled = false;
+                let clickReleasePending = false;
                 let touchSequenceActive = false;
                 let touchMoved = false;
                 let touchSelectionStarted = false;
@@ -1287,6 +1315,7 @@ export class FoliateSelectionController {
                         clearTimeout(captureTimer);
                         captureTimer = null;
                     }
+                    clickReleasePending = false;
                 }
 
                 function clearKeyboard() {
@@ -1425,6 +1454,7 @@ export class FoliateSelectionController {
                     clearCapture();
                     captureTimer = setTimeout(function() {
                         captureTimer = null;
+                        clickReleasePending = false;
                         if (cancelledGesture || pointer || touchMoved || touchSequenceActive) return;
                         postSelection(x, y);
                     }, delay);
@@ -1432,6 +1462,15 @@ export class FoliateSelectionController {
 
                 function scheduleTouchSettle(x, y) {
                     scheduleCapture(TOUCH_SETTLE_DELAY, x, y);
+                }
+
+                function scheduleAutoCapture() {
+                    if (clickReleasePending) {
+                        scheduleCapture(CLICK_SETTLE_DELAY);
+                        clickReleasePending = true;
+                    } else {
+                        scheduleCapture(CAPTURE_DELAY);
+                    }
                 }
 
                 function scheduleKeyboard() {
@@ -1640,6 +1679,7 @@ export class FoliateSelectionController {
                     clearCapture();
                     var drag = active.moved || active.confirmed || distance > TAP_MAX_DISTANCE;
                     scheduleCapture(drag ? CAPTURE_DELAY : CLICK_SETTLE_DELAY, clientX, clientY);
+                    clickReleasePending = !drag;
                     if (!isTap) return;
                     if (Date.now() - lastSelectionPostedAt < 420) return;
                     if (Date.now() - lastTapPostedAt < 150) return;
@@ -1667,12 +1707,14 @@ export class FoliateSelectionController {
                     if (!active) {
                         clearCapture();
                         scheduleCapture(CAPTURE_DELAY, clientX, clientY);
+                        clickReleasePending = false;
                         return;
                     }
                     clearCapture();
                     var distance = Math.hypot(clientX - active.x, clientY - active.y);
                     var drag = active.moved || active.confirmed || distance > TAP_MAX_DISTANCE;
                     scheduleCapture(drag ? CAPTURE_DELAY : CLICK_SETTLE_DELAY, clientX, clientY);
+                    clickReleasePending = !drag;
                 }
 
                 function toLocalPoint(e) {
@@ -1708,7 +1750,22 @@ export class FoliateSelectionController {
                     }
                 }
 
-                function handleParentBlur() {
+                function isParentDeactivationBlurTarget(e) {
+                    var target = e && e.target ? e.target : null;
+                    if (!target) return true;
+                    try {
+                        var parentWindow = window.parent;
+                        if (!parentWindow) return false;
+                        if (target === parentWindow) return true;
+                        var parentDoc = parentWindow.document;
+                        if (parentDoc && target === parentDoc) return true;
+                    } catch (err) {
+                    }
+                    return false;
+                }
+
+                function handleParentBlur(e) {
+                    if (!isParentDeactivationBlurTarget(e)) return;
                     if (isFocusInsideIframe()) return;
                     cancelForInterruption();
                 }
@@ -1971,7 +2028,7 @@ export class FoliateSelectionController {
                     }
                     if (!nonCollapsed) {
                         closeKeyboardGesture();
-                        if (lastSelection) scheduleCapture(CAPTURE_DELAY);
+                        if (lastSelection) scheduleAutoCapture();
                         return;
                     }
                     if (isExtensionKeyHeld()) {
@@ -1990,7 +2047,7 @@ export class FoliateSelectionController {
                         scheduleKeyboard();
                         return;
                     }
-                    scheduleCapture(CAPTURE_DELAY);
+                    scheduleAutoCapture();
                 }, true);
 
                 document.addEventListener('keydown', handleKeyDown, true);

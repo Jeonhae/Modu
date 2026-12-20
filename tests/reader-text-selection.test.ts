@@ -306,8 +306,7 @@ function runFallbackSelectionScript(
         for (const handler of winListeners.get(type) ?? []) handler(event);
     };
     const fireParentWin = (type: string, props: Record<string, unknown> = {}) => {
-        const event = new Event(type);
-        Object.assign(event, props);
+        const event: any = { type, ...props };
         for (const handler of parentWinListeners.get(type) ?? []) handler(event);
     };
     const fireParentDoc = (type: string) => {
@@ -2193,6 +2192,75 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         expect(unfocused.callback).not.toHaveBeenCalled();
     });
 
+    it("ignores descendant element blur targets when deciding owner deactivation", () => {
+        const h = makeSelectionControllerHarness();
+        h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        h.setSelection("hello");
+        const button = document.createElement("button");
+        h.ownerDoc.activeElement = button;
+        h.fireOwnerDoc("blur", { target: button });
+        h.fireOwnerWin("blur", { target: button });
+        h.ownerDoc.activeElement = h.iframe;
+        h.ownerDoc.hasFocus = () => true;
+        h.fireWin("focus", {});
+        h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20 });
+        h.fireWin("mouseup", { clientX: 40, clientY: 20 });
+        vi.advanceTimersByTime(20);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        expect(h.callback.mock.calls[0][0]).toMatchObject({ text: "hello" });
+
+        const docBlur = makeSelectionControllerHarness();
+        docBlur.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        docBlur.setSelection("hello");
+        docBlur.ownerDoc.activeElement = {};
+        docBlur.fireOwnerDoc("blur", { target: docBlur.ownerDoc });
+        docBlur.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20 });
+        vi.advanceTimersByTime(100);
+        expect(docBlur.callback).not.toHaveBeenCalled();
+
+        const windowBlur = makeSelectionControllerHarness();
+        windowBlur.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        windowBlur.setSelection("hello");
+        windowBlur.ownerDoc.activeElement = windowBlur.iframe;
+        windowBlur.ownerDoc.hasFocus = () => false;
+        windowBlur.fireOwnerWin("blur", { target: windowBlur.ownerWin });
+        windowBlur.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20 });
+        vi.advanceTimersByTime(100);
+        expect(windowBlur.callback).not.toHaveBeenCalled();
+    });
+
+    it("defers selectionchange after a click release until the click settle expires", () => {
+        const h = makeSelectionControllerHarness();
+        h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        h.setSelection("hello");
+        h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        h.fireWin("mouseup", { clientX: 10, clientY: 20 });
+        h.setSelection("hello world");
+        vi.advanceTimersByTime(20);
+        expect(h.callback).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(400);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        expect(h.callback.mock.calls[0][0]).toMatchObject({ text: "hello world" });
+
+        const nextClick = makeSelectionControllerHarness();
+        nextClick.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        nextClick.setSelection("first");
+        nextClick.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        nextClick.fireWin("mouseup", { clientX: 10, clientY: 20 });
+        vi.advanceTimersByTime(100);
+        nextClick.setSelection("first word");
+        vi.advanceTimersByTime(100);
+        nextClick.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        nextClick.setSelection("second");
+        nextClick.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        nextClick.fireWin("mouseup", { clientX: 10, clientY: 20 });
+        vi.advanceTimersByTime(100);
+        expect(nextClick.callback).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(320);
+        expect(nextClick.callback).toHaveBeenCalledTimes(1);
+        expect(nextClick.callback.mock.calls[0][0]).toMatchObject({ text: "second" });
+    });
+
     it("defers multi-click selection commits and commits only the final selection once", () => {
         const h = makeSelectionControllerHarness();
         const click = (text: string) => {
@@ -2236,6 +2304,8 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         const ownerBefore = h.ownerListenerCount();
         const ownerWinBefore = h.ownerWinListenerCount();
         const ownerDocBefore = h.ownerDocListenerCount();
+        const cleanupBefore = (h.controller as any).attachedCleanups.size;
+        expect(cleanupBefore).toBeGreaterThan(0);
 
         h.contents.splice(0, 1);
         h.controller.setupIframeSelectionListener(h.callback);
@@ -2247,6 +2317,9 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         expect(h.ownerListenerCount()).toBe(ownerBefore - 9);
         expect(h.second.docListenerCount()).toBeGreaterThan(0);
         expect(h.second.winListenerCount()).toBeGreaterThan(0);
+        const cleanupAfterFirstPrune = (h.controller as any).attachedCleanups.size;
+        expect(cleanupAfterFirstPrune).toBeGreaterThan(0);
+        expect(cleanupAfterFirstPrune).toBeLessThan(cleanupBefore);
 
         h.second.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
         h.second.setSelection("hello");
@@ -2254,6 +2327,14 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         vi.advanceTimersByTime(20);
         expect(h.callback).toHaveBeenCalledTimes(1);
         expect(h.callback.mock.calls[0][0]).toMatchObject({ sectionIndex: 1, cfi: "cfi-1", text: "hello" });
+
+        h.contents.splice(0, 1);
+        h.controller.setupIframeSelectionListener(h.callback);
+        expect((h.controller as any).attachedCleanups.size).toBe(0);
+        expect((h.controller as any).sectionCleanups.size).toBe(0);
+        expect(h.ownerListenerCount()).toBe(0);
+        expect(h.second.docListenerCount()).toBe(0);
+        expect(h.second.winListenerCount()).toBe(0);
 
         h.controller.destroy();
         expect(h.ownerListenerCount()).toBe(0);
@@ -2485,6 +2566,46 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         vi.useRealTimers();
     });
 
+    it("defers fallback selectionchange after click pointerup until the click settle expires", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
+        const doc = document.implementation.createHTMLDocument("fallback-click-selectionchange");
+        const node = {};
+        let text = "hello";
+        const { controller, postMessage } = runFallbackSelectionScript(doc, () => ({
+            isCollapsed: false,
+            rangeCount: 1,
+            toString: () => text,
+            getRangeAt: () => ({
+                startContainer: node,
+                startOffset: 0,
+                endContainer: node,
+                endOffset: text.length,
+                getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+            }),
+        }));
+        const selections = () => postMessage.mock.calls
+            .map(([data]: any[]) => data)
+            .filter((data) => data?.type === "foliate-selection");
+        dispatchFallbackPointer(doc, "pointerdown", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+        });
+        doc.dispatchEvent(new Event("selectionchange"));
+        dispatchFallbackPointer(doc, "pointerup", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+        });
+        doc.dispatchEvent(new MouseEvent("mouseup", { clientX: 10, clientY: 20 }));
+        text = "hello world";
+        doc.dispatchEvent(new Event("selectionchange"));
+        vi.advanceTimersByTime(20);
+        expect(selections()).toHaveLength(0);
+        vi.advanceTimersByTime(400);
+        expect(selections()).toHaveLength(1);
+        expect(selections()[0]).toMatchObject({ type: "foliate-selection", text: "hello world" });
+        controller.destroy();
+        vi.useRealTimers();
+    });
+
     it("ignores fallback parent blur when focus moves into the iframe but cancels on real blur", () => {
         vi.useFakeTimers();
         vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
@@ -2518,6 +2639,9 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         dispatchFallbackPointer(focused.doc, "pointerdown", {
             isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
         });
+        const button = document.createElement("button");
+        focused.parentDocument.activeElement = button;
+        focused.fireParentWin("blur", { target: button });
         focused.parentDocument.activeElement = focused.frame;
         focused.parentDocument.hasFocus = () => true;
         focused.fireParentWin("blur");
@@ -2534,8 +2658,8 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         dispatchFallbackPointer(real.doc, "pointerdown", {
             isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
         });
-        real.parentDocument.activeElement = null;
-        real.fireParentWin("blur");
+        real.parentDocument.activeElement = {};
+        real.fireParentWin("blur", { target: real.parentWindow });
         dispatchFallbackPointer(real.doc, "pointerup", {
             isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20,
         });
