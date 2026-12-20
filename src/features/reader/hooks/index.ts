@@ -5,4 +5,10 @@ export type {
 } from "./useDocumentReader";
 export { useReaderFullscreen } from "./useReaderFullscreen";
 export { usePdfTextSelection, readPdfTextSelection, type PdfTextSelection } from "./usePdfTextSelection";
+export type {
+    ReaderTextSelection,
+    SelectionPosition,
+    TextSelection,
+    DictionaryOrigin,
+} from "../lib/selection-payload";
 export { useToolbarHeight } from "./useToolbarHeight";

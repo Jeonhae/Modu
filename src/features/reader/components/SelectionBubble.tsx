@@ -1,9 +1,9 @@
 import { BookOpen, Copy } from "lucide-react";
-import type { PdfTextSelection } from "../hooks/usePdfTextSelection";
+import { MIN_SELECTION_HEIGHT, type TextSelection } from "../lib/selection-payload";
 import { HIGHLIGHT_POPOVER_ACTION_BUTTON_CLASS } from "./highlights/HighlightPopover";
 
 interface SelectionBubbleProps {
-    selection: PdfTextSelection;
+    selection: TextSelection;
     onDefine: () => void;
     onCopy: () => void;
 }
@@ -14,6 +14,7 @@ interface SelectionBubbleProps {
  */
 export function SelectionBubble({ selection, onDefine, onCopy }: SelectionBubbleProps) {
     const { x, y, height } = selection.position;
+    const selectionHeight = height ?? MIN_SELECTION_HEIGHT;
     const above = y > 140;
     return (
         <div
@@ -24,7 +25,7 @@ export function SelectionBubble({ selection, onDefine, onCopy }: SelectionBubble
             className="fixed z-[170] grid grid-cols-2 gap-1.5 border-2 border-[var(--color-border)] bg-[var(--color-surface)] p-1.5"
             style={{
                 left: Math.min(Math.max(x, 110), window.innerWidth - 110),
-                top: above ? y - 8 : y + height + 8,
+                top: above ? y - 8 : y + selectionHeight + 8,
                 transform: above ? "translate(-50%, -100%)" : "translateX(-50%)",
             }}
         >

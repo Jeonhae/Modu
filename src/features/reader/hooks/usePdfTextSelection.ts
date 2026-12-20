@@ -1,13 +1,11 @@
 import { useEffect, useState } from "react";
+import {
+    MAX_SELECTION_BUBBLE_CHARS,
+    MIN_SELECTION_HEIGHT,
+    type TextSelection,
+} from "../lib/selection-payload";
 
-export interface PdfTextSelection {
-    text: string;
-    /** Picker anchor: centre x and top y of the last selected line (viewport px). */
-    position: { x: number; y: number; height: number };
-}
-
-/** Longest selection offered for lookup/copy from the bubble. */
-const MAX_SELECTION_CHARS = 2000;
+export type PdfTextSelection = TextSelection;
 
 /**
  * The finished selection if it lies in a PDF text layer, else `null`.
@@ -20,10 +18,10 @@ export function readPdfTextSelection(selection: Selection | null): PdfTextSelect
     const element = container instanceof Element ? container : container.parentElement;
     if (!element?.closest(".textLayer")) return null;
     const text = selection.toString().replace(/\s+/g, " ").trim();
-    if (!text || text.length > MAX_SELECTION_CHARS) return null;
+    if (!text || text.length > MAX_SELECTION_BUBBLE_CHARS) return null;
     const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0);
     const rect = rects.length > 0 ? rects[rects.length - 1] : range.getBoundingClientRect();
-    return { text, position: { x: rect.left + rect.width / 2, y: rect.top, height: Math.max(rect.height, 24) } };
+    return { text, position: { x: rect.left + rect.width / 2, y: rect.top, height: Math.max(rect.height, MIN_SELECTION_HEIGHT) } };
 }
 
 /**
