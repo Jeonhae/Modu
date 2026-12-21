@@ -192,8 +192,6 @@ Add `modal={false}` coverage to the existing test after the modal assertion:
         expect(panel.style.getPropertyValue("--floating-panel-mobile-bottom")).toBe("3.5rem");
 ```
 
-Add `src/features/reader/components/ReaderAnnotationPanel.tsx` to the `files` array in `every FloatingPanel in the app passes a label`.
-
 - [ ] **Step 2: Run the a11y shell test to verify it fails**
 
 Run:
@@ -941,8 +939,11 @@ git commit -s -m "feat(reader): split annotation tool and settings controls" -m 
 - Modify: `src/features/reader/Reader.tsx` (remove `topOffset` prop)
 - Modify: `tests/reader-annotation-panel.test.tsx` (update skipped/unmounted, role/dialog, groups, no-tool state, close control, mobile clearance)
 - Modify: `tests/pdf-pen-color.test.tsx` (add no-tool disabled swatches assertion if not already covered)
+- Modify: `tests/a11y-shell.test.tsx` (add `ReaderAnnotationPanel.tsx` to the FloatingPanel label source checklist now that it uses FloatingPanel)
 
 - [ ] **Step 1: Write the failing panel tests**
+
+Add `src/features/reader/components/ReaderAnnotationPanel.tsx` to the `files` array in `every FloatingPanel in the app passes a label` in `tests/a11y-shell.test.tsx`; this becomes valid now that Task 5 makes the panel use `FloatingPanel`.
 
 Update `tests/reader-annotation-panel.test.tsx`:
 
@@ -1411,7 +1412,7 @@ In `Reader.tsx`, remove `topOffset={toolbarHeight}` from `<ReaderAnnotationPanel
 
 Run:
 ```bash
-pnpm test tests/reader-annotation-panel.test.tsx tests/pdf-pen-color.test.tsx
+pnpm test tests/reader-annotation-panel.test.tsx tests/pdf-pen-color.test.tsx tests/a11y-shell.test.tsx
 ```
 Expected: PASS.
 
@@ -1419,7 +1420,7 @@ Expected: PASS.
 
 Run:
 ```bash
-git add -- src/features/reader/components/ReaderAnnotationPanel.tsx src/features/reader/Reader.tsx tests/reader-annotation-panel.test.tsx tests/pdf-pen-color.test.tsx
+git add -- src/features/reader/components/ReaderAnnotationPanel.tsx src/features/reader/Reader.tsx tests/reader-annotation-panel.test.tsx tests/pdf-pen-color.test.tsx tests/a11y-shell.test.tsx
 git commit -s -m "feat(reader): restyle annotation panel as grouped non-modal sheet" -m "Co-Authored-By: DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>"
 ```
 
