@@ -102,12 +102,18 @@ export function useReaderAnnotationController(options: AnnotationControllerOptio
 
   const openPanel = useCallback(() => {
     setPanelOpen(true);
-    setActiveTool("pen");
   }, []);
 
   const closePanel = useCallback(() => {
     setPanelOpen(false);
-    setActiveTool("none");
+  }, []);
+
+  const togglePanel = useCallback(() => {
+    setPanelOpen((previous) => !previous);
+  }, []);
+
+  const toggleTool = useCallback(() => {
+    setActiveTool((current) => current === "none" ? "pen" : "none");
   }, []);
 
   const selectTool = useCallback((tool: ReaderAnnotationTool) => {
@@ -192,6 +198,8 @@ export function useReaderAnnotationController(options: AnnotationControllerOptio
       canRedo: historyCounts.redo > 0,
       openPanel,
       closePanel,
+      togglePanel,
+      toggleTool,
       selectTool,
       setInkColor,
       setInkWidth,
@@ -212,6 +220,8 @@ export function useReaderAnnotationController(options: AnnotationControllerOptio
     historyCounts,
     openPanel,
     closePanel,
+    togglePanel,
+    toggleTool,
     selectTool,
     setInkColor,
     setInkWidth,

@@ -196,7 +196,7 @@ describe("useReaderAnnotationController", () => {
     document.body.innerHTML = "";
   });
 
-  it("opens and closes panel and derives drawing mode from selected tool", () => {
+  it("keeps panel visibility independent from the selected tool", () => {
     const controller = renderController();
     expect(controller.panelOpen).toBe(false);
     expect(controller.activeTool).toBe("none");
@@ -204,26 +204,40 @@ describe("useReaderAnnotationController", () => {
 
     act(() => latest?.openPanel());
     expect(latest?.panelOpen).toBe(true);
+    expect(latest?.activeTool).toBe("none");
+    expect(latest?.drawingMode).toBe(false);
+
+    act(() => latest?.toggleTool());
+    expect(latest?.panelOpen).toBe(true);
     expect(latest?.activeTool).toBe("pen");
     expect(latest?.drawingMode).toBe(true);
 
     act(() => latest?.selectTool("eraser"));
     expect(latest?.activeTool).toBe("eraser");
     expect(latest?.drawingMode).toBe(true);
+    act(() => latest?.toggleTool());
+    expect(latest?.activeTool).toBe("none");
+    expect(latest?.drawingMode).toBe(false);
 
     act(() => latest?.selectTool("highlight"));
     expect(latest?.activeTool).toBe("highlight");
     expect(latest?.drawingMode).toBe(false);
-
     act(() => latest?.selectTool("text"));
     expect(latest?.activeTool).toBe("text");
     expect(latest?.drawingMode).toBe(false);
 
-    act(() => latest?.selectTool("pen"));
     act(() => latest?.closePanel());
     expect(latest?.panelOpen).toBe(false);
-    expect(latest?.activeTool).toBe("none");
-    expect(latest?.drawingMode).toBe(false);
+    expect(latest?.activeTool).toBe("text");
+
+    act(() => latest?.togglePanel());
+    expect(latest?.panelOpen).toBe(true);
+    expect(latest?.activeTool).toBe("text");
+
+    act(() => latest?.openPanel());
+    expect(latest?.panelOpen).toBe(true);
+    act(() => latest?.closePanel());
+    expect(latest?.panelOpen).toBe(false);
   });
 
   it("honours an initial active tool option", () => {
