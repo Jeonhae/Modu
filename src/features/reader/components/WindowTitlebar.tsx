@@ -16,11 +16,16 @@ import {
     Presentation,
     Printer,
     Pencil,
+    Eraser,
+    Highlighter,
+    ChevronDown,
 } from "lucide-react";
 import { cn } from "../../../core/lib/utils";
 import { isMobile, isTauri } from "../../../core/lib/env";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { DocMetadata, DocLocation } from "../../../core/types";
+import { READER_ANNOTATION_SETTINGS_ID } from "../lib/annotation-panel";
+import type { ReaderAnnotationTool } from "../hooks/useReaderAnnotationController";
 
 interface WindowTitlebarProps {
     metadata: DocMetadata | null;
@@ -50,9 +55,11 @@ interface WindowTitlebarProps {
     onToggleImmersion?: () => void;
     speedReadMode?: boolean;
     onToggleSpeedRead?: () => void;
-    /** Unified annotation panel (Pen button) toggle. */
+    /** Split top-bar annotation controls. */
     annotationPanelOpen?: boolean;
     onToggleAnnotationPanel?: () => void;
+    activeTool?: ReaderAnnotationTool;
+    onToggleAnnotationTool?: () => void;
     className?: string;
     
     hideReaderControls?: boolean;
@@ -63,6 +70,18 @@ const ICON_BUTTON_CLASS = "inline-flex h-10 w-10 shrink-0 items-center justify-c
 const ICON_BUTTON_ACTIVE_CLASS = "border-[var(--color-text-primary)] bg-[var(--color-surface-muted)] text-[color:var(--color-text-primary)]";
 const ICON_BUTTON_INACTIVE_CLASS = "border-transparent text-[color:var(--color-text-secondary)]";
 
+const LONG_PRESS_DELAY_MS = 550;
+const LONG_PRESS_MOVE_TOLERANCE_PX = 10;
+const CLICK_SUPPRESSION_WINDOW_MS = 500;
+
+const ANNOTATION_TOOL_META: Record<ReaderAnnotationTool, { label: string; Icon: typeof Pencil }> = {
+    none: { label: "Pen", Icon: Pencil },
+    pen: { label: "Pen", Icon: Pencil },
+    eraser: { label: "Eraser", Icon: Eraser },
+    highlight: { label: "Highlight", Icon: Highlighter },
+    text: { label: "Text", Icon: Type },
+};
+
 function ToolbarButton({
     onClick,
     active,
@@ -70,16 +89,17 @@ function ToolbarButton({
     className,
     children,
     ...rest
-}: {
+}: Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, "onClick" | "title" | "children"> & {
     onClick?: () => void;
     active?: boolean;
     title: string;
-    className?: string;
     children: React.ReactNode;
     'aria-label'?: string;
 }) {
     return (
         <button
+            type="button"
+            {...rest}
             onClick={(e) => { e.stopPropagation(); onClick?.(); }}
             className={cn(
                 ICON_BUTTON_CLASS,
@@ -88,7 +108,6 @@ function ToolbarButton({
             )}
             title={title}
             aria-pressed={active}
-            {...rest}
         >
             {children}
         </button>
@@ -105,6 +124,7 @@ interface MenuProps {
         active?: boolean;
         disabled?: boolean;
         mobileOnly?: boolean;
+        ariaLabel?: string;
     }>;
     triggerRef: React.RefObject<HTMLButtonElement | null>;
 }
@@ -127,6 +147,7 @@ function MobileMenu({ isOpen, onClose, items, triggerRef: _triggerRef }: MenuPro
                 {items.map((item, index) => (
                     <button
                         key={index}
+                        aria-label={item.ariaLabel}
                         onClick={(e) => {
                             e.stopPropagation();
                             onClose();
@@ -180,11 +201,48 @@ export function WindowTitlebar({
     onToggleSpeedRead,
     annotationPanelOpen,
     onToggleAnnotationPanel,
+    activeTool,
+    onToggleAnnotationTool,
     className,
 }: WindowTitlebarProps) {
     const [isMaximized, setIsMaximized] = useState(false);
     const menuButtonRef = useRef<HTMLButtonElement>(null);
     const isMenuOpen = activePanel === 'menu';
+
+    const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const suppressClickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
+    const longPressActivatedRef = useRef(false);
+    const suppressToolClickRef = useRef(false);
+    const onToggleAnnotationPanelRef = useRef(onToggleAnnotationPanel);
+    onToggleAnnotationPanelRef.current = onToggleAnnotationPanel;
+
+    const clearLongPress = () => {
+        if (longPressTimerRef.current !== null) {
+            clearTimeout(longPressTimerRef.current);
+            longPressTimerRef.current = null;
+        }
+        longPressOriginRef.current = null;
+    };
+
+    const clearSuppressClick = () => {
+        if (suppressClickTimerRef.current !== null) {
+            clearTimeout(suppressClickTimerRef.current);
+            suppressClickTimerRef.current = null;
+        }
+    };
+
+    const clearAnnotationGesture = () => {
+        clearLongPress();
+        clearSuppressClick();
+        longPressActivatedRef.current = false;
+        suppressToolClickRef.current = false;
+    };
+
+    useEffect(() => () => {
+        clearLongPress();
+        clearSuppressClick();
+    }, []);
 
     const isTauriRuntime = isTauri();
     const isMobileRuntime = isMobile();
@@ -249,10 +307,19 @@ export function WindowTitlebar({
         active?: boolean;
         disabled?: boolean;
         mobileOnly?: boolean;
+        ariaLabel?: string;
     }> = [
             { label: "Search", icon: <Search className="w-5 h-5" />, onClick: onToggleSearch, active: activePanel === "search", mobileOnly: true },
             { label: "Bookmark", icon: <BookmarkIcon className="w-5 h-5" />, onClick: () => onAddBookmark?.(), active: isCurrentPageBookmarked, mobileOnly: true },
             { label: "Reading Settings", icon: <Type className="w-5 h-5" />, onClick: onToggleSettings, active: activePanel === "settings", mobileOnly: true },
+            ...(onToggleAnnotationPanel ? [{
+                label: "Annotation settings",
+                ariaLabel: "Open annotation settings",
+                icon: <Pencil className="w-5 h-5" />,
+                onClick: onToggleAnnotationPanel,
+                active: Boolean(annotationPanelOpen),
+                mobileOnly: true,
+            }] : []),
             { label: "Annotations & Notes", icon: <BookmarkIcon className="w-5 h-5" />, onClick: onToggleBookmarks, active: activePanel === "bookmarks" },
             { label: "Book Info", icon: <Info className="w-5 h-5" />, onClick: onToggleInfo, active: activePanel === "info" },
         ];
@@ -291,6 +358,81 @@ export function WindowTitlebar({
             mobileOnly: true,
         });
     }
+
+    const activeAnnotationTool = activeTool ?? "none";
+    const annotationToolMeta = ANNOTATION_TOOL_META[activeAnnotationTool];
+    const ActiveAnnotationIcon = annotationToolMeta.Icon;
+    const annotationToolActive = activeAnnotationTool !== "none";
+
+    const scheduleSuppressionExpiry = () => {
+        if (!suppressToolClickRef.current) return;
+        clearSuppressClick();
+        suppressClickTimerRef.current = setTimeout(() => {
+            suppressClickTimerRef.current = null;
+            suppressToolClickRef.current = false;
+            longPressActivatedRef.current = false;
+        }, CLICK_SUPPRESSION_WINDOW_MS);
+    };
+
+    const activateLongPressSettings = () => {
+        longPressOriginRef.current = null;
+        longPressActivatedRef.current = true;
+        suppressToolClickRef.current = true;
+        clearSuppressClick();
+        onToggleAnnotationPanelRef.current?.();
+    };
+
+    const handleAnnotationToolPointerEnd = () => {
+        clearLongPress();
+        if (longPressActivatedRef.current) scheduleSuppressionExpiry();
+    };
+
+    const handleAnnotationToolClick = () => {
+        if (suppressToolClickRef.current) {
+            clearSuppressClick();
+            suppressToolClickRef.current = false;
+            return;
+        }
+        onToggleAnnotationTool?.();
+    };
+
+    const handleAnnotationToolKeyDown = () => {
+        clearAnnotationGesture();
+    };
+
+    const handleAnnotationToolPointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
+        clearAnnotationGesture();
+        if (!onToggleAnnotationPanel) return;
+        if (event.pointerType === "mouse" && event.button !== 0) return;
+        longPressOriginRef.current = { x: event.clientX, y: event.clientY };
+        longPressTimerRef.current = setTimeout(() => {
+            longPressTimerRef.current = null;
+            activateLongPressSettings();
+        }, LONG_PRESS_DELAY_MS);
+    };
+
+    const handleAnnotationToolPointerMove = (event: React.PointerEvent<HTMLButtonElement>) => {
+        if (longPressTimerRef.current === null) return;
+        const origin = longPressOriginRef.current;
+        if (!origin) return;
+        const deltaX = event.clientX - origin.x;
+        const deltaY = event.clientY - origin.y;
+        if (deltaX * deltaX + deltaY * deltaY > LONG_PRESS_MOVE_TOLERANCE_PX * LONG_PRESS_MOVE_TOLERANCE_PX) {
+            clearLongPress();
+        }
+    };
+
+    const handleAnnotationToolContextMenu = (event: React.MouseEvent<HTMLButtonElement>) => {
+        if (!onToggleAnnotationPanel) return;
+        event.preventDefault();
+        if (longPressTimerRef.current !== null) {
+            clearLongPress();
+            activateLongPressSettings();
+            return;
+        }
+        if (longPressActivatedRef.current) return;
+        onToggleAnnotationPanel();
+    };
 
     return (
         <div
@@ -389,15 +531,45 @@ export function WindowTitlebar({
                     </ToolbarButton>
                 </div>
 
-                {onToggleAnnotationPanel && (
-                    <ToolbarButton
-                        onClick={onToggleAnnotationPanel}
-                        active={Boolean(annotationPanelOpen)}
-                        title="Pen"
-                        aria-label="Pen"
-                    >
-                        <Pencil className="w-5 h-5" />
-                    </ToolbarButton>
+                {(onToggleAnnotationTool || onToggleAnnotationPanel) && (
+                    <div className="flex items-center">
+                        {onToggleAnnotationTool && (
+                            <ToolbarButton
+                                onClick={handleAnnotationToolClick}
+                                onPointerDown={handleAnnotationToolPointerDown}
+                                onPointerUp={handleAnnotationToolPointerEnd}
+                                onPointerCancel={handleAnnotationToolPointerEnd}
+                                onPointerLeave={handleAnnotationToolPointerEnd}
+                                onPointerMove={handleAnnotationToolPointerMove}
+                                onContextMenu={handleAnnotationToolContextMenu}
+                                onKeyDown={handleAnnotationToolKeyDown}
+                                active={annotationToolActive}
+                                title={`${annotationToolMeta.label} tool`}
+                                aria-label={`${annotationToolMeta.label} tool`}
+                            >
+                                <ActiveAnnotationIcon className="w-5 h-5" />
+                            </ToolbarButton>
+                        )}
+                        {onToggleAnnotationPanel && (
+                            <button
+                                type="button"
+                                onClick={(event) => {
+                                    event.stopPropagation();
+                                    onToggleAnnotationPanel();
+                                }}
+                                className={cn(
+                                    ICON_BUTTON_CLASS,
+                                    annotationPanelOpen ? ICON_BUTTON_ACTIVE_CLASS : ICON_BUTTON_INACTIVE_CLASS,
+                                )}
+                                title="Annotation settings"
+                                aria-label="Annotation settings"
+                                aria-expanded={Boolean(annotationPanelOpen)}
+                                aria-controls={READER_ANNOTATION_SETTINGS_ID}
+                            >
+                                <ChevronDown className="w-4 h-4" />
+                            </button>
+                        )}
+                    </div>
                 )}
 
                 <button
