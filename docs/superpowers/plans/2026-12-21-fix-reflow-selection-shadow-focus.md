@@ -423,7 +423,7 @@ git commit -s -m "fix(reader): mirror shadow focus rule in fallback selection" -
 Append to the paragraph beginning `During an active drag no highlight/annotation is written...` (line 57):
 
 ```text
-In addition, a parent-window `blur` emitted only because focus moves from parent reader UI into the section iframe/shadow-root tree does not cancel an active mouse, pen, or touch selection gesture: the controller treats visible-page iframe/composed focus as still inside the reader, while hidden visibility or genuine window deactivation (neither parent document nor section iframe retains focus) cancels even if `activeElement` remains on the iframe or a shadow host. The fallback injected script applies the same ordered focus rule and parent window/document blur listener coverage; keyboard focus-loss behavior is unchanged.
+In addition, a parent-window `blur` emitted only because focus moves from parent reader UI into the section iframe/shadow-root tree does not cancel an active mouse, pen, or touch selection gesture: on a visible page, iframe document focus preserves the gesture even if the parent document transiently reports `hasFocus() === false`, while composed shadow-host focus preserves it only when the parent document does not report `hasFocus() === false`; hidden visibility or genuine window deactivation (neither parent document nor section iframe retains focus) cancels even if `activeElement` remains on the iframe or a shadow host. The fallback injected script applies the same ordered focus rule and parent window/document blur listener coverage; keyboard focus-loss behavior is unchanged.
 ```
 
 - [ ] **Step 2: Update `docs/reader.md`**
@@ -431,7 +431,7 @@ In addition, a parent-window `blur` emitted only because focus moves from parent
 Append to the paragraph beginning `Reflowable selection uses a one-shot commit lifecycle...` (line 155):
 
 ```text
-In addition, focus moving from parent reader UI into the section iframe/shadow-root tree is not treated as owner-window deactivation: on a visible page, iframe document focus or composed shadow-host focus preserves active mouse/pen/touch selection gestures even if the parent document transiently reports `hasFocus() === false`; hidden visibility or genuine deactivation with neither parent document nor iframe focused still cancels even with a stale active element, and the fallback injected selection script mirrors this ordered rule and parent window/document blur coverage while keyboard focus-loss semantics remain unchanged.
+In addition, focus moving from parent reader UI into the section iframe/shadow-root tree is not treated as owner-window deactivation: on a visible page, iframe document focus preserves active mouse/pen/touch selection gestures even if the parent document transiently reports `hasFocus() === false`; when the parent document does not report `hasFocus() === false`, composed shadow-host focus also counts as still inside the reader. Hidden visibility or genuine deactivation with neither parent document nor iframe focused still cancels even with a stale active element, and the fallback injected selection script mirrors this ordered rule and parent window/document blur coverage while keyboard focus-loss semantics remain unchanged.
 ```
 
 - [ ] **Step 3: Update `CHANGELOG.md`**
@@ -439,7 +439,7 @@ In addition, focus moving from parent reader UI into the section iframe/shadow-r
 Under `## [Unreleased]` → `### Fixed`, add a new bullet at the top of the Fixed list:
 
 ```markdown
-- **Reflow selection focus transfer** - Fixed the first text drag after switching from Pen or another tool to Highlighter (and the first ordinary SelectionBubble after clicking parent toolbar or annotation panel controls) being discarded when focus moved from parent UI into a shadow-root-hosted section iframe; ordered composed-focus handling now preserves active mouse/pen/touch selection gestures on visible pages while real window deactivation, hidden visibility, stale active elements, fallback parent-document blur, and keyboard focus-loss cancellation remain covered.
+- **Reflow selection focus transfer** — Fixed the first text drag after switching from Pen or another tool to Highlighter (and the first ordinary SelectionBubble after clicking parent toolbar or annotation panel controls) being suppressed when focus moved from parent UI into a shadow-root-hosted section iframe; ordered composed-focus handling now preserves active mouse/pen/touch selection gestures on visible pages while real window deactivation, hidden visibility, stale active elements, added fallback parent-document blur listener coverage, and keyboard focus-loss cancellation remain covered.
 ```
 
 - [ ] **Step 4: Verify docs and commit**
