@@ -187,6 +187,36 @@ describe("ReaderAnnotationPanel colour swatches", () => {
         act(() => { buttons[0].dispatchEvent(new MouseEvent("click", { bubbles: true })); });
         expect(onColorChange).not.toHaveBeenCalled();
     });
+
+    it("disables colour choices when no tool is active", () => {
+        const container = render(
+            <ReaderAnnotationPanel
+                open
+                format="epub"
+                activeTool="none"
+                inkColor="blue"
+                inkWidth={2}
+                highlightColor="yellow"
+                annotationMode="none"
+                pageNumber={1}
+                totalPages={10}
+                onToolChange={() => { }}
+                onColorChange={() => { }}
+                onWidthChange={() => { }}
+                onUndo={() => { }}
+                onRedo={() => { }}
+                onClose={() => { }}
+                onPrevPage={() => { }}
+                onNextPage={() => { }}
+            />,
+        );
+        const buttons = swatches(container);
+        expect(buttons).toHaveLength(6);
+        for (const button of buttons) {
+            expect(button.disabled).toBe(true);
+            expect(button.getAttribute("aria-pressed")).toBe("false");
+        }
+    });
 });
 
 describe("PDF colour routing", () => {

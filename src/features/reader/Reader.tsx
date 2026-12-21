@@ -2385,7 +2385,6 @@ const BookReaderPage = memo(function BookReaderPage() {
                 onNextPage={handleNextPage}
                 canUndo={annotationController.canUndo}
                 canRedo={annotationController.canRedo}
-                topOffset={toolbarHeight}
             />
 
             {isBookReady && isPdfFormat && (

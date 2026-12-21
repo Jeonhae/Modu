@@ -191,6 +191,7 @@ describe("floating reader panels", () => {
             "src/features/reader/components/ReaderSearch.tsx",
             "src/features/reader/components/ReaderBookmarks.tsx",
             "src/features/reader/components/ReaderAnnotationsPanel.tsx",
+            "src/features/reader/components/ReaderAnnotationPanel.tsx",
             "src/features/reader/components/BookInfoPopover.tsx",
             "src/features/reader/components/PDFViewSettingsPanel.tsx",
             "src/features/reader/article-reader/ArticleReaderInfoPanel.tsx",

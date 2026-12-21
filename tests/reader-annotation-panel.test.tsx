@@ -85,10 +85,51 @@ describe("ReaderAnnotationPanel", () => {
     return props;
   };
 
-  it("renders nothing while closed", () => {
+  it("keeps a closed non-modal dialog hidden and inert", () => {
     renderPanel({ open: false });
-    expect(document.body.querySelector('button[aria-label="Pen"]')).toBeNull();
-    expect(document.body.textContent).toBe("");
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Annotation settings"]');
+    expect(dialog).toBeTruthy();
+    expect(dialog?.hasAttribute("inert")).toBe(true);
+    expect(dialog?.getAttribute("aria-hidden")).toBe("true");
+    expect(dialog?.hasAttribute("aria-modal")).toBe(false);
+    expect(dialog?.getAttribute("data-reader-annotation-panel")).toBe("true");
+  });
+
+  it("renders a non-modal dialog with group order and the close control", () => {
+    renderPanel({ format: "pdf", activeTool: "pen", pageNumber: 3, totalPages: 12 });
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Annotation settings"]');
+    expect(dialog).toBeTruthy();
+    expect(dialog?.hasAttribute("aria-modal")).toBe(false);
+    expect(dialog?.className).toContain("reader-sheet");
+    expect(dialog?.className).toContain("border-2");
+    expect(document.body.querySelector('[data-reader-annotation-panel]')).toBe(dialog);
+    const headings = Array.from(dialog?.querySelectorAll("h2") ?? []).map((heading) => heading.textContent?.trim());
+    expect(headings).toEqual(["Mode", "Color", "Thickness", "History", "Page"]);
+    expect(buttonByName("Close annotation settings")).toBeTruthy();
+    expect(buttonByName("Done")).toBeUndefined();
+  });
+
+  it("disables Color and Thickness with no active tool", () => {
+    renderPanel({ activeTool: "none" });
+    expect(buttonByName("Pen")?.getAttribute("aria-pressed")).toBe("false");
+    expect(buttonByName("Eraser")?.getAttribute("aria-pressed")).toBe("false");
+    for (const swatch of swatches()) {
+      expect(swatch.disabled).toBe(true);
+      expect(swatch.getAttribute("aria-pressed")).toBe("false");
+    }
+    for (const label of ["Thin", "Medium", "Thick"]) {
+      expect(buttonByName(label)?.disabled).toBe(true);
+      expect(buttonByName(label)?.getAttribute("aria-pressed")).toBe("false");
+    }
+    expect(buttonByName("Undo")?.disabled).toBe(false);
+  });
+
+  it("leaves the ReaderNavbar space for reflowable drawing mode on narrow viewports", () => {
+    renderPanel({ format: "epub", activeTool: "pen" });
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Annotation settings"]')!;
+    expect(dialog.style.getPropertyValue("--floating-panel-mobile-bottom")).toContain("--reader-navbar-height");
+    renderPanel({ format: "epub", activeTool: "highlight" });
+    expect(dialog.style.getPropertyValue("--floating-panel-mobile-bottom")).toBe("");
   });
 
   it("shows Highlight for reflowable text formats and keeps Text PDF-only", () => {
@@ -241,7 +282,7 @@ describe("ReaderAnnotationPanel", () => {
     expect(props.onUndo).toHaveBeenCalledTimes(1);
     act(() => buttonByName("Redo")?.click());
     expect(props.onRedo).toHaveBeenCalledTimes(1);
-    act(() => buttonByName("Done")?.click());
+    act(() => buttonByName("Close annotation settings")?.click());
     expect(props.onClose).toHaveBeenCalledTimes(1);
     act(() => buttonByName("Previous page")?.click());
     expect(props.onPrevPage).toHaveBeenCalledTimes(1);
@@ -304,46 +345,44 @@ describe("ReaderAnnotationPanel", () => {
     expect(activeController?.redoStackRef.current).toEqual([]);
   });
 
-  it("exposes accessible labels and pressed states on every icon control", () => {
+  it("exposes accessible labels and pressed states on every control", () => {
     renderPanel({ format: "pdf", activeTool: "highlight", annotationMode: "highlight" });
-    const region = document.body.querySelector('[role="region"][aria-label="Annotation panel"]');
-    expect(region).toBeTruthy();
-    expect(document.body.querySelectorAll('[aria-label="Annotation tools"]')).toHaveLength(1);
-    expect(document.body.querySelector('[role="toolbar"][aria-label="Annotation tools"]')).toBeTruthy();
-    for (const label of ["Pen", "Eraser", "Highlight", "Text", "Undo", "Redo", "Done", "Previous page", "Next page"]) {
+    const dialog = document.body.querySelector('[role="dialog"][aria-label="Annotation settings"]');
+    expect(dialog).toBeTruthy();
+    expect(dialog?.querySelector('[role="group"][aria-label="Mode"]')).toBeTruthy();
+    expect(dialog?.querySelector('[role="group"][aria-label="Color"]')).toBeTruthy();
+    expect(dialog?.querySelector('[role="group"][aria-label="Thickness"]')).toBeTruthy();
+    expect(dialog?.querySelector('[role="group"][aria-label="History"]')).toBeTruthy();
+    for (const label of ["Pen", "Eraser", "Highlight", "Text", "Undo", "Redo", "Close annotation settings", "Previous page", "Next page"]) {
       const button = buttonByName(label);
       expect(button, `missing aria-label ${label}`).toBeTruthy();
     }
     expect(buttonByName("Pen")?.getAttribute("aria-pressed")).toBe("false");
     expect(buttonByName("Highlight")?.getAttribute("aria-pressed")).toBe("true");
-    expect(buttonByName("Done")?.textContent?.trim()).toBe("Done");
   });
 
-  it("uses a wrapping, scrollable narrow-viewport layout that keeps Done in the fixed header", () => {
+  it("uses a scrollable grouped layout that keeps the close control in the fixed header", () => {
     renderPanel({ format: "pdf", activeTool: "highlight", annotationMode: "highlight" });
-    const region = document.body.querySelector<HTMLElement>('[role="region"][aria-label="Annotation panel"]')!;
-    expect(region.className).toContain("max-w-[calc(100vw");
-    expect(region.className).toContain("overflow-hidden");
-    const header = region.firstElementChild as HTMLElement;
-    expect(header.textContent).toContain("Done");
-    expect(header.className).toContain("shrink-0");
-    expect(header.innerHTML).toContain("flex-wrap");
-    const body = region.lastElementChild as HTMLElement;
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Annotation settings"]')!;
+    expect(dialog.className).toContain("overflow-hidden");
+    expect(dialog.className).toContain("max-h-[var(--floating-panel-mobile-max-height,var(--layout-floating-panel-max-height))]");
+    const header = dialog.firstElementChild as HTMLElement;
+    expect(header.textContent).toContain("Pen");
+    expect(header.textContent).not.toContain("Done");
+    expect(buttonByName("Close annotation settings")?.closest("button")).toBeTruthy();
+    const body = dialog.lastElementChild as HTMLElement;
     expect(body.className).toContain("overflow-y-auto");
+    expect(body.className).toContain("overscroll-contain");
   });
 
-  it("positions under the top bar using the supplied offset or safe area", () => {
-    renderPanel({ topOffset: 72 });
-    const region = document.body.querySelector<HTMLElement>('[role="region"][aria-label="Annotation panel"]')!;
-    expect(region.style.top).toBe("72px");
-
-    act(() => root?.unmount());
-    host = document.createElement("div");
-    document.body.append(host);
-    root = createRoot(host);
+  it("uses the shared desktop floating-panel position and width tokens", () => {
     renderPanel();
-    const defaultRegion = document.body.querySelector<HTMLElement>('[role="region"][aria-label="Annotation panel"]')!;
-    expect(defaultRegion.style.top).toContain("--safe-area-top");
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Annotation settings"]')!;
+    expect(dialog.className).toContain("sm:top-[var(--layout-floating-panel-top-offset)]");
+    expect(dialog.className).toContain("sm:right-5");
+    expect(dialog.className).toContain("sm:w-[var(--layout-floating-panel-width)]");
+    expect(dialog.className).not.toContain("left-1/2");
+    expect(dialog.style.top).toBe("");
   });
 });
 
