@@ -69,16 +69,39 @@ export async function backToLibrary(app) {
     await app.find({ role: "heading", name: "Library" });
 }
 
-const annotationPanel = { role: "region", name: "Annotation panel" };
+const annotationPanel = { role: "dialog", name: "Annotation settings" };
+const annotationSettings = { role: "button", name: "Annotation settings" };
+const closeAnnotationSettings = { role: "button", name: "Close annotation settings" };
 const highlightTool = { role: "button", name: "Highlight" };
 const addNoteButton = { role: "button", name: "Add Note" };
-const penButton = { role: "button", name: "Pen" };
-const doneButton = { role: "button", name: "Done" };
+
+async function openAnnotationSettings(app) {
+    if (await app.exists(annotationPanel)) return;
+    await app.revealReaderChrome();
+    await app.click(annotationSettings);
+    await app.find(annotationPanel, { timeout: 2000 });
+}
 
 async function closeAnnotationPanel(app) {
     if (!(await app.exists(annotationPanel))) return;
-    await app.click(doneButton);
+    await app.click(closeAnnotationSettings);
     await app.waitGone(annotationPanel, { timeout: 2000 });
+}
+
+async function resetAnnotationTool(app) {
+    for (const tool of ["Pen", "Eraser", "Highlight", "Text"]) {
+        const query = { role: "button", name: `${tool} tool` };
+        if (!(await app.exists(query))) continue;
+        const element = await app.find(query);
+        const pressed = await app.session.execute(
+            "return arguments[0].getAttribute('aria-pressed')",
+            element,
+        );
+        if (pressed === "true") {
+            await app.click(query);
+            return;
+        }
+    }
 }
 
 /**
@@ -92,9 +115,9 @@ async function dismissHighlightPopover(app) {
         if (await app.exists(annotationPanel)) {
             await closeAnnotationPanel(app);
         } else {
-            // The toolbar Pen opens the panel; its pointerdown lands outside
-            // the popover and schedules its close.
-            await app.click(penButton);
+            // The Annotation settings disclosure sits in the toolbar; its
+            // pointerdown lands outside the popover and schedules its close.
+            await app.click(annotationSettings);
             await app.find(annotationPanel, { timeout: 2000 });
         }
         const dismissed = await app.waitFor(
@@ -110,12 +133,12 @@ async function dismissHighlightPopover(app) {
 async function resetReaderAnnotationUi(app) {
     await dismissHighlightPopover(app);
     await closeAnnotationPanel(app);
+    await resetAnnotationTool(app);
 }
 
 async function openHighlighter(app, color) {
     await app.revealReaderChrome();
-    await app.click(penButton);
-    await app.find(annotationPanel);
+    await openAnnotationSettings(app);
     await app.click(highlightTool);
     await app.find({ ...highlightTool, checked: true });
     // Yellow is the default selection, so it must be active without clicking it.

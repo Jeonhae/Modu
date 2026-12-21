@@ -43,7 +43,7 @@ before(async () => {
 after(() => box.dispose());
 
 const settingsDialog = { role: "dialog", name: "Reading settings" };
-const annotationPanel = { role: "region", name: "Annotation panel" };
+const annotationPanel = { role: "dialog", name: "Annotation settings" };
 
 /**
  * Analyze the current viewport screenshot. Returns CSS-pixel bounding boxes for:
@@ -418,8 +418,12 @@ async function drawStroke({ description, line, pickLine }) {
     let lastError = null;
     for (let attempt = 0; attempt < 4; attempt++) {
         await app.revealReaderChrome();
+        if (!(await app.exists(annotationPanel))) {
+            await app.click({ role: "button", name: "Annotation settings" });
+            await app.find(annotationPanel);
+        }
         await app.click({ role: "button", name: "Pen" });
-        await app.find(annotationPanel);
+        await app.find({ role: "button", name: "Pen", checked: true });
         await app.click({ role: "button", name: "Blue colour" });
         await app.find({ role: "button", name: "Blue colour", checked: true });
         const panelElement = await app.find(annotationPanel);
@@ -438,7 +442,7 @@ async function drawStroke({ description, line, pickLine }) {
             { type: "move", x: chosen.toX, y: chosen.y, duration: 80 },
             { type: "up" },
         ]);
-        await app.click({ role: "button", name: "Done" });
+        await app.click({ role: "button", name: "Close annotation settings" });
         await app.waitGone(annotationPanel);
         try {
             return await waitForAnalysis((state) => (
@@ -587,9 +591,10 @@ function assertReflowV2(annotation, { kinds } = {}) {
 
 // Paged marker line: the generated marker paragraph starts near (90,141) on
 // page 1 (the same point highlightFirstWord uses); 94..214 stays left of the
-// centred annotation panel (x ~256..1024 at 1280px).
-// Scrolled text line: at 18px the centred 720px column spans x ~280..1000 and
-// y=220 lies inside the flowing paragraphs below the floating panels (~149px bottom).
+// right-aligned Annotation settings sheet (x ~908..1260 at 1280px viewport),
+// so the paged and scrolled marker lines remain clear.
+// Scrolled text line: at 18px the 720px column spans x ~280..1000 and y=220
+// lies inside the flowing paragraphs below the floating panels (~149px bottom).
 const PAGED_MARKER_LINE = { fromX: 94, toX: 214, y: 141 };
 const SCROLL_TEXT_LINE = { fromX: 320, toX: 440, y: 220 };
 
@@ -695,12 +700,13 @@ test("EPUB media box ink follows image size in paged and scrolled layouts", asyn
         pickLine: (panelRect, viewport) => {
             for (const fraction of [0.7, 0.82, 0.55, 0.42, 0.28]) {
                 const y = Math.round(imageBefore.top + imageBefore.height * fraction);
-                if (y < panelRect.bottom + 8 || y > viewport.height - 70 || y < 60) continue;
-                return {
-                    fromX: Math.round(imageBefore.left + imageBefore.width * 0.2),
-                    toX: Math.round(imageBefore.left + imageBefore.width * 0.8),
-                    y,
-                };
+                if (y > viewport.height - 70 || y < 60) continue;
+                const fromX = Math.round(imageBefore.left + imageBefore.width * 0.2);
+                const toX = Math.round(imageBefore.left + imageBefore.width * 0.8);
+                const covered = y >= panelRect.top && y <= panelRect.bottom
+                    && toX >= panelRect.left && fromX <= panelRect.right;
+                if (covered) continue;
+                return { fromX, toX, y };
             }
             throw new Error(`no drawable line inside image ${JSON.stringify(imageBefore)} clear of panel ${JSON.stringify(panelRect)}`);
         },
