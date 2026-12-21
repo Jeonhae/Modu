@@ -2194,15 +2194,20 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
 
     it("keeps an active drag when parent blur moves focus into a shadow-hosted iframe", () => {
         const h = makeSelectionControllerHarness();
-        const shadowHost = { id: "foliate-view" } as unknown as Element;
+        const innerHost = { id: "foliate-paginator" } as unknown as Element;
+        const outerHost = { id: "foliate-view" } as unknown as Element;
         Object.defineProperty(h.iframe, "getRootNode", {
             configurable: true,
-            value: () => ({ host: shadowHost }),
+            value: () => ({ host: innerHost }),
         });
-        Object.defineProperty(h.doc, "hasFocus", { configurable: true, value: () => true });
+        Object.defineProperty(innerHost, "getRootNode", {
+            configurable: true,
+            value: () => ({ host: outerHost }),
+        });
+        Object.defineProperty(h.doc, "hasFocus", { configurable: true, value: () => false });
         h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
         h.setSelection("shadow hello");
-        h.ownerDoc.activeElement = shadowHost;
+        h.ownerDoc.activeElement = outerHost;
         h.ownerDoc.hasFocus = () => true;
         h.fireOwnerWin("blur", { target: h.ownerDoc.defaultView });
         h.fireOwnerDoc("blur", { target: h.ownerDoc });
@@ -2210,6 +2215,23 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         vi.advanceTimersByTime(20);
         expect(h.callback).toHaveBeenCalledTimes(1);
         expect(h.callback.mock.calls[0][0]).toMatchObject({ text: "shadow hello" });
+    });
+
+    it("cancels owner blur when active element is outside the iframe shadow chain", () => {
+        const h = makeSelectionControllerHarness();
+        Object.defineProperty(h.iframe, "getRootNode", {
+            configurable: true,
+            value: () => ({ host: { id: "inner-host" } }),
+        });
+        Object.defineProperty(h.doc, "hasFocus", { configurable: true, value: () => false });
+        h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        h.setSelection("outside chain");
+        h.ownerDoc.activeElement = { id: "unrelated" };
+        h.ownerDoc.hasFocus = () => true;
+        h.fireOwnerWin("blur", { target: h.ownerDoc.defaultView });
+        h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20 });
+        vi.advanceTimersByTime(100);
+        expect(h.callback).not.toHaveBeenCalled();
     });
 
     it("keeps an active drag when only the section iframe reports focus", () => {
