@@ -300,7 +300,9 @@ Using Node v24's global `fetch`/`WebSocket`, fetch
    `frame.parentElement.parentElement` is `#container`. The annotation settings
    panel is the non-modal dialog named `Annotation settings`, queryable through
    `role="dialog"` / accessible name or
-   `document.querySelector('[data-reader-annotation-panel]')`. The split top-bar
+   `document.querySelector('[data-reader-annotation-panel]')`. The closed panel
+   remains in the DOM with `inert`/`aria-hidden`, so callers must check
+   visibility/inert or prefer the dialog role/name query. The split top-bar
    controls are named `Pen tool` / `Eraser tool` / `Highlight tool` / `Text tool`
    (primary tool toggle) and `Annotation settings` (disclosure); the panel close
    control is `Close annotation settings`. On desktop the panel is the top-right

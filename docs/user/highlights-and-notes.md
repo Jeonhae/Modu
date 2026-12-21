@@ -65,7 +65,7 @@ Bookmarks mark a position. They have no text and no color. They are not written 
 
 Reflowable books (EPUB, MOBI, AZW, AZW3, FB2), RSS articles and CBZ/CBR comics support freehand ink. Pre-paginated (fixed-layout) EPUB is a known limitation and is not supported for page ink.
 
-1. Click **Pen tool** in the reader top bar to start drawing with Pen immediately, or click **Annotation settings** to open the panel and choose a tool. The panel has Mode, Color, Thickness and History groups, plus Page for comics. To change colour, width, tool, or other settings while drawing, open **Annotation settings** from the top bar.
+1. Click **Pen tool** in the reader top bar to start drawing with Pen immediately, or click **Annotation settings** to open the panel and choose a tool. The panel has Mode, Color, Thickness and History groups, plus Page for PDFs and comics. To change colour, width, tool, or other settings while drawing, open **Annotation settings** from the top bar.
 2. To change tools, open **Annotation settings** and choose:
    - **Pen** draws freehand lines with the mouse, a finger or a stylus.
    - **Eraser** removes whole ink strokes touched by a click or drag. In reflowable books, RSS articles and comics the Eraser removes ink only; text highlights and notes are not deleted by it. In comics it erases only strokes on the page where the drag begins.
