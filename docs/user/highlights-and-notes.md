@@ -65,16 +65,18 @@ Bookmarks mark a position. They have no text and no color. They are not written 
 
 Reflowable books (EPUB, MOBI, AZW, AZW3, FB2), RSS articles and CBZ/CBR comics support freehand ink. Pre-paginated (fixed-layout) EPUB is a known limitation and is not supported for page ink.
 
-1. Click the **Pen** icon button in the reader top bar. It is icon-only; its tooltip and screen-reader name are Pen. The annotation panel opens with Pen active.
-2. Choose a tool in the panel:
+1. Click **Pen tool** in the reader top bar to start drawing with Pen immediately, or click **Annotation settings** to open the panel and choose a tool. The panel has Mode, Color, Thickness and History groups, plus Page for comics. To change colour, width, tool, or other settings while drawing, open **Annotation settings** from the top bar.
+2. To change tools, open **Annotation settings** and choose:
    - **Pen** draws freehand lines with the mouse, a finger or a stylus.
    - **Eraser** removes whole ink strokes touched by a click or drag. In reflowable books, RSS articles and comics the Eraser removes ink only; text highlights and notes are not deleted by it. In comics it erases only strokes on the page where the drag begins.
-3. Choose one of six colours (yellow, green, blue, red, orange or purple) and a width (**Thin**, **Medium** or **Thick**). New ink defaults to blue and medium; the chosen colour and width are remembered across books and restarts. Larger Layout Zoom magnifies the reading stage and new reflow strokes together without reflowing the page, and a larger font size reflows the text and scales strokes with it; strokes stay attached to the text through both controls and through line spacing, margins, window size, line wrap and Paged/Scroll mode.
-4. Drag to draw. A live preview follows the pointer, and the stroke is saved when you lift the pointer. Pressure is ignored. Strokes too short to be a mark (about 2 px) are discarded, and only one pointer draws at a time. A second pointer or finger cancels the unfinished stroke without saving it and starts a pan or pinch; while Pen or Eraser is active you can pan with wheel/trackpad or two fingers, pinch to zoom, and zoom from Reading Settings, but double-tap zoom is off.
-5. Use **Undo** and **Redo** in the panel, or `Ctrl/Cmd+Z` and `Ctrl/Cmd+Shift+Z` / `Ctrl+Y` when focus is not in a text field. These shortcuts and `Escape` also work while focus is inside the book page. History covers drawing, erasing and deleting ink from the Ink tab for the current reading session; it survives hiding the panel and turning pages, and clears when you close the book.
-6. Click **Done**, the Pen button again, press `Escape`, or use Android back to leave drawing mode.
 
-While drawing mode is active, text selection, tap-to-turn and swipe-to-turn are suspended so drags only draw ink. The bottom progress bar, the panel's Prev/Next page controls on PDFs and comics, and keyboard navigation remain usable and keep drawing mode active. Starting a stroke then turning the page, loading another section, resizing or rotating the window, changing zoom/layout/flow or switching between Paged and Scroll on a comic, or leaving drawing mode discards the unfinished stroke. A stroke stays clipped to the section or comic page where it began.
+   Color and Thickness are disabled while no tool is active.
+3. Open **Annotation settings** and choose one of six colours (yellow, green, blue, red, orange or purple) and a width (**Thin**, **Medium** or **Thick**). New ink defaults to blue and medium; the chosen colour and width are remembered across books and restarts. Larger Layout Zoom magnifies the reading stage and new reflow strokes together without reflowing the page, and a larger font size reflows the text and scales strokes with it; strokes stay attached to the text through both controls and through line spacing, margins, window size, line wrap and Paged/Scroll mode.
+4. Drag to draw. A live preview follows the pointer, and the stroke is saved when you lift the pointer. Pressure is ignored. Strokes too short to be a mark (about 2 px) are discarded, and only one pointer draws at a time. A second pointer or finger cancels the unfinished stroke without saving it and starts a pan or pinch; while Pen or Eraser is active you can pan with wheel/trackpad or two fingers and pinch to zoom, but double-tap zoom is off. Opening Reading Settings closes the annotation panel and clears the active tool, so re-enable Pen or Eraser after changing reading settings.
+5. Use **Undo** and **Redo** in the panel, or `Ctrl/Cmd+Z` and `Ctrl/Cmd+Shift+Z` / `Ctrl+Y` when focus is not in a text field. These shortcuts and `Escape` also work while focus is inside the book page. History covers drawing, erasing and deleting ink from the Ink tab for the current reading session; it survives hiding the panel and turning pages, and clears when you close the book. Escape closes the annotation panel first and exits the active tool on the next press, matching Android back and the top-bar Back button.
+6. Click the active top-bar tool button (for example **Pen tool**) again to exit drawing mode, or choose a different tool in the Mode group. **Close annotation settings** closes only the panel and keeps your active tool.
+
+While drawing mode is active, text selection, tap-to-turn and swipe-to-turn are suspended so drags only draw ink. The bottom progress bar (kept reachable above the narrow-viewport annotation bottom sheet), the panel's Page group Prev/Next controls on PDFs and comics, and keyboard navigation remain usable and keep drawing mode active. Starting a stroke then turning the page, loading another section, resizing or rotating the window, changing zoom/layout/flow or switching between Paged and Scroll on a comic, or leaving drawing mode discards the unfinished stroke. A stroke stays clipped to the section or comic page where it began.
 
 Each new reflowable stroke is stored relative to the nearby text character, the nearest text block or image/media box, or the overall section content flow, in units that scale with the page. Changing font size, line spacing, zoom, margins, window size, line wrap, or Paged/Scroll mode moves and scales the stroke with its content. Strokes drawn in earlier versions keep their original legacy format and do not rescale with font size, zoom, or line spacing; they remain readable in place and can be redrawn if you want them to scale. Older app versions keep new strokes intact through sync and backups but do not display them until the app is updated. Ink stays with its section when you turn pages, leave, return or reopen the book. On RSS articles the same drawing, erasing, Ink tab and undo behaviour works.
 
@@ -82,18 +84,18 @@ In CBZ/CBR comics, strokes are stored in normalized page coordinates relative to
 
 ## Mark up a PDF
 
-PDFs use the same top-bar **Pen** icon button and unified annotation panel, with Highlight and Text tools added.
+PDFs use the same split top-bar controls — the active tool button (**Pen tool** / **Eraser tool** / **Highlight tool** / **Text tool**) and **Annotation settings** — and the panel's Mode group also includes **Text** for page notes. The mobile More menu entry shows **Annotation settings** and has the accessible name **Open annotation settings**.
 
-1. Click the **Pen** icon button in the top bar to open the annotation panel.
+1. Click **Annotation settings** in the top bar to open the panel.
 2. Choose a tool:
    - **Highlight** highlights selected text.
    - **Pen** draws freehand lines.
    - **Text** adds a note on the page. The button tooltip reads Add note.
    - **Eraser** removes highlights, pen strokes and text notes touched by a click or drag.
-3. Pick a colour swatch and width (**Thin**, **Medium** or **Thick**). The Highlight tool keeps its own colour; Pen and Text use the remembered ink colour (default blue), and the pen width (default medium) is remembered. Width buttons are disabled while Highlight or Text is active.
-4. Click **Done** or press `Escape` to leave annotation tools.
+3. Pick a colour swatch and width (**Thin**, **Medium** or **Thick**). The Highlight tool keeps its own colour; Pen and Text use the remembered ink colour (default blue), and the pen width (default medium) is remembered. Width buttons are disabled while Highlight or Text is active. With no active tool, Color and Thickness are disabled.
+4. Click **Close annotation settings** to close only the panel, or click the active tool's top-bar button / press `Escape` twice / use Android back to exit the tool.
 
-While the annotation panel is open its Prev/Next controls and page indicator remain usable without leaving drawing mode. For more detail, including rotation and export notes, see [Annotate PDFs with Highlights and a Pen](annotate-pdfs.md).
+While the annotation panel is open its Page group Prev/Next controls and page indicator remain usable without leaving drawing mode. For more detail, including rotation and export notes, see [Annotate PDFs with Highlights and a Pen](annotate-pdfs.md).
 
 ## Share a highlight as an image
 

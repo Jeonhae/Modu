@@ -297,9 +297,15 @@ Using Node v24's global `fetch`/`WebSocket`, fetch
    `doc = renderer.getContents()[0].doc`; `frame =
    doc.defaultView.frameElement` (reaches the iframe inside the closed shadow tree);
    `frame.parentElement` is the view element containing the overlay SVG;
-   `frame.parentElement.parentElement` is `#container`; annotation panel is
-   `document.querySelector('[data-reader-annotation-panel]')`, with tool buttons
-   `aria-label` `"Pen"`/`"Eraser"`.
+   `frame.parentElement.parentElement` is `#container`. The annotation settings
+   panel is the non-modal dialog named `Annotation settings`, queryable through
+   `role="dialog"` / accessible name or
+   `document.querySelector('[data-reader-annotation-panel]')`. The split top-bar
+   controls are named `Pen tool` / `Eraser tool` / `Highlight tool` / `Text tool`
+   (primary tool toggle) and `Annotation settings` (disclosure); the panel close
+   control is `Close annotation settings`. On desktop the panel is the top-right
+   floating sheet; on narrow viewports it is a bottom sheet that leaves the
+   reflowable `ReaderNavbar` reachable during drawing mode.
 
 Transform injection for the probe (no reparenting of the loaded iframe):
 
