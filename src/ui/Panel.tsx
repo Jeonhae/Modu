@@ -1,6 +1,6 @@
 
 import { cn } from '../core/lib/utils';
-import { ReactNode } from 'react';
+import { ReactNode, type CSSProperties } from 'react';
 
 export type PanelPosition = 'left' | 'right';
 
@@ -60,6 +60,12 @@ interface FloatingPanelProps {
     children: ReactNode;
     className?: string;
     anchor?: 'top-left' | 'top-right' | 'bottom';
+    /** Existing reader sheets are modal by default; the annotation panel opts out. */
+    modal?: boolean;
+    id?: string;
+    dataReaderAnnotationPanel?: boolean;
+    /** Mobile-only bottom inset used to keep the reflowable ReaderNavbar reachable. */
+    mobileBottomOffset?: string;
 }
 
 export function FloatingPanel({
@@ -68,28 +74,38 @@ export function FloatingPanel({
     children,
     className,
     anchor = 'top-right',
+    modal = true,
+    id,
+    dataReaderAnnotationPanel,
+    mobileBottomOffset,
 }: FloatingPanelProps) {
     const isBottom = anchor === 'bottom';
+    const mobileStyle = mobileBottomOffset
+        ? ({
+            '--floating-panel-mobile-bottom': mobileBottomOffset,
+            '--floating-panel-mobile-max-height': `calc(var(--layout-floating-panel-max-height) - ${mobileBottomOffset})`,
+        } as CSSProperties)
+        : undefined;
     return (
         <div
+            id={id}
             role="dialog"
-            aria-modal={visible || undefined}
+            aria-modal={modal && visible ? true : undefined}
             aria-label={label}
             // A closed panel is only transparent; without this its controls stay in the tab order
             // and the accessibility tree as invisible, unnamed dialogs.
             aria-hidden={!visible || undefined}
             inert={!visible}
+            data-reader-annotation-panel={dataReaderAnnotationPanel ? "true" : undefined}
+            style={mobileStyle}
             className={cn(
                 'fixed z-[var(--z-reader-sheet)] flex flex-col reader-sheet border-2',
-                
-                'left-0 right-0 bottom-0 max-h-[var(--layout-floating-panel-max-height)]',
-                
+                'left-0 right-0 bottom-[var(--floating-panel-mobile-bottom,0px)] max-h-[var(--floating-panel-mobile-max-height,var(--layout-floating-panel-max-height))]',
                 isBottom
                     ? 'sm:top-auto sm:bottom-5 sm:left-auto sm:right-5 sm:max-h-[var(--layout-floating-panel-max-height-desktop)] sm:w-[var(--layout-floating-panel-width)]'
                     : 'sm:bottom-auto sm:top-[var(--layout-floating-panel-top-offset)] sm:max-h-[var(--layout-floating-panel-max-height-desktop)] sm:w-[var(--layout-floating-panel-width)]',
                 !isBottom && anchor === 'top-right' && 'sm:left-auto sm:right-5',
                 !isBottom && anchor === 'top-left' && 'sm:left-5 sm:right-auto',
-                
                 'transform transition-[transform,opacity] duration-240 ease-[cubic-bezier(0.22,1,0.36,1)]',
                 visible
                     ? 'translate-y-0 opacity-100'

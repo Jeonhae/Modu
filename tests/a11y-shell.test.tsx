@@ -165,6 +165,22 @@ describe("floating reader panels", () => {
         expect(panel.hasAttribute("inert")).toBe(false);
         expect(panel.hasAttribute("aria-hidden")).toBe(false);
         expect(panel.getAttribute("aria-modal")).toBe("true");
+        act(() => root.render(
+            <FloatingPanel
+                visible
+                modal={false}
+                id="annotation-settings"
+                label="Annotation settings"
+                dataReaderAnnotationPanel
+                mobileBottomOffset="3.5rem"
+            >
+                <button>inside</button>
+            </FloatingPanel>,
+        ));
+        expect(panel.hasAttribute("aria-modal")).toBe(false);
+        expect(panel.getAttribute("id")).toBe("annotation-settings");
+        expect(panel.getAttribute("data-reader-annotation-panel")).toBe("true");
+        expect(panel.style.getPropertyValue("--floating-panel-mobile-bottom")).toBe("3.5rem");
         act(() => root.unmount());
         host.remove();
     });
