@@ -81,7 +81,6 @@ import { INK_WIDTH_VALUES, isInkAnnotation } from "../../core/lib/ink-annotation
 import {
     applyReaderReflowInkAdd,
     applyReaderReflowInkRemove,
-    closeReaderInkPanelOnEscape,
     dispatchReaderInkShortcut,
     navigateToInkAnnotation,
     removeAnnotationFromPanel,
@@ -96,6 +95,8 @@ import {
     isReaderChromeVisible,
     mapAnnotationToolToPdfMode,
     resolveAndroidBackAction,
+    resolveAnnotationDismissAction,
+    shouldResetAnnotationForReaderPanel,
 } from "./lib/annotation-panel";
 import { normalizePdfAnnotation } from "./lib/annotation-normalize";
 import { resolveEffectiveReaderSettings } from "./lib/reader-effective-settings";
@@ -387,29 +388,23 @@ const BookReaderPage = memo(function BookReaderPage() {
         annotationController.undoStackRef,
     ]);
 
-    const handleReaderInkEscape = useCallback(() => {
-        return closeReaderInkPanelOnEscape(
-            annotationController.panelOpen,
-            annotationController.activeTool,
-            annotationController.closePanel,
-            () => annotationController.selectTool("none"),
-        );
-    }, [
-        annotationController.activeTool,
-        annotationController.closePanel,
-        annotationController.panelOpen,
-        annotationController.selectTool,
-    ]);
+    const exitAnnotationMode = useCallback(() => {
+        annotationController.closePanel();
+        annotationController.selectTool("none");
+    }, [annotationController.closePanel, annotationController.selectTool]);
 
     useEffect(() => {
         annotationController.clearHistory();
         annotationController.closePanel();
-    }, [activeDocId, annotationController.clearHistory, annotationController.closePanel]);
+        annotationController.selectTool("none");
+    }, [activeDocId, annotationController.clearHistory, annotationController.closePanel, annotationController.selectTool]);
 
     const togglePanel = useCallback((panel: ReaderPanel) => {
-        annotationController.closePanel();
+        if (shouldResetAnnotationForReaderPanel(panel)) {
+            exitAnnotationMode();
+        }
         setActivePanel(current => current === panel ? null : panel);
-    }, [annotationController.closePanel]);
+    }, [exitAnnotationMode]);
 
     // Get current book format
     const currentBook = currentBookId ? getBook(currentBookId) : null;
@@ -856,11 +851,11 @@ const BookReaderPage = memo(function BookReaderPage() {
         presentationRestoreRef.current = { mode: engine.getPresentationMode(), zoom: engine.getZoom() };
         engine.setPresentationMode('paged');
         engine.zoomFitPage();
-        annotationController.closePanel();
+        exitAnnotationMode();
         setActivePanel(null);
         setShowToolbar(false);
         setIsPresentationFullscreen(true);
-    }, [annotationController.closePanel]);
+    }, [exitAnnotationMode]);
 
     const renderPdfThumbnail = useCallback(
         async (pageNumber: number, cssWidth: number, signal: AbortSignal) =>
@@ -1374,14 +1369,19 @@ const BookReaderPage = memo(function BookReaderPage() {
         updateReaderSettings({ inkWidth: width });
     }, [annotationController.setInkWidth, updateReaderSettings]);
 
-    const handleToggleAnnotationPanel = useCallback(() => {
-        if (annotationController.panelOpen) {
-            annotationController.closePanel();
-            return;
+    const handleToggleAnnotationTool = useCallback(() => {
+        if (annotationController.activeTool === "none") {
+            setActivePanel(null);
         }
-        setActivePanel(null);
-        annotationController.openPanel();
-    }, [annotationController.closePanel, annotationController.openPanel, annotationController.panelOpen]);
+        annotationController.toggleTool();
+    }, [annotationController.activeTool, annotationController.toggleTool]);
+
+    const handleToggleAnnotationPanel = useCallback(() => {
+        if (!annotationController.panelOpen) {
+            setActivePanel(null);
+        }
+        annotationController.togglePanel();
+    }, [annotationController.panelOpen, annotationController.togglePanel]);
 
     const handlePrevPage = useCallback(() => {
         if (isPdfFormat) {
@@ -1499,6 +1499,7 @@ const BookReaderPage = memo(function BookReaderPage() {
         handleHighlightActivated,
         handleDefineSelection,
         pdfSelection,
+        clearPdfSelection,
         handlePdfDefine,
         handlePdfCopy,
         reflowSelection,
@@ -1541,6 +1542,65 @@ const BookReaderPage = memo(function BookReaderPage() {
         debug,
     });
 
+    const closeNoteEditor = useCallback(() => {
+        setShowNoteEditor(false);
+        setEditingNote("");
+        if (!editingHighlightId) {
+            readerRef.current?.clearSelection?.();
+        }
+    }, [editingHighlightId, readerRef, setEditingNote, setShowNoteEditor]);
+
+    const dismissAnnotationLayer = useCallback((): boolean => {
+        const action = resolveAnnotationDismissAction({
+            annotationPanelOpen: annotationController.panelOpen,
+            showColorPicker,
+            showNoteEditor,
+            showSelectionBubble: Boolean(reflowSelection || pdfSelection),
+            activeTool: annotationController.activeTool,
+        });
+        switch (action) {
+            case "closeAnnotation":
+                annotationController.closePanel();
+                return true;
+            case "closeColorPicker":
+                closeHighlightPopover();
+                return true;
+            case "closeNoteEditor":
+                closeNoteEditor();
+                return true;
+            case "closeSelectionBubble":
+                if (reflowSelection) {
+                    clearReflowSelection();
+                    readerRef.current?.clearSelection?.();
+                }
+                if (pdfSelection) {
+                    clearPdfSelection();
+                }
+                return true;
+            case "exitAnnotationTool":
+                annotationController.selectTool("none");
+                return true;
+            default:
+                return false;
+        }
+    }, [
+        annotationController.activeTool,
+        annotationController.closePanel,
+        annotationController.panelOpen,
+        annotationController.selectTool,
+        clearPdfSelection,
+        clearReflowSelection,
+        closeHighlightPopover,
+        closeNoteEditor,
+        pdfSelection,
+        readerRef,
+        reflowSelection,
+        showColorPicker,
+        showNoteEditor,
+    ]);
+
+    const handleReaderInkEscape = useCallback(() => dismissAnnotationLayer(), [dismissAnnotationLayer]);
+
     useEffect(() => {
         if (activePanel) clearReflowSelection();
     }, [activePanel, clearReflowSelection]);
@@ -1554,32 +1614,12 @@ const BookReaderPage = memo(function BookReaderPage() {
     }, []);
 
     const handleBack = useCallback(() => {
-        if (annotationController.panelOpen) {
-            annotationController.closePanel();
-            return;
-        }
+        if (dismissAnnotationLayer()) return;
 
         if (activePanel) {
             setActivePanel(null);
             return;
         }
-
-        if (showColorPicker) {
-            closeHighlightPopover();
-            return;
-        }
-
-        if (showNoteEditor) {
-            setShowNoteEditor(false);
-            return;
-        }
-
-        if (reflowSelection) {
-            clearReflowSelection();
-            readerRef.current?.clearSelection?.();
-            return;
-        }
-
         if (currentArticle && !currentBookId) {
             closeArticleViewer();
             return;
@@ -1587,39 +1627,32 @@ const BookReaderPage = memo(function BookReaderPage() {
 
         flushPendingProgressUpdate();
         setRoute("library");
-    }, [annotationController.closePanel, annotationController.panelOpen, activePanel, showColorPicker, showNoteEditor, reflowSelection, clearReflowSelection, currentArticle, currentBookId, closeArticleViewer, setRoute, flushPendingProgressUpdate, closeHighlightPopover]);
+    }, [
+        dismissAnnotationLayer,
+        activePanel,
+        currentArticle,
+        currentBookId,
+        closeArticleViewer,
+        setRoute,
+        flushPendingProgressUpdate,
+    ]);
 
     const handleNavBack = useCallback((): boolean => {
+        if (dismissAnnotationLayer()) return true;
         const canNavigateHistory = isPdfFormat
             ? Boolean(pdfReaderRef.current?.canGoBack())
             : Boolean(readerRef.current?.canGoBack);
         const action = resolveAndroidBackAction({
-            annotationPanelOpen: annotationController.panelOpen,
-            showColorPicker,
-            showNoteEditor,
-            showSelectionBubble: Boolean(reflowSelection),
-            activeTool: annotationController.activeTool,
+            annotationPanelOpen: false,
+            showColorPicker: false,
+            showNoteEditor: false,
+            showSelectionBubble: false,
+            activeTool: "none",
             activePanel,
             speedReadMode,
             canNavigateHistory,
         });
         switch (action) {
-            case "closeAnnotation":
-                annotationController.closePanel();
-                return true;
-            case "closeColorPicker":
-                closeHighlightPopover();
-                return true;
-            case "closeNoteEditor":
-                setShowNoteEditor(false);
-                return true;
-            case "closeSelectionBubble":
-                clearReflowSelection();
-                readerRef.current?.clearSelection?.();
-                return true;
-            case "exitAnnotationTool":
-                annotationController.selectTool("none");
-                return true;
             case "closePanel":
                 setActivePanel(null);
                 return true;
@@ -1635,19 +1668,10 @@ const BookReaderPage = memo(function BookReaderPage() {
                 return false;
         }
     }, [
-        annotationController.activeTool,
-        annotationController.closePanel,
-        annotationController.panelOpen,
-        annotationController.selectTool,
+        dismissAnnotationLayer,
         activePanel,
-        clearReflowSelection,
-        closeHighlightPopover,
         isPdfFormat,
-        reflowSelection,
-        setShowNoteEditor,
         speedReadMode,
-        showColorPicker,
-        showNoteEditor,
     ]);
 
     const handleNavBackRef = useRef(handleNavBack);
@@ -1659,33 +1683,34 @@ const BookReaderPage = memo(function BookReaderPage() {
     });
 
     useEffect(() => {
-        if (!annotationController.panelOpen || typeof window === "undefined") {
+        const hasAnnotationLayer =
+            annotationController.panelOpen
+            || annotationController.activeTool !== "none"
+            || showColorPicker
+            || showNoteEditor
+            || Boolean(reflowSelection)
+            || Boolean(pdfSelection);
+        if (!hasAnnotationLayer || typeof window === "undefined") {
             return;
         }
         const handleEscape = (event: KeyboardEvent) => {
             if (event.key !== "Escape" || event.defaultPrevented) return;
             if (isInkShortcutEditableTarget(event.target)) return;
+            if (!dismissAnnotationLayer()) return;
             event.preventDefault();
-            annotationController.closePanel();
+            event.stopPropagation();
         };
-        window.addEventListener("keydown", handleEscape);
-        return () => window.removeEventListener("keydown", handleEscape);
-    }, [annotationController.closePanel, annotationController.panelOpen]);
-
-    useEffect(() => {
-        if (!reflowSelection || annotationController.panelOpen || typeof window === "undefined") {
-            return;
-        }
-        const handleEscape = (event: KeyboardEvent) => {
-            if (event.key !== "Escape" || event.defaultPrevented) return;
-            if (isInkShortcutEditableTarget(event.target)) return;
-            event.preventDefault();
-            clearReflowSelection();
-            readerRef.current?.clearSelection?.();
-        };
-        window.addEventListener("keydown", handleEscape);
-        return () => window.removeEventListener("keydown", handleEscape);
-    }, [annotationController.panelOpen, clearReflowSelection, reflowSelection]);
+        window.addEventListener("keydown", handleEscape, true);
+        return () => window.removeEventListener("keydown", handleEscape, true);
+    }, [
+        annotationController.activeTool,
+        annotationController.panelOpen,
+        dismissAnnotationLayer,
+        pdfSelection,
+        reflowSelection,
+        showColorPicker,
+        showNoteEditor,
+    ]);
 
     const handleViewportTap = useCallback(() => {
         if (showColorPicker || showNoteEditor) {
@@ -1701,9 +1726,9 @@ const BookReaderPage = memo(function BookReaderPage() {
             return;
         }
 
-        // Keep the annotation panel and its active tool pinned; explicit
-        // Pen/Done/Escape/Android-back exits remain the way out.
-        if (annotationController.panelOpen) {
+        // Keep the annotation panel and any active annotation tool pinned;
+        // explicit tool/settings/close/Escape/Android-back exits remain available.
+        if (annotationController.panelOpen || annotationController.activeTool !== "none") {
             return;
         }
 
@@ -1713,7 +1738,7 @@ const BookReaderPage = memo(function BookReaderPage() {
         }
 
         setShowToolbar((previous) => !previous);
-    }, [activePanel, annotationController.panelOpen, showColorPicker, showNoteEditor, reflowSelection, clearReflowSelection, closeHighlightPopover, setShowNoteEditor, setEditingNote]);
+    }, [activePanel, annotationController.activeTool, annotationController.panelOpen, showColorPicker, showNoteEditor, reflowSelection, clearReflowSelection, closeHighlightPopover, setShowNoteEditor, setEditingNote]);
 
     const shouldForceViewportTap = useCallback(() => {
         return showColorPicker || showNoteEditor || Boolean(reflowSelection);
@@ -2248,6 +2273,8 @@ const BookReaderPage = memo(function BookReaderPage() {
                     isCurrentPageBookmarked={isPdfFormat ? isPdfPageBookmarked : isCurrentPageBookmarked}
                     activePanel={activePanel}
                     annotationPanelOpen={annotationController.panelOpen}
+                    activeTool={annotationController.activeTool}
+                    onToggleAnnotationTool={handleToggleAnnotationTool}
                     onToggleAnnotationPanel={handleToggleAnnotationPanel}
                     fullscreen={effectiveFullscreen}
                     onToggleFullscreen={() => {
@@ -2264,7 +2291,7 @@ const BookReaderPage = memo(function BookReaderPage() {
                     onPrint={isPdfFormat && !isTauriMobile() ? () => { void handlePrint(); } : undefined}
                     immersionMode={immersionMode}
                     onToggleImmersion={!isPdfFormat ? () => {
-                        annotationController.closePanel();
+                        exitAnnotationMode();
                         if (!ttsEnabled && immersionUsesTts(bookImmersionSource)) {
                             updateTtsSettings({ enabled: true });
                         }
@@ -2272,7 +2299,7 @@ const BookReaderPage = memo(function BookReaderPage() {
                     } : undefined}
                     speedReadMode={speedReadMode}
                     onToggleSpeedRead={(!isPdfFormat && settings.speedReadEnabled) ? () => {
-                        annotationController.closePanel();
+                        exitAnnotationMode();
                         if (speedReadMode) {
                             setSpeedReadMode(false);
                             setSpeedReadText("");
@@ -2609,15 +2636,7 @@ const BookReaderPage = memo(function BookReaderPage() {
                         selectedText={selectedText}
                         viewportPadding={readerPopoverPadding}
                         onSave={handleSaveNote}
-                        onClose={() => {
-                            setShowNoteEditor(false);
-                            setEditingNote('');
-                            
-                            if (!editingHighlightId) {
-                                
-                                readerRef.current?.clearSelection?.();
-                            }
-                        }}
+                        onClose={closeNoteEditor}
                     />
 
                 </>

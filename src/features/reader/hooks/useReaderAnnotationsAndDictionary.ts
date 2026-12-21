@@ -753,6 +753,7 @@ export function useReaderAnnotationsAndDictionary({
         handleHighlightActivated,
         handleDefineSelection,
         pdfSelection,
+        clearPdfSelection,
         handlePdfDefine,
         handlePdfCopy,
         reflowSelection,

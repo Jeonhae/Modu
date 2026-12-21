@@ -49,6 +49,8 @@ type HarnessOptions = {
     activeTool?: ReaderAnnotationTool;
     highlightColor?: HighlightColor;
     initialAnnotations?: Annotation[];
+    isPdfFormat?: boolean;
+    pdfAnnotationMode?: UseReaderAnnotationsAndDictionaryParams["pdfAnnotationMode"];
 };
 
 function mountHook(options: HarnessOptions = {}) {
@@ -97,8 +99,8 @@ function mountHook(options: HarnessOptions = {}) {
             annotationsById: new Map(annotations.map((annotation) => [annotation.id, annotation])),
             bookmarkByLocation: new Map(),
             location: null,
-            isPdfFormat: false,
-            pdfAnnotationMode: "none",
+            isPdfFormat: options.isPdfFormat ?? false,
+            pdfAnnotationMode: options.pdfAnnotationMode ?? "none",
             getCurrentChapterInfo: () => ({ chapterTitle: "Chapter 1", chapterIndex: 0 }),
             addAnnotation: (annotation) => {
                 added.push(annotation);
@@ -1103,4 +1105,37 @@ describe("reflow Highlighter", () => {
             });
         },
     );
+
+    it("exposes clearPdfSelection so Reader dismissal can clear a PDF selection bubble", () => {
+        vi.useFakeTimers();
+        try {
+            const harness = mountHook({ isPdfFormat: true });
+            cleanup = harness.unmount;
+            const layer = document.createElement("div");
+            layer.className = "textLayer";
+            layer.textContent = "pdf selection";
+            document.body.append(layer);
+            const range = document.createRange();
+            range.selectNodeContents(layer);
+            Object.defineProperty(range, "getClientRects", {
+                value: () => [{ left: 10, top: 20, width: 30, height: 12 }],
+            });
+            const selectionObj = window.getSelection();
+            expect(selectionObj).not.toBeNull();
+            selectionObj?.removeAllRanges();
+            selectionObj?.addRange(range);
+
+            act(() => {
+                document.dispatchEvent(new Event("selectionchange"));
+                vi.advanceTimersByTime(500);
+            });
+            expect(harness.latest.pdfSelection?.text).toBe("pdf selection");
+
+            act(() => harness.latest.clearPdfSelection());
+            expect(harness.latest.pdfSelection).toBeNull();
+        } finally {
+            window.getSelection()?.removeAllRanges();
+            vi.useRealTimers();
+        }
+    });
 });
