@@ -18,6 +18,26 @@ import {
 
 const SELECTION_CLICK_SETTLE_DELAY = 400;
 
+function isComposedActiveElementWithinIframe(ownerDocument: Document | null, iframe: HTMLIFrameElement): boolean {
+    try {
+        if (!ownerDocument) return false;
+        const active = ownerDocument.activeElement;
+        if (!active) return false;
+        let node: Node | null = iframe;
+        while (node) {
+            if (node === active) return true;
+            const root: Node | null = typeof (node as Node & { getRootNode?: () => Node }).getRootNode === "function"
+                ? (node as Node & { getRootNode: () => Node }).getRootNode()
+                : null;
+            const host: Element | null = root && "host" in root ? (root as ShadowRoot).host : null;
+            node = host === node ? null : host;
+        }
+    } catch {
+        return false;
+    }
+    return false;
+}
+
 export interface FoliateSelectionHost {
     getView: () => any;
     getBook: () => any;
@@ -1144,17 +1164,19 @@ export class FoliateSelectionController {
             const isFocusInsideSectionIframe = () => {
                 try {
                     if (!ownerDocument) return false;
-                    if (ownerDocument.activeElement !== iframe) return false;
+                    if (ownerDocument.visibilityState === "hidden") return false;
+
+                    const innerDocument = iframe.contentDocument;
+                    if (innerDocument && typeof innerDocument.hasFocus === "function" && innerDocument.hasFocus()) {
+                        return true;
+                    }
+
                     const parentHasFocus = typeof ownerDocument.hasFocus === "function"
                         ? ownerDocument.hasFocus()
                         : null;
                     if (parentHasFocus === false) return false;
-                    if (parentHasFocus === true) return true;
-                    const innerDocument = iframe.contentDocument;
-                    if (innerDocument && typeof innerDocument.hasFocus === "function") {
-                        return innerDocument.hasFocus();
-                    }
-                    return true;
+
+                    return isComposedActiveElementWithinIframe(ownerDocument, iframe);
                 } catch {
                     return false;
                 }

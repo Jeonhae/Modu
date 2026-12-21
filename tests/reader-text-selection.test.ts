@@ -2192,6 +2192,79 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         expect(unfocused.callback).not.toHaveBeenCalled();
     });
 
+    it("keeps an active drag when parent blur moves focus into a shadow-hosted iframe", () => {
+        const h = makeSelectionControllerHarness();
+        const shadowHost = { id: "foliate-view" } as unknown as Element;
+        Object.defineProperty(h.iframe, "getRootNode", {
+            configurable: true,
+            value: () => ({ host: shadowHost }),
+        });
+        Object.defineProperty(h.doc, "hasFocus", { configurable: true, value: () => true });
+        h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        h.setSelection("shadow hello");
+        h.ownerDoc.activeElement = shadowHost;
+        h.ownerDoc.hasFocus = () => true;
+        h.fireOwnerWin("blur", { target: h.ownerDoc.defaultView });
+        h.fireOwnerDoc("blur", { target: h.ownerDoc });
+        h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20 });
+        vi.advanceTimersByTime(20);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        expect(h.callback.mock.calls[0][0]).toMatchObject({ text: "shadow hello" });
+    });
+
+    it("keeps an active drag when only the section iframe reports focus", () => {
+        const h = makeSelectionControllerHarness();
+        Object.defineProperty(h.doc, "hasFocus", { configurable: true, value: () => true });
+        h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        h.setSelection("iframe focused");
+        h.ownerDoc.activeElement = h.iframe;
+        h.ownerDoc.hasFocus = () => false;
+        h.fireOwnerWin("blur", { target: h.ownerDoc.defaultView });
+        h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20 });
+        vi.advanceTimersByTime(20);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        expect(h.callback.mock.calls[0][0]).toMatchObject({ text: "iframe focused" });
+    });
+
+    it("cancels owner blur while the reader document is hidden even with activeElement on the iframe", () => {
+        const h = makeSelectionControllerHarness();
+        Object.defineProperty(h.doc, "hasFocus", { configurable: true, value: () => true });
+        h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        h.setSelection("hidden blur");
+        h.ownerDoc.activeElement = h.iframe;
+        h.ownerDoc.hasFocus = () => true;
+        h.ownerDoc.visibilityState = "hidden";
+        h.fireOwnerWin("blur", { target: h.ownerDoc.defaultView });
+        h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20 });
+        vi.advanceTimersByTime(100);
+        expect(h.callback).not.toHaveBeenCalled();
+    });
+
+    it("cancels visible real deactivation with stale composed focus and accepts the next gesture", () => {
+        const h = makeSelectionControllerHarness();
+        const shadowHost = { id: "stale-host" } as unknown as Element;
+        Object.defineProperty(h.iframe, "getRootNode", {
+            configurable: true,
+            value: () => ({ host: shadowHost }),
+        });
+        Object.defineProperty(h.doc, "hasFocus", { configurable: true, value: () => false });
+        h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        h.setSelection("stale");
+        h.ownerDoc.activeElement = shadowHost;
+        h.ownerDoc.hasFocus = () => false;
+        h.fireOwnerWin("blur", { target: h.ownerDoc.defaultView });
+        h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20 });
+        vi.advanceTimersByTime(100);
+        expect(h.callback).not.toHaveBeenCalled();
+
+        h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 2, clientX: 10, clientY: 20 });
+        h.setSelection("next");
+        h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 2, clientX: 40, clientY: 20 });
+        vi.advanceTimersByTime(20);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        expect(h.callback.mock.calls[0][0]).toMatchObject({ text: "next" });
+    });
+
     it("ignores descendant element blur targets when deciding owner deactivation", () => {
         const h = makeSelectionControllerHarness();
         h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
