@@ -198,7 +198,7 @@ describe("reader reflow ink mutation and shortcut helpers", () => {
         expect(enrichReflowInkAnnotation(malformedPoints, { chapterTitle: "Chapter 5" })).toBe(malformedPoints);
     });
 
-    it("runs undo/redo shortcuts only when history is available and closes the panel on Escape", () => {
+    it("runs undo/redo shortcuts only when history is available and closes the panel or tool on Escape", () => {
         const undo = vi.fn();
         const redo = vi.fn();
         expect(dispatchReaderInkShortcut("undo", {
@@ -232,10 +232,17 @@ describe("reader reflow ink mutation and shortcut helpers", () => {
         expect(redo).toHaveBeenCalledTimes(1);
 
         const closePanel = vi.fn();
-        expect(closeReaderInkPanelOnEscape(false, closePanel)).toBe(false);
+        const exitTool = vi.fn();
+        expect(closeReaderInkPanelOnEscape(false, "none", closePanel, exitTool)).toBe(false);
         expect(closePanel).not.toHaveBeenCalled();
-        expect(closeReaderInkPanelOnEscape(true, closePanel)).toBe(true);
+        expect(exitTool).not.toHaveBeenCalled();
+        expect(closeReaderInkPanelOnEscape(true, "pen", closePanel, exitTool)).toBe(true);
         expect(closePanel).toHaveBeenCalledTimes(1);
+        expect(exitTool).not.toHaveBeenCalled();
+        closePanel.mockClear();
+        expect(closeReaderInkPanelOnEscape(false, "highlight", closePanel, exitTool)).toBe(true);
+        expect(exitTool).toHaveBeenCalledTimes(1);
+        expect(closePanel).not.toHaveBeenCalled();
     });
 });
 

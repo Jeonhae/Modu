@@ -11,6 +11,9 @@ import {
   mapAnnotationToolToPdfMode,
   resolveAndroidBackAction,
   resolveAnnotationColorTarget,
+  resolveAnnotationDismissAction,
+  shouldResetAnnotationForReaderPanel,
+  READER_ANNOTATION_SETTINGS_ID,
 } from "../src/features/reader/lib/annotation-panel";
 import { normalizePdfAnnotation } from "../src/features/reader/lib/annotation-normalize";
 import type { BookFormat, HighlightColor, InkWidthLevel } from "../src/core/types";
@@ -371,14 +374,43 @@ describe("annotation panel reader helpers", () => {
     expect(isAnnotationToolAvailable("pdf", "text")).toBe(true);
   });
 
-  it("pins reader chrome whenever the annotation panel is open or drawing mode is active", () => {
+  it("pins reader chrome whenever the panel is open or any annotation tool is active", () => {
     expect(isReaderChromeVisible(false, null, true)).toBe(true);
     expect(isReaderChromeVisible(false, null, false)).toBe(false);
     expect(isReaderChromeVisible(true, null, false)).toBe(true);
     expect(isReaderChromeVisible(false, "toc", false)).toBe(true);
-    expect(isReaderChromeVisible(false, null, false, true)).toBe(true);
-    expect(isReaderChromeVisible(false, null, false, false)).toBe(false);
-    expect(isReaderChromeVisible(true, null, false, true)).toBe(true);
+    expect(isReaderChromeVisible(false, null, false, "pen")).toBe(true);
+    expect(isReaderChromeVisible(false, null, false, "eraser")).toBe(true);
+    expect(isReaderChromeVisible(false, null, false, "highlight")).toBe(true);
+    expect(isReaderChromeVisible(false, null, false, "text")).toBe(true);
+    expect(isReaderChromeVisible(false, null, false, "none")).toBe(false);
+    expect(isReaderChromeVisible(true, null, false, "none")).toBe(true);
+  });
+
+  it("resolves annotation dismissal order before reader panels", () => {
+    const base = {
+      annotationPanelOpen: false,
+      showColorPicker: false,
+      showNoteEditor: false,
+      showSelectionBubble: false,
+      activeTool: "none" as const,
+      activePanel: null,
+      speedReadMode: false,
+      canNavigateHistory: false,
+    };
+    expect(READER_ANNOTATION_SETTINGS_ID).toBe("reader-annotation-settings");
+    expect(resolveAnnotationDismissAction(base)).toBe("none");
+    expect(resolveAnnotationDismissAction({ ...base, activeTool: "highlight" })).toBe("exitAnnotationTool");
+    expect(resolveAnnotationDismissAction({ ...base, annotationPanelOpen: true, showColorPicker: true, activeTool: "pen" })).toBe("closeAnnotation");
+    expect(resolveAnnotationDismissAction({ ...base, showColorPicker: true, activeTool: "pen" })).toBe("closeColorPicker");
+    expect(resolveAnnotationDismissAction({ ...base, showNoteEditor: true, activeTool: "highlight" })).toBe("closeNoteEditor");
+    expect(resolveAnnotationDismissAction({ ...base, showSelectionBubble: true, activeTool: "text" })).toBe("closeSelectionBubble");
+    expect(resolveAndroidBackAction({ ...base, activeTool: "pen", activePanel: "toc", speedReadMode: true })).toBe("exitAnnotationTool");
+    expect(resolveAndroidBackAction({ ...base, activeTool: "none", activePanel: "toc", speedReadMode: true })).toBe("closePanel");
+    expect(shouldResetAnnotationForReaderPanel("menu")).toBe(false);
+    for (const panel of ["toc", "search", "settings", "bookmarks", "info", null]) {
+      expect(shouldResetAnnotationForReaderPanel(panel)).toBe(true);
+    }
   });
 
   it("enables fixed-layout page navigation only for PDF and comic formats", () => {
@@ -437,11 +469,13 @@ describe("annotation panel reader helpers", () => {
       annotationPanelOpen: false,
       showColorPicker: false,
       showNoteEditor: false,
+      activeTool: "none" as ReaderAnnotationTool,
       activePanel: null,
       speedReadMode: false,
       canNavigateHistory: false,
     };
     expect(resolveAndroidBackAction({ ...base, annotationPanelOpen: true, showColorPicker: true, activePanel: "toc", canNavigateHistory: true })).toBe("closeAnnotation");
+    expect(resolveAndroidBackAction({ ...base, activeTool: "pen", activePanel: "toc", canNavigateHistory: true })).toBe("exitAnnotationTool");
     expect(resolveAndroidBackAction({ ...base, showColorPicker: true, activePanel: "toc", canNavigateHistory: true })).toBe("closeColorPicker");
     expect(resolveAndroidBackAction({ ...base, showNoteEditor: true, activePanel: "toc", canNavigateHistory: true })).toBe("closeNoteEditor");
     expect(resolveAndroidBackAction({ ...base, showNoteEditor: true, showSelectionBubble: true, activePanel: "toc", canNavigateHistory: true })).toBe("closeNoteEditor");

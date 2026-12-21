@@ -24,21 +24,28 @@ export function isAnnotationToolAvailable(
     return true;
 }
 
-export type ReaderBackAction =
+export const READER_ANNOTATION_SETTINGS_ID = "reader-annotation-settings";
+
+export type AnnotationDismissAction =
     | "closeAnnotation"
     | "closeColorPicker"
     | "closeNoteEditor"
     | "closeSelectionBubble"
+    | "exitAnnotationTool"
+    | "none";
+
+export type ReaderBackAction =
+    | AnnotationDismissAction
     | "closePanel"
     | "exitSpeedRead"
-    | "navigateHistory"
-    | "none";
+    | "navigateHistory";
 
 export interface ReaderBackState {
     annotationPanelOpen: boolean;
     showColorPicker: boolean;
     showNoteEditor: boolean;
     showSelectionBubble?: boolean;
+    activeTool: ReaderAnnotationTool;
     activePanel: string | null;
     speedReadMode: boolean;
     canNavigateHistory: boolean;
@@ -105,17 +112,31 @@ export function applyAnnotationColorChange(
 }
 
 /**
- * The top bar and annotation panel stay pinned whenever the panel is open, and
- * drawing mode keeps reflowable bottom navigation available even if the panel
- * closes.
+ * The top bar and annotation panel stay pinned whenever the panel is open or
+ * any annotation tool is active.
  */
 export function isReaderChromeVisible(
     showToolbar: boolean,
     activePanel: string | null,
     annotationPanelOpen: boolean,
-    drawingMode = false,
+    activeTool: ReaderAnnotationTool = "none",
 ): boolean {
-    return showToolbar || activePanel !== null || annotationPanelOpen || drawingMode;
+    return showToolbar || activePanel !== null || annotationPanelOpen || activeTool !== "none";
+}
+
+export function shouldResetAnnotationForReaderPanel(panel: string | null): boolean {
+    return panel !== "menu";
+}
+
+export function resolveAnnotationDismissAction(
+    state: Pick<ReaderBackState, "annotationPanelOpen" | "showColorPicker" | "showNoteEditor" | "showSelectionBubble" | "activeTool">,
+): AnnotationDismissAction {
+    if (state.annotationPanelOpen) return "closeAnnotation";
+    if (state.showColorPicker) return "closeColorPicker";
+    if (state.showNoteEditor) return "closeNoteEditor";
+    if (state.showSelectionBubble) return "closeSelectionBubble";
+    if (state.activeTool !== "none") return "exitAnnotationTool";
+    return "none";
 }
 
 export function isAnnotationPanelPageNavigationEnabled(
@@ -129,10 +150,8 @@ export function isAnnotationPanelPageNavigationEnabled(
  * reader panel, reader mode, navigation history, or route change.
  */
 export function resolveAndroidBackAction(state: ReaderBackState): ReaderBackAction {
-    if (state.annotationPanelOpen) return "closeAnnotation";
-    if (state.showColorPicker) return "closeColorPicker";
-    if (state.showNoteEditor) return "closeNoteEditor";
-    if (state.showSelectionBubble) return "closeSelectionBubble";
+    const annotationAction = resolveAnnotationDismissAction(state);
+    if (annotationAction !== "none") return annotationAction;
     if (state.activePanel) return "closePanel";
     if (state.speedReadMode) return "exitSpeedRead";
     if (state.canNavigateHistory) return "navigateHistory";

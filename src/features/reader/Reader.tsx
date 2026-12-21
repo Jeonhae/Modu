@@ -390,9 +390,16 @@ const BookReaderPage = memo(function BookReaderPage() {
     const handleReaderInkEscape = useCallback(() => {
         return closeReaderInkPanelOnEscape(
             annotationController.panelOpen,
+            annotationController.activeTool,
             annotationController.closePanel,
+            () => annotationController.selectTool("none"),
         );
-    }, [annotationController.closePanel, annotationController.panelOpen]);
+    }, [
+        annotationController.activeTool,
+        annotationController.closePanel,
+        annotationController.panelOpen,
+        annotationController.selectTool,
+    ]);
 
     useEffect(() => {
         annotationController.clearHistory();
@@ -1396,7 +1403,7 @@ const BookReaderPage = memo(function BookReaderPage() {
         showToolbar,
         activePanel,
         annotationController.panelOpen,
-        annotationController.drawingMode,
+        annotationController.activeTool,
     );
     const readerPopoverPadding = useMemo(() => {
         const defaultInset = 12;
@@ -1591,6 +1598,7 @@ const BookReaderPage = memo(function BookReaderPage() {
             showColorPicker,
             showNoteEditor,
             showSelectionBubble: Boolean(reflowSelection),
+            activeTool: annotationController.activeTool,
             activePanel,
             speedReadMode,
             canNavigateHistory,
@@ -1609,6 +1617,9 @@ const BookReaderPage = memo(function BookReaderPage() {
                 clearReflowSelection();
                 readerRef.current?.clearSelection?.();
                 return true;
+            case "exitAnnotationTool":
+                annotationController.selectTool("none");
+                return true;
             case "closePanel":
                 setActivePanel(null);
                 return true;
@@ -1624,8 +1635,10 @@ const BookReaderPage = memo(function BookReaderPage() {
                 return false;
         }
     }, [
+        annotationController.activeTool,
         annotationController.closePanel,
         annotationController.panelOpen,
+        annotationController.selectTool,
         activePanel,
         clearReflowSelection,
         closeHighlightPopover,
