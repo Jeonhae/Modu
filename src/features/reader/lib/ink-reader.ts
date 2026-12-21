@@ -1,7 +1,7 @@
 import { isInkAnnotation, isSupportedInkPayload } from "../../../core/lib/ink-annotation";
 import { getInkLocationTarget } from "../../../core/lib/ink-navigation";
 import type { Annotation } from "../../../core/types";
-import type { InkHistoryOperation, ReaderAnnotationTool } from "../hooks/useReaderAnnotationController";
+import type { InkHistoryOperation } from "../hooks/useReaderAnnotationController";
 import type { InkShortcutAction } from "./ink-keyboard";
 
 export interface ReaderInkMutationHandlers {
@@ -93,24 +93,6 @@ export function dispatchReaderInkShortcut(
     if (action === "undo") handlers.undo();
     else handlers.redo();
     return true;
-}
-
-/** Close the annotation panel, or exit the active annotation tool, on forwarded Escape. */
-export function closeReaderInkPanelOnEscape(
-    panelOpen: boolean,
-    activeTool: ReaderAnnotationTool,
-    closePanel: () => void,
-    exitTool: () => void,
-): boolean {
-    if (panelOpen) {
-        closePanel();
-        return true;
-    }
-    if (activeTool !== "none") {
-        exitTool();
-        return true;
-    }
-    return false;
 }
 
 export interface InkAnnotationDiff {

@@ -7,7 +7,6 @@ import { INK_PLACEHOLDER_TEXT } from "../src/core/lib/ink-annotation";
 import {
     applyReaderReflowInkAdd,
     applyReaderReflowInkRemove,
-    closeReaderInkPanelOnEscape,
     dispatchReaderInkShortcut,
     enrichReflowInkAnnotation,
 } from "../src/features/reader/lib/ink-reader";
@@ -198,7 +197,7 @@ describe("reader reflow ink mutation and shortcut helpers", () => {
         expect(enrichReflowInkAnnotation(malformedPoints, { chapterTitle: "Chapter 5" })).toBe(malformedPoints);
     });
 
-    it("runs undo/redo shortcuts only when history is available and closes the panel or tool on Escape", () => {
+    it("runs undo/redo shortcuts only when history is available", () => {
         const undo = vi.fn();
         const redo = vi.fn();
         expect(dispatchReaderInkShortcut("undo", {
@@ -230,19 +229,6 @@ describe("reader reflow ink mutation and shortcut helpers", () => {
             redo,
         })).toBe(true);
         expect(redo).toHaveBeenCalledTimes(1);
-
-        const closePanel = vi.fn();
-        const exitTool = vi.fn();
-        expect(closeReaderInkPanelOnEscape(false, "none", closePanel, exitTool)).toBe(false);
-        expect(closePanel).not.toHaveBeenCalled();
-        expect(exitTool).not.toHaveBeenCalled();
-        expect(closeReaderInkPanelOnEscape(true, "pen", closePanel, exitTool)).toBe(true);
-        expect(closePanel).toHaveBeenCalledTimes(1);
-        expect(exitTool).not.toHaveBeenCalled();
-        closePanel.mockClear();
-        expect(closeReaderInkPanelOnEscape(false, "highlight", closePanel, exitTool)).toBe(true);
-        expect(exitTool).toHaveBeenCalledTimes(1);
-        expect(closePanel).not.toHaveBeenCalled();
     });
 });
 

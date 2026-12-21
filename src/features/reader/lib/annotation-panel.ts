@@ -139,6 +139,80 @@ export function resolveAnnotationDismissAction(
     return "none";
 }
 
+export interface ReaderAnnotationUiState {
+    activePanel: string | null;
+    panelOpen: boolean;
+    activeTool: ReaderAnnotationTool;
+}
+
+export type ReaderAnnotationUiAction =
+    | { type: "toggle-panel"; panel: string | null }
+    | { type: "toggle-tool" }
+    | { type: "toggle-settings" };
+
+export function applyReaderAnnotationUiAction(
+    state: ReaderAnnotationUiState,
+    action: ReaderAnnotationUiAction,
+): ReaderAnnotationUiState {
+    switch (action.type) {
+        case "toggle-panel": {
+            const activePanel = state.activePanel === action.panel ? null : action.panel;
+            if (shouldResetAnnotationForReaderPanel(action.panel)) {
+                return { activePanel, panelOpen: false, activeTool: "none" };
+            }
+            return { ...state, activePanel };
+        }
+        case "toggle-tool":
+            return {
+                activePanel: state.activeTool === "none" ? null : state.activePanel,
+                panelOpen: state.panelOpen,
+                activeTool: state.activeTool === "none" ? "pen" : "none",
+            };
+        case "toggle-settings":
+            return {
+                activePanel: state.panelOpen ? state.activePanel : null,
+                panelOpen: !state.panelOpen,
+                activeTool: state.activeTool,
+            };
+    }
+}
+
+export interface AnnotationDismissHandlers {
+    closePanel: () => void;
+    closeColorPicker: () => void;
+    closeNoteEditor: () => void;
+    clearReflowSelection: () => void;
+    clearPdfSelection: () => void;
+    exitTool: () => void;
+}
+
+export function dismissAnnotationLayers(
+    state: Pick<ReaderBackState, "annotationPanelOpen" | "showColorPicker" | "showNoteEditor" | "showSelectionBubble" | "activeTool">,
+    handlers: AnnotationDismissHandlers,
+): boolean {
+    const action = resolveAnnotationDismissAction(state);
+    switch (action) {
+        case "closeAnnotation":
+            handlers.closePanel();
+            return true;
+        case "closeColorPicker":
+            handlers.closeColorPicker();
+            return true;
+        case "closeNoteEditor":
+            handlers.closeNoteEditor();
+            return true;
+        case "closeSelectionBubble":
+            handlers.clearReflowSelection();
+            handlers.clearPdfSelection();
+            return true;
+        case "exitAnnotationTool":
+            handlers.exitTool();
+            return true;
+        default:
+            return false;
+    }
+}
+
 export function isAnnotationPanelPageNavigationEnabled(
     format: BookFormat | string | undefined,
 ): boolean {

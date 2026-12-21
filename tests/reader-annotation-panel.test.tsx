@@ -4,6 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReaderAnnotationPanel } from "../src/features/reader/components/ReaderAnnotationPanel";
 import {
+  applyReaderAnnotationUiAction,
+  dismissAnnotationLayers,
   isAnnotationPanelPageNavigationEnabled,
   isAnnotationToolAvailable,
   isHighlightToolAvailable,
@@ -14,6 +16,7 @@ import {
   resolveAnnotationDismissAction,
   shouldResetAnnotationForReaderPanel,
   READER_ANNOTATION_SETTINGS_ID,
+  type AnnotationDismissHandlers,
 } from "../src/features/reader/lib/annotation-panel";
 import { normalizePdfAnnotation } from "../src/features/reader/lib/annotation-normalize";
 import type { BookFormat, HighlightColor, InkWidthLevel } from "../src/core/types";
@@ -449,6 +452,129 @@ describe("annotation panel reader helpers", () => {
     expect(shouldResetAnnotationForReaderPanel("menu")).toBe(false);
     for (const panel of ["toc", "search", "settings", "bookmarks", "info", null]) {
       expect(shouldResetAnnotationForReaderPanel(panel)).toBe(true);
+    }
+  });
+
+  it("toggles the More menu while preserving panelOpen and activeTool", () => {
+    const base = { activePanel: "toc", panelOpen: true, activeTool: "pen" as const };
+    const opened = applyReaderAnnotationUiAction(base, { type: "toggle-panel", panel: "menu" });
+    expect(opened).toEqual({ activePanel: "menu", panelOpen: true, activeTool: "pen" });
+    const closed = applyReaderAnnotationUiAction(opened, { type: "toggle-panel", panel: "menu" });
+    expect(closed).toEqual({ activePanel: null, panelOpen: true, activeTool: "pen" });
+  });
+
+  it("toggles normal reader panels, closing the annotation panel and clearing the active tool", () => {
+    for (const panel of ["toc", "search", "settings", "bookmarks", "info", null]) {
+      const opened = applyReaderAnnotationUiAction(
+        { activePanel: null, panelOpen: true, activeTool: "pen" },
+        { type: "toggle-panel", panel },
+      );
+      expect(opened).toEqual({ activePanel: panel, panelOpen: false, activeTool: "none" });
+      const closed = applyReaderAnnotationUiAction(opened, { type: "toggle-panel", panel });
+      expect(closed).toEqual({ activePanel: null, panelOpen: false, activeTool: "none" });
+    }
+  });
+
+  it("toggles annotation settings independently of the active tool and panel", () => {
+    const opened = applyReaderAnnotationUiAction(
+      { activePanel: "toc", panelOpen: false, activeTool: "highlight" },
+      { type: "toggle-settings" },
+    );
+    expect(opened).toEqual({ activePanel: null, panelOpen: true, activeTool: "highlight" });
+    const closed = applyReaderAnnotationUiAction(opened, { type: "toggle-settings" });
+    expect(closed).toEqual({ activePanel: null, panelOpen: false, activeTool: "highlight" });
+    const menuKept = applyReaderAnnotationUiAction(
+      { activePanel: "menu", panelOpen: true, activeTool: "eraser" },
+      { type: "toggle-settings" },
+    );
+    expect(menuKept).toEqual({ activePanel: "menu", panelOpen: false, activeTool: "eraser" });
+  });
+
+  it("toggles the annotation tool without changing panel visibility", () => {
+    const entered = applyReaderAnnotationUiAction(
+      { activePanel: "toc", panelOpen: true, activeTool: "none" },
+      { type: "toggle-tool" },
+    );
+    expect(entered).toEqual({ activePanel: null, panelOpen: true, activeTool: "pen" });
+    const exited = applyReaderAnnotationUiAction(
+      { activePanel: "toc", panelOpen: true, activeTool: "eraser" },
+      { type: "toggle-tool" },
+    );
+    expect(exited).toEqual({ activePanel: "toc", panelOpen: true, activeTool: "none" });
+  });
+
+  it("dismisses annotation layers in precedence order and invokes only the expected handlers", () => {
+    const handlers: AnnotationDismissHandlers = {
+      closePanel: vi.fn(),
+      closeColorPicker: vi.fn(),
+      closeNoteEditor: vi.fn(),
+      clearReflowSelection: vi.fn(),
+      clearPdfSelection: vi.fn(),
+      exitTool: vi.fn(),
+    };
+    const all = {
+      annotationPanelOpen: true,
+      showColorPicker: true,
+      showNoteEditor: true,
+      showSelectionBubble: true,
+      activeTool: "pen" as ReaderAnnotationTool,
+    };
+    const reset = () => {
+      for (const handler of Object.values(handlers)) handler.mockClear();
+    };
+    const expectOnly = (name: keyof AnnotationDismissHandlers, extra?: keyof AnnotationDismissHandlers) => {
+      for (const [key, handler] of Object.entries(handlers)) {
+        if (key === name || key === extra) expect(handler, key).toHaveBeenCalledTimes(1);
+        else expect(handler, key).not.toHaveBeenCalled();
+      }
+    };
+
+    expect(dismissAnnotationLayers(all, handlers)).toBe(true);
+    expectOnly("closePanel");
+    reset();
+
+    expect(dismissAnnotationLayers({ ...all, annotationPanelOpen: false }, handlers)).toBe(true);
+    expectOnly("closeColorPicker");
+    reset();
+
+    expect(dismissAnnotationLayers({ ...all, annotationPanelOpen: false, showColorPicker: false }, handlers)).toBe(true);
+    expectOnly("closeNoteEditor");
+    reset();
+
+    expect(dismissAnnotationLayers({
+      ...all,
+      annotationPanelOpen: false,
+      showColorPicker: false,
+      showNoteEditor: false,
+    }, handlers)).toBe(true);
+    for (const handler of Object.values(handlers)) {
+      if (handler === handlers.clearReflowSelection || handler === handlers.clearPdfSelection) {
+        expect(handler).toHaveBeenCalledTimes(1);
+      } else {
+        expect(handler).not.toHaveBeenCalled();
+      }
+    }
+    reset();
+
+    expect(dismissAnnotationLayers({
+      ...all,
+      annotationPanelOpen: false,
+      showColorPicker: false,
+      showNoteEditor: false,
+      showSelectionBubble: false,
+    }, handlers)).toBe(true);
+    expectOnly("exitTool");
+    reset();
+
+    expect(dismissAnnotationLayers({
+      annotationPanelOpen: false,
+      showColorPicker: false,
+      showNoteEditor: false,
+      showSelectionBubble: false,
+      activeTool: "none",
+    }, handlers)).toBe(false);
+    for (const handler of Object.values(handlers)) {
+      expect(handler).not.toHaveBeenCalled();
     }
   });
 

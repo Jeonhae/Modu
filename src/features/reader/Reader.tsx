@@ -91,12 +91,14 @@ import {
 } from "./hooks/useReactiveDocumentAnnotations";
 import {
     applyAnnotationColorChange,
+    applyReaderAnnotationUiAction,
+    dismissAnnotationLayers,
     isAnnotationToolAvailable,
     isReaderChromeVisible,
     mapAnnotationToolToPdfMode,
     resolveAndroidBackAction,
-    resolveAnnotationDismissAction,
-    shouldResetAnnotationForReaderPanel,
+    type ReaderAnnotationUiAction,
+    type ReaderAnnotationUiState,
 } from "./lib/annotation-panel";
 import { normalizePdfAnnotation } from "./lib/annotation-normalize";
 import { resolveEffectiveReaderSettings } from "./lib/reader-effective-settings";
@@ -399,12 +401,36 @@ const BookReaderPage = memo(function BookReaderPage() {
         annotationController.selectTool("none");
     }, [activeDocId, annotationController.clearHistory, annotationController.closePanel, annotationController.selectTool]);
 
-    const togglePanel = useCallback((panel: ReaderPanel) => {
-        if (shouldResetAnnotationForReaderPanel(panel)) {
-            exitAnnotationMode();
+    const applyAnnotationUiState = useCallback((next: ReaderAnnotationUiState) => {
+        setActivePanel((next.activePanel as ReaderPanel) ?? null);
+        if (next.panelOpen !== annotationController.panelOpen) {
+            if (next.panelOpen) annotationController.openPanel();
+            else annotationController.closePanel();
         }
-        setActivePanel(current => current === panel ? null : panel);
-    }, [exitAnnotationMode]);
+        if (next.activeTool !== annotationController.activeTool) {
+            annotationController.selectTool(next.activeTool);
+        }
+    }, [
+        annotationController.activeTool,
+        annotationController.closePanel,
+        annotationController.openPanel,
+        annotationController.panelOpen,
+        annotationController.selectTool,
+    ]);
+
+    const togglePanel = useCallback((panel: ReaderPanel) => {
+        const action: ReaderAnnotationUiAction = { type: "toggle-panel", panel };
+        applyAnnotationUiState(applyReaderAnnotationUiAction({
+            activePanel,
+            panelOpen: annotationController.panelOpen,
+            activeTool: annotationController.activeTool,
+        }, action));
+    }, [
+        activePanel,
+        annotationController.activeTool,
+        annotationController.panelOpen,
+        applyAnnotationUiState,
+    ]);
 
     // Get current book format
     const currentBook = currentBookId ? getBook(currentBookId) : null;
@@ -1370,18 +1396,32 @@ const BookReaderPage = memo(function BookReaderPage() {
     }, [annotationController.setInkWidth, updateReaderSettings]);
 
     const handleToggleAnnotationTool = useCallback(() => {
-        if (annotationController.activeTool === "none") {
-            setActivePanel(null);
-        }
-        annotationController.toggleTool();
-    }, [annotationController.activeTool, annotationController.toggleTool]);
+        const action: ReaderAnnotationUiAction = { type: "toggle-tool" };
+        applyAnnotationUiState(applyReaderAnnotationUiAction({
+            activePanel,
+            panelOpen: annotationController.panelOpen,
+            activeTool: annotationController.activeTool,
+        }, action));
+    }, [
+        activePanel,
+        annotationController.activeTool,
+        annotationController.panelOpen,
+        applyAnnotationUiState,
+    ]);
 
     const handleToggleAnnotationPanel = useCallback(() => {
-        if (!annotationController.panelOpen) {
-            setActivePanel(null);
-        }
-        annotationController.togglePanel();
-    }, [annotationController.panelOpen, annotationController.togglePanel]);
+        const action: ReaderAnnotationUiAction = { type: "toggle-settings" };
+        applyAnnotationUiState(applyReaderAnnotationUiAction({
+            activePanel,
+            panelOpen: annotationController.panelOpen,
+            activeTool: annotationController.activeTool,
+        }, action));
+    }, [
+        activePanel,
+        annotationController.activeTool,
+        annotationController.panelOpen,
+        applyAnnotationUiState,
+    ]);
 
     const handlePrevPage = useCallback(() => {
         if (isPdfFormat) {
@@ -1551,38 +1591,27 @@ const BookReaderPage = memo(function BookReaderPage() {
     }, [editingHighlightId, readerRef, setEditingNote, setShowNoteEditor]);
 
     const dismissAnnotationLayer = useCallback((): boolean => {
-        const action = resolveAnnotationDismissAction({
+        return dismissAnnotationLayers({
             annotationPanelOpen: annotationController.panelOpen,
             showColorPicker,
             showNoteEditor,
             showSelectionBubble: Boolean(reflowSelection || pdfSelection),
             activeTool: annotationController.activeTool,
+        }, {
+            closePanel: annotationController.closePanel,
+            closeColorPicker: closeHighlightPopover,
+            closeNoteEditor,
+            clearReflowSelection: () => {
+                if (!reflowSelection) return;
+                clearReflowSelection();
+                readerRef.current?.clearSelection?.();
+            },
+            clearPdfSelection: () => {
+                if (!pdfSelection) return;
+                clearPdfSelection();
+            },
+            exitTool: () => annotationController.selectTool("none"),
         });
-        switch (action) {
-            case "closeAnnotation":
-                annotationController.closePanel();
-                return true;
-            case "closeColorPicker":
-                closeHighlightPopover();
-                return true;
-            case "closeNoteEditor":
-                closeNoteEditor();
-                return true;
-            case "closeSelectionBubble":
-                if (reflowSelection) {
-                    clearReflowSelection();
-                    readerRef.current?.clearSelection?.();
-                }
-                if (pdfSelection) {
-                    clearPdfSelection();
-                }
-                return true;
-            case "exitAnnotationTool":
-                annotationController.selectTool("none");
-                return true;
-            default:
-                return false;
-        }
     }, [
         annotationController.activeTool,
         annotationController.closePanel,
@@ -1643,11 +1672,11 @@ const BookReaderPage = memo(function BookReaderPage() {
             ? Boolean(pdfReaderRef.current?.canGoBack())
             : Boolean(readerRef.current?.canGoBack);
         const action = resolveAndroidBackAction({
-            annotationPanelOpen: false,
-            showColorPicker: false,
-            showNoteEditor: false,
-            showSelectionBubble: false,
-            activeTool: "none",
+            annotationPanelOpen: annotationController.panelOpen,
+            showColorPicker,
+            showNoteEditor,
+            showSelectionBubble: Boolean(reflowSelection || pdfSelection),
+            activeTool: annotationController.activeTool,
             activePanel,
             speedReadMode,
             canNavigateHistory,
@@ -1668,9 +1697,15 @@ const BookReaderPage = memo(function BookReaderPage() {
                 return false;
         }
     }, [
+        annotationController.activeTool,
+        annotationController.panelOpen,
         dismissAnnotationLayer,
         activePanel,
         isPdfFormat,
+        pdfSelection,
+        reflowSelection,
+        showColorPicker,
+        showNoteEditor,
         speedReadMode,
     ]);
 
