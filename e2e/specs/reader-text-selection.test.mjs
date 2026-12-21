@@ -25,12 +25,16 @@ const markerFile = makeEpub(join(box.files, "drag-highlight-marker.epub"), {
 });
 let app;
 
-async function storedHighlights(bookTitle) {
+async function storedAnnotations(bookTitle) {
     const books = (await app.invoke("sqlite_load_all_books")).map((value) => JSON.parse(value));
     const book = books.find((entry) => entry.title === bookTitle);
     if (!book) return [];
     const rows = await app.invoke("sqlite_get_book_annotations", { bookId: book.id });
-    return rows.map((row) => JSON.parse(row)).filter((annotation) => annotation.type === "highlight");
+    return rows.map((row) => JSON.parse(row));
+}
+
+async function storedHighlights(bookTitle) {
+    return (await storedAnnotations(bookTitle)).filter((annotation) => annotation.type === "highlight");
 }
 
 before(async () => {
@@ -67,6 +71,8 @@ test("fresh drag and Pen tool survives Annotation settings -> drag both select t
         timeout: 3000,
         what: "drag selection after closing Annotation settings",
     });
+    await app.find({ role: "button", name: "Copy" }, { timeout: 3000 });
+    await app.find({ role: "button", name: "Define" }, { timeout: 3000 });
     await backToLibrary(app);
 });
 
@@ -80,6 +86,18 @@ test("Highlighter slow drag with pause creates one complete highlight", async ()
     await app.revealReaderChrome();
     await app.click({ role: "button", name: "Annotation settings" });
     await app.find({ role: "dialog", name: "Annotation settings" });
+    await app.click({ role: "button", name: "Pen" });
+    await app.find({ role: "button", name: "Pen", checked: true });
+    await app.session.pointer([
+        { type: "move", x: 94, y: 230 },
+        { type: "down" },
+        { type: "move", x: 180, y: 230, duration: 80 },
+        { type: "up" },
+    ]);
+    await app.waitFor(
+        async () => (await storedAnnotations(markerTitle)).some((annotation) => annotation.ink?.kind === "reflow"),
+        { timeout: 3000, what: "the Pen stroke to be stored" },
+    );
     await app.click({ role: "button", name: "Highlight" });
     await app.find({ role: "button", name: "Highlight", checked: true });
     await app.drag({ x: 82, y: 141 }, { x: 230, y: 141 }, { pauseMs: 80 });
