@@ -1756,17 +1756,24 @@ export class FoliateSelectionController {
 
                 function isFocusInsideIframe() {
                     try {
-                        var frame = window.frameElement;
                         var parentWindow = window.parent;
-                        if (!frame || !parentWindow || parentWindow === window) return false;
+                        if (!parentWindow || parentWindow === window) return false;
                         var parentDoc = parentWindow.document;
                         if (!parentDoc) return false;
-                        if (parentDoc.activeElement !== frame) return false;
+                        if (parentDoc.visibilityState === 'hidden') return false;
+                        if (typeof document.hasFocus === 'function' && document.hasFocus()) return true;
                         var parentHasFocus = typeof parentDoc.hasFocus === 'function' ? parentDoc.hasFocus() : null;
                         if (parentHasFocus === false) return false;
-                        if (parentHasFocus === true) return true;
-                        if (typeof document.hasFocus === 'function') return document.hasFocus();
-                        return true;
+                        var frame = window.frameElement;
+                        if (!frame) return false;
+                        var node = frame;
+                        while (node) {
+                            if (node === parentDoc.activeElement) return true;
+                            var root = typeof node.getRootNode === 'function' ? node.getRootNode() : null;
+                            var host = root && root.host ? root.host : null;
+                            node = host === node ? null : host;
+                        }
+                        return false;
                     } catch (err) {
                         return false;
                     }
@@ -1832,13 +1839,14 @@ export class FoliateSelectionController {
                         var point = toLocalPoint(e);
                         releaseMouseAt(e, point.x, point.y);
                     }, true);
-                    addParentListener(parentWindow, 'blur', handleParentBlur, false);
+                    addParentListener(parentWindow, 'blur', handleParentBlur, true);
                     var parentDoc = null;
                     try {
                         parentDoc = parentWindow.document;
                     } catch (err) {
                     }
                     if (!parentDoc) return;
+                    addParentListener(parentDoc, 'blur', handleParentBlur, true);
                     addParentListener(parentDoc, 'pointerup', function(e) {
                         if (e && e.pointerType === 'touch') return;
                         var point = toLocalPoint(e);

@@ -309,8 +309,8 @@ function runFallbackSelectionScript(
         const event: any = { type, ...props };
         for (const handler of parentWinListeners.get(type) ?? []) handler(event);
     };
-    const fireParentDoc = (type: string) => {
-        const event = new Event(type);
+    const fireParentDoc = (type: string, props: Record<string, unknown> = {}) => {
+        const event: any = { type, ...props };
         for (const handler of parentDocListeners.get(type) ?? []) handler(event);
     };
     return {
@@ -2749,6 +2749,8 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         focused.controller.destroy();
 
         const real = makeHarness();
+        Object.defineProperty(real.doc, "hasFocus", { configurable: true, value: () => false });
+        real.parentDocument.hasFocus = () => false;
         real.setText("real");
         dispatchFallbackPointer(real.doc, "pointerdown", {
             isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
@@ -2761,6 +2763,145 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         vi.advanceTimersByTime(100);
         expect(real.selections()).toHaveLength(0);
         real.controller.destroy();
+        vi.useRealTimers();
+    });
+
+    it("keeps fallback drag across shadow-host focus transfer and missing frameElement", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
+        const makeHarness = (docHasFocus: boolean, parentHasFocus: boolean) => {
+            const doc = document.implementation.createHTMLDocument("fallback-focus-transfer");
+            Object.defineProperty(doc, "hasFocus", { configurable: true, value: () => docHasFocus });
+            const node = {};
+            let text = "";
+            const range = {
+                startContainer: node,
+                startOffset: 0,
+                endContainer: node,
+                endOffset: 5,
+                getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+            };
+            const harness = runFallbackSelectionScript(doc, () => text
+                ? { isCollapsed: false, rangeCount: 1, toString: () => text, getRangeAt: () => range }
+                : { isCollapsed: true, rangeCount: 0, toString: () => "", getRangeAt: () => range });
+            harness.parentDocument.hasFocus = () => parentHasFocus;
+            return {
+                ...harness,
+                doc,
+                setText: (value: string) => { text = value; },
+                selections: () => harness.postMessage.mock.calls
+                    .map(([data]: any[]) => data)
+                    .filter((data) => data?.type === "foliate-selection"),
+            };
+        };
+
+        const shadow = makeHarness(false, true);
+        shadow.setText("shadow");
+        const shadowHost = { id: "shadow-host" } as unknown as Element;
+        shadow.parentDocument.activeElement = shadowHost;
+        (shadow.frame as any).getRootNode = () => ({ host: shadowHost });
+        dispatchFallbackPointer(shadow.doc, "pointerdown", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+        });
+        shadow.fireParentWin("blur", { target: shadow.parentWindow });
+        dispatchFallbackPointer(shadow.doc, "pointerup", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20,
+        });
+        vi.advanceTimersByTime(20);
+        expect(shadow.selections()).toHaveLength(1);
+        expect(shadow.selections()[0]).toMatchObject({ text: "shadow" });
+        shadow.controller.destroy();
+
+        const missingFrame = makeHarness(true, false);
+        missingFrame.setText("missing-frame");
+        missingFrame.win.frameElement = undefined;
+        dispatchFallbackPointer(missingFrame.doc, "pointerdown", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+        });
+        missingFrame.fireParentWin("blur", { target: missingFrame.parentWindow });
+        dispatchFallbackPointer(missingFrame.doc, "pointerup", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20,
+        });
+        vi.advanceTimersByTime(20);
+        expect(missingFrame.selections()).toHaveLength(1);
+        expect(missingFrame.selections()[0]).toMatchObject({ text: "missing-frame" });
+        missingFrame.controller.destroy();
+        vi.useRealTimers();
+    });
+
+    it("cancels fallback drag on hidden owner blur, stale deactivation, and parentDocument blur", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
+        const makeHarness = (docHasFocus: boolean, parentHasFocus: boolean) => {
+            const doc = document.implementation.createHTMLDocument("fallback-focus-cancel");
+            Object.defineProperty(doc, "hasFocus", { configurable: true, value: () => docHasFocus });
+            const node = {};
+            let text = "";
+            const range = {
+                startContainer: node,
+                startOffset: 0,
+                endContainer: node,
+                endOffset: 5,
+                getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+            };
+            const harness = runFallbackSelectionScript(doc, () => text
+                ? { isCollapsed: false, rangeCount: 1, toString: () => text, getRangeAt: () => range }
+                : { isCollapsed: true, rangeCount: 0, toString: () => "", getRangeAt: () => range });
+            harness.parentDocument.hasFocus = () => parentHasFocus;
+            return {
+                ...harness,
+                doc,
+                setText: (value: string) => { text = value; },
+                selections: () => harness.postMessage.mock.calls
+                    .map(([data]: any[]) => data)
+                    .filter((data) => data?.type === "foliate-selection"),
+            };
+        };
+
+        const hidden = makeHarness(true, true);
+        hidden.setText("hidden");
+        hidden.parentDocument.activeElement = hidden.frame;
+        hidden.parentDocument.visibilityState = "hidden";
+        dispatchFallbackPointer(hidden.doc, "pointerdown", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+        });
+        hidden.fireParentWin("blur", { target: hidden.parentWindow });
+        dispatchFallbackPointer(hidden.doc, "pointerup", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20,
+        });
+        vi.advanceTimersByTime(100);
+        expect(hidden.selections()).toHaveLength(0);
+        hidden.controller.destroy();
+
+        const stale = makeHarness(false, false);
+        stale.setText("stale");
+        const shadowHost = { id: "stale-host" } as unknown as Element;
+        stale.parentDocument.activeElement = shadowHost;
+        (stale.frame as any).getRootNode = () => ({ host: shadowHost });
+        dispatchFallbackPointer(stale.doc, "pointerdown", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+        });
+        stale.fireParentWin("blur", { target: stale.parentWindow });
+        dispatchFallbackPointer(stale.doc, "pointerup", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20,
+        });
+        vi.advanceTimersByTime(100);
+        expect(stale.selections()).toHaveLength(0);
+        stale.controller.destroy();
+
+        const docBlur = makeHarness(false, false);
+        docBlur.setText("doc-blur");
+        docBlur.parentDocument.activeElement = {};
+        dispatchFallbackPointer(docBlur.doc, "pointerdown", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+        });
+        docBlur.fireParentDoc("blur", { target: docBlur.parentDocument });
+        dispatchFallbackPointer(docBlur.doc, "pointerup", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20,
+        });
+        vi.advanceTimersByTime(100);
+        expect(docBlur.selections()).toHaveLength(0);
+        docBlur.controller.destroy();
         vi.useRealTimers();
     });
 });
