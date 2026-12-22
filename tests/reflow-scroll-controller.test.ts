@@ -347,6 +347,60 @@ describe("reflow pointer scroll controller", () => {
         expect(scrollHost.scrollTop).toBe(70);
     });
 
+    it("keeps rafId clear when requestAnimationFrame runs its callback synchronously", () => {
+        const scrollHost = createScrollHost();
+        const cancel = vi.fn();
+        let nextId = 1;
+        let frameTime = 0;
+        vi.spyOn(performance, "now").mockImplementation(() => frameTime);
+        vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => {
+            const id = nextId++;
+            cb(frameTime);
+            frameTime += 16;
+            return id;
+        }));
+        vi.stubGlobal("cancelAnimationFrame", cancel);
+        const onProgress = vi.fn();
+        const controller = new ReflowScrollController({ onProgress });
+        controller.setScrollHost(scrollHost);
+
+        controller.start({ x: 0, y: 100 });
+        controller.move({ x: 0, y: 90 });
+        // Each move flushes its own synchronous frame instead of being suppressed
+        // by a stale rafId from the previous frame.
+        expect(onProgress).toHaveBeenCalledTimes(1);
+        expect(onProgress).toHaveBeenLastCalledWith({ top: 10, left: 0, deltaY: 10 });
+        controller.move({ x: 0, y: 70 });
+        expect(onProgress).toHaveBeenCalledTimes(2);
+        expect(onProgress).toHaveBeenLastCalledWith({ top: 30, left: 0, deltaY: 20 });
+        controller.move({ x: 0, y: 40 });
+        expect(onProgress).toHaveBeenCalledTimes(3);
+        expect(scrollHost.scrollTop).toBe(60);
+
+        // end() schedules momentum through the synchronous shim and executes to
+        // the velocity threshold without leaving state behind.
+        controller.end();
+        expect(scrollHost.scrollTop).toBeGreaterThan(60);
+        expect(controller.hasMomentum()).toBe(false);
+        expect(controller.isActive()).toBe(false);
+        expect(onProgress.mock.calls.length).toBeGreaterThan(3);
+        const finalProgress = onProgress.mock.calls.at(-1)![0];
+        expect(Number.isFinite(finalProgress.top)).toBe(true);
+        expect(finalProgress.deltaY).toBeGreaterThan(0);
+        // No stale pending frame id should have been cancelled while running.
+        expect(cancel).not.toHaveBeenCalled();
+
+        // A pan that completed synchronously leaves no rafId for cancel to chase.
+        controller.start({ x: 0, y: 100 });
+        controller.move({ x: 0, y: 80 });
+        const progressBeforeCancel = onProgress.mock.calls.length;
+        expect(progressBeforeCancel).toBeGreaterThan(3);
+        controller.cancel("wheel");
+        expect(cancel).not.toHaveBeenCalled();
+        expect(controller.isActive()).toBe(false);
+        expect(controller.hasMomentum()).toBe(false);
+    });
+
     it("handles negative deltaY from downward drags", () => {
         const scrollHost = createScrollHost({ scrollTop: 100 });
         vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => {

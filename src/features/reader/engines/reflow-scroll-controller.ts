@@ -141,14 +141,18 @@ export class ReflowScrollController {
         if (typeof requestAnimationFrame !== "function") return false;
         const token = this.frameToken + 1;
         this.frameToken = token;
+        let completed = false;
         try {
             const id = requestAnimationFrame((time) => {
                 if (this.frameToken !== token) return;
+                completed = true;
                 this.rafId = null;
                 this.tick(time);
             });
-            // A synchronous test shim may have already run the frame callback.
-            if (this.frameToken === token && this.rafId === null) {
+            // If the shim invoked the callback synchronously, the frame already
+            // completed (and may have scheduled another frame of its own). Never
+            // retain its returned id as a pending frame.
+            if (!completed && this.frameToken === token && this.rafId === null) {
                 this.rafId = id;
             }
             return true;
