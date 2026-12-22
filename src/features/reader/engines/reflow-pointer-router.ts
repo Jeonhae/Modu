@@ -8,6 +8,11 @@ export interface ReflowPointerInput {
     clientX: number;
     clientY: number;
     pressure?: number;
+    /**
+     * Client coordinates reported by `getCoalescedEvents()` for an accepted
+     * pointermove. These are viewport client coordinates; map them through the
+     * content geometry before using them in content space.
+     */
     coalesced?: Array<{ x: number; y: number }>;
     timeStamp?: number;
 }
@@ -24,6 +29,7 @@ export class ReflowPointerRouter {
     private activePointerId: number | null = null;
     private readonly touchPointers = new Map<number, ReflowPointerInput>();
     private multiTouchActive = false;
+    private readonly expectedCaptureLoss = new Set<number>();
 
     constructor(private readonly handlers: ReflowPointerRouterHandlers) {}
 
@@ -46,8 +52,8 @@ export class ReflowPointerRouter {
         target.removeEventListener("pointerup", this.handlePointerUp);
         target.removeEventListener("pointercancel", this.handlePointerCancel);
         target.removeEventListener("lostpointercapture", this.handleLostPointerCapture);
-        this.target = null;
         this.reset();
+        this.target = null;
     }
 
     isActive(): boolean {
@@ -58,59 +64,72 @@ export class ReflowPointerRouter {
         return this.touchPointers.size;
     }
 
-    cancelActive(_reason: "cancel" | "lost-capture" = "cancel"): void {
-        if (this.activePointerId === null) return;
+    cancelActive(): void {
         const pointerId = this.activePointerId;
+        if (pointerId === null) return;
         const active = this.pointers.get(pointerId);
         this.activePointerId = null;
+        this.removeTrackedPointer(pointerId);
+        this.releaseCapture(pointerId);
         if (active) this.handlers.onPointer("cancel", active);
     }
 
     reset(): void {
+        const pointerIds = [...this.pointers.keys()];
         this.pointers.clear();
         this.touchPointers.clear();
         this.multiTouchActive = false;
         this.activePointerId = null;
+        this.expectedCaptureLoss.clear();
+        for (const pointerId of pointerIds) {
+            this.releaseCapture(pointerId);
+        }
     }
 
     private readonly handlePointerDown = (event: PointerEvent): void => {
         const input = this.readInput(event);
-        this.pointers.set(input.pointerId, input);
         if (input.pointerType === "touch") {
+            if (this.pointers.has(input.pointerId)) return;
+            if (this.activePointerId !== null) {
+                this.cancelActiveForTouchArbitration();
+            }
+            this.expectedCaptureLoss.delete(input.pointerId);
+            this.pointers.set(input.pointerId, input);
             this.touchPointers.set(input.pointerId, input);
             if (this.touchPointers.size > 1) {
-                if (this.activePointerId !== null) {
-                    this.cancelActive("cancel");
-                }
                 this.multiTouchActive = true;
                 this.handlers.onMultiTouch?.("start", [...this.touchPointers.values()]);
                 return;
             }
-            if (!input.isPrimary && this.activePointerId !== null) return;
+            this.multiTouchActive = false;
             this.activePointerId = input.pointerId;
             this.capturePointer(input.pointerId);
             this.handlers.onPointer("down", input);
             return;
         }
         if (input.isPrimary === false || input.button !== 0) return;
-        if (this.activePointerId !== null) return;
+        if (this.activePointerId !== null || this.multiTouchActive) return;
+        if (this.pointers.has(input.pointerId)) return;
+        this.expectedCaptureLoss.delete(input.pointerId);
         this.activePointerId = input.pointerId;
+        this.pointers.set(input.pointerId, input);
         this.capturePointer(input.pointerId);
         this.handlers.onPointer("down", input);
     };
 
     private readonly handlePointerMove = (event: PointerEvent): void => {
-        const input = this.readInput(event);
-        if (!this.pointers.has(input.pointerId)) return;
-        this.pointers.set(input.pointerId, input);
-        if (this.touchPointers.has(input.pointerId)) {
-            this.touchPointers.set(input.pointerId, input);
+        const pointerId = this.readPointerId(event);
+        if (!this.pointers.has(pointerId)) return;
+        const input = this.readInput(event, true);
+        this.pointers.set(pointerId, input);
+        if (this.touchPointers.has(pointerId)) {
+            this.touchPointers.set(pointerId, input);
             if (this.multiTouchActive) {
                 this.handlers.onMultiTouch?.("move", [...this.touchPointers.values()]);
                 return;
             }
         }
-        if (input.pointerId !== this.activePointerId) return;
+        if (pointerId !== this.activePointerId) return;
         this.handlers.onPointer("move", input);
     };
 
@@ -123,14 +142,51 @@ export class ReflowPointerRouter {
     };
 
     private readonly handleLostPointerCapture = (event: PointerEvent): void => {
-        const pointerId = event.pointerId;
-        if (pointerId === this.activePointerId) this.cancelActive("lost-capture");
+        const pointerId = this.readPointerId(event);
+        if (!this.pointers.has(pointerId)) return;
+        if (this.expectedCaptureLoss.delete(pointerId)) return;
+        const pointer = this.pointers.get(pointerId);
+        const wasActive = pointerId === this.activePointerId;
+        if (wasActive) {
+            this.activePointerId = null;
+        }
+        this.removeTrackedPointer(pointerId);
+        if (wasActive && pointer) {
+            this.handlers.onPointer("cancel", pointer);
+        }
         this.handlers.onLostCapture?.(pointerId);
     };
 
+    private cancelActiveForTouchArbitration(): void {
+        const pointerId = this.activePointerId;
+        if (pointerId === null) return;
+        const active = this.pointers.get(pointerId);
+        this.activePointerId = null;
+        const preserveTouchTracking = active?.pointerType === "touch";
+        if (!preserveTouchTracking) {
+            this.removeTrackedPointer(pointerId);
+        }
+        this.releaseCapture(pointerId, preserveTouchTracking);
+        if (active) this.handlers.onPointer("cancel", active);
+    }
+
     private finishPointer(input: ReflowPointerInput, phase: "up" | "cancel"): void {
-        this.pointers.delete(input.pointerId);
-        const wasTouch = this.touchPointers.delete(input.pointerId);
+        const pointerId = input.pointerId;
+        if (!this.pointers.has(pointerId)) return;
+        const wasTouch = this.touchPointers.has(pointerId);
+        const wasMultiTouch = this.multiTouchActive;
+        this.removeTrackedPointer(pointerId);
+        if (wasTouch && wasMultiTouch) return;
+        if (pointerId !== this.activePointerId) return;
+        this.activePointerId = null;
+        this.releaseCapture(pointerId);
+        this.handlers.onPointer(phase, input);
+    }
+
+    private removeTrackedPointer(pointerId: number): ReflowPointerInput | undefined {
+        const pointer = this.pointers.get(pointerId);
+        this.pointers.delete(pointerId);
+        const wasTouch = this.touchPointers.delete(pointerId);
         if (wasTouch && this.multiTouchActive) {
             if (this.touchPointers.size === 0) {
                 this.multiTouchActive = false;
@@ -139,21 +195,17 @@ export class ReflowPointerRouter {
                 this.handlers.onMultiTouch?.("move", [...this.touchPointers.values()]);
             }
         }
-        if (input.pointerId !== this.activePointerId) return;
-        this.activePointerId = null;
-        this.releaseCapture(input.pointerId);
-        this.handlers.onPointer(phase, input);
+        return pointer;
     }
 
-    private readInput(event: PointerEvent): ReflowPointerInput {
-        const coalesced = typeof (event as any).getCoalescedEvents === "function"
-            ? ((event as any).getCoalescedEvents() as PointerEvent[]).map((item) => ({
-                x: item.clientX,
-                y: item.clientY,
-            }))
-            : undefined;
+    private readPointerId(event: { pointerId?: number }): number {
+        return typeof event.pointerId === "number" ? event.pointerId : 1;
+    }
+
+    private readInput(event: PointerEvent, includeCoalesced = false): ReflowPointerInput {
+        const coalesced = includeCoalesced ? this.readCoalesced(event) : undefined;
         return {
-            pointerId: event.pointerId ?? 1,
+            pointerId: this.readPointerId(event),
             pointerType: event.pointerType || "mouse",
             button: event.button ?? 0,
             isPrimary: event.isPrimary !== false,
@@ -165,21 +217,46 @@ export class ReflowPointerRouter {
         };
     }
 
-    private capturePointer(pointerId: number): void {
+    private readCoalesced(event: PointerEvent): Array<{ x: number; y: number }> | undefined {
+        if (typeof (event as any).getCoalescedEvents !== "function") return undefined;
         try {
-            this.target?.setPointerCapture?.(pointerId);
+            const coalesced = (event as any).getCoalescedEvents();
+            if (!Array.isArray(coalesced)) return undefined;
+            return coalesced.map((item: PointerEvent) => ({
+                x: item.clientX,
+                y: item.clientY,
+            }));
         } catch {
-            // Synthetic events may reject capture; router still tracks the pointer.
+            return undefined;
         }
     }
 
-    private releaseCapture(pointerId: number): void {
+    private capturePointer(pointerId: number): void {
+        const target = this.target;
+        if (!target || typeof target.setPointerCapture !== "function") return;
         try {
-            if (this.target?.hasPointerCapture?.(pointerId)) {
-                this.target.releasePointerCapture(pointerId);
+            target.setPointerCapture(pointerId);
+        } catch {
+            // Synthetic events may reject capture; the router still tracks the pointer.
+        }
+    }
+
+    private releaseCapture(pointerId: number, expectLostEvent = false): void {
+        const target = this.target;
+        if (!target) return;
+        if (expectLostEvent) this.expectedCaptureLoss.add(pointerId);
+        try {
+            const shouldRelease = typeof target.hasPointerCapture === "function"
+                ? target.hasPointerCapture(pointerId)
+                : true;
+            if (shouldRelease && typeof target.releasePointerCapture === "function") {
+                target.releasePointerCapture(pointerId);
+            } else if (expectLostEvent) {
+                this.expectedCaptureLoss.delete(pointerId);
             }
         } catch {
-            // Capture may already be released.
+            if (expectLostEvent) this.expectedCaptureLoss.delete(pointerId);
+            // Capture may already be released or unsupported.
         }
     }
 }
