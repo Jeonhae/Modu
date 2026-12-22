@@ -50,14 +50,19 @@ export class ReflowSelectionHandleLayer {
 
     mount(host: HTMLElement): void {
         if (this.host === host) return;
-        if (this.host !== null) this.hide();
-        this.unmount();
+        if (this.host !== null) {
+            this.unmount();
+        } else {
+            this.element.remove();
+        }
         this.host = host;
         host.append(this.element);
     }
 
     unmount(): void {
-        this.cancelActiveDrag();
+        // Clear handles together with the host so a later mount cannot show
+        // stale buttons. hide() also cancels/releases any active drag once.
+        this.hide();
         this.element.remove();
         this.host = null;
     }

@@ -500,12 +500,51 @@ describe("reflow selection handles", () => {
         expect(capture.release).toHaveBeenCalledWith(41);
         expect(callbacks.onDragEnd).not.toHaveBeenCalled();
         expect(host.contains(layer.element)).toBe(false);
+        expect(layer.element.querySelectorAll("button")).toHaveLength(0);
 
         layer.unmount();
         expect(callbacks.onDragCancel).toHaveBeenCalledTimes(1);
         layer.destroy();
         expect(callbacks.onDragCancel).toHaveBeenCalledTimes(1);
         expect(host.contains(layer.element)).toBe(false);
+    });
+
+    it("clears handles on unmount so remounting a new host has no stale buttons", () => {
+        const first = document.createElement("div");
+        const second = document.createElement("div");
+        document.body.append(first, second);
+        const callbacks = {
+            onDragStart: vi.fn(),
+            onDragMove: vi.fn(),
+            onDragEnd: vi.fn(),
+            onDragCancel: vi.fn(),
+        };
+        const layer = new ReflowSelectionHandleLayer(callbacks);
+        layer.mount(first);
+        layer.show([
+            { x: 10, y: 20, role: "start" },
+            { x: 80, y: 20, role: "end" },
+        ]);
+        expect(layer.element.querySelectorAll("button")).toHaveLength(2);
+
+        layer.unmount();
+        expect(first.contains(layer.element)).toBe(false);
+        expect(layer.element.querySelectorAll("button")).toHaveLength(0);
+
+        layer.mount(second);
+        expect(second.contains(layer.element)).toBe(true);
+        expect(layer.element.querySelectorAll("button")).toHaveLength(0);
+        expect(callbacks.onDragCancel).not.toHaveBeenCalled();
+
+        layer.show([{ x: 5, y: 6, role: "end" }]);
+        const handles = layer.element.querySelectorAll("button");
+        expect(handles).toHaveLength(1);
+        expect((handles[0] as HTMLElement).dataset.role).toBe("end");
+        expect((handles[0] as HTMLElement).style.left).toBe("5px");
+        expect(layer.element.querySelector('[data-role="start"]')).toBeNull();
+        layer.hide();
+        layer.destroy();
+        expect(callbacks.onDragCancel).not.toHaveBeenCalled();
     });
 
     it("hide clears drag state so a stale button cannot keep dragging", () => {
