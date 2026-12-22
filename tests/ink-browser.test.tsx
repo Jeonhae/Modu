@@ -411,8 +411,12 @@ describe("reflowable pen drawing", () => {
         engine.setInkDrawing({ tool: "none" });
     });
 
-    it("discards an unfinished pen stroke on pointercancel, lost capture and blur", () => {
-        const cases: Array<{ name: string; cancel: (target: EventTarget, doc: Document) => void }> = [
+    it("discards an unfinished pen stroke on pointercancel, lost capture, blur, and uncaptured leave/out", () => {
+        const cases: Array<{
+            name: string;
+            capture?: boolean;
+            cancel: (target: EventTarget, doc: Document) => void;
+        }> = [
             {
                 name: "pointercancel",
                 cancel: (target) => dispatchPointer(target, "pointercancel", { pointerId: 5, clientX: 30, clientY: 30 }),
@@ -427,6 +431,23 @@ describe("reflowable pen drawing", () => {
                     window.dispatchEvent(new Event("blur"));
                 },
             },
+            {
+                name: "uncaptured-pointerleave",
+                capture: false,
+                cancel: (_target, doc) => {
+                    const event = new Event("pointerleave", { cancelable: true });
+                    Object.defineProperty(event, "pointerId", { value: 5 });
+                    doc.documentElement.dispatchEvent(event);
+                },
+            },
+            {
+                name: "uncaptured-pointerout-leaving",
+                capture: false,
+                cancel: (target) => dispatchPointer(target, "pointerout", {
+                    pointerId: 5,
+                    relatedTarget: document.body,
+                }),
+            },
         ];
 
         for (const testCase of cases) {
@@ -434,12 +455,19 @@ describe("reflowable pen drawing", () => {
             const { engine, section, mock } = makeHarness();
             const capture = vi.fn();
             const release = vi.fn();
-            Object.assign(section.doc.documentElement, { setPointerCapture: capture, releasePointerCapture: release });
+            const shouldCapture = testCase.capture !== false;
+            if (shouldCapture) {
+                Object.assign(section.doc.documentElement, { setPointerCapture: capture, releasePointerCapture: release });
+            }
             engine.setInkDrawing({ tool: "pen", bookId: "book-1", onAdd });
 
             dispatchPointer(section.doc, "pointerdown", { clientX: 10, clientY: 10, pointerId: 5, buttons: 1 });
             dispatchPointer(section.doc, "pointermove", { clientX: 30, clientY: 30, pointerId: 5, buttons: 1 });
-            expect(capture).toHaveBeenCalledWith(5);
+            if (shouldCapture) {
+                expect(capture).toHaveBeenCalledWith(5);
+            } else {
+                expect(capture).not.toHaveBeenCalled();
+            }
             expect(mock.strokes.has(INK_PREVIEW_KEY)).toBe(true);
 
             testCase.cancel(section.doc, section.doc);

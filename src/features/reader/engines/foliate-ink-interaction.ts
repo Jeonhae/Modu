@@ -41,6 +41,14 @@ import { resolveEraserTolerance } from "../lib/reader-view-scale";
 
 export type FoliateInkTool = "none" | "pen" | "eraser";
 
+/**
+ * External pointer input for reflowable ink.
+ *
+ * Coordinates (`clientX`/`clientY` and every entry in `coalesced`) are
+ * section-local CSS pixels despite the client-prefixed names, matching the
+ * coordinates of iframe pointer events. Callers that capture coordinates on a
+ * parent surface must map them through reflow input geometry first.
+ */
 export interface ReflowInkPointerInput {
     phase: "down" | "move" | "up" | "cancel";
     pointerId: number;
@@ -102,6 +110,7 @@ interface InkPenGesture {
     sectionIndex: number;
     captureTarget: Element | null;
     captured: boolean;
+    external: boolean;
     points: InkAnchorPoint[];
     color: HighlightColor;
     widthLevel: InkWidthLevel;
@@ -115,6 +124,7 @@ interface InkEraserGesture {
     sectionIndex: number;
     captureTarget: Element | null;
     captured: boolean;
+    external: boolean;
     lastPoint: InkAnchorPoint | null;
 }
 
@@ -152,6 +162,7 @@ function createReflowInkEvent(input: ReflowInkPointerInput): Event & Record<stri
         pointerType: input.pointerType,
         button: input.button ?? 0,
         isPrimary: input.isPrimary !== false,
+        pressure: input.pressure,
         preventDefault: () => {},
         stopPropagation: () => {},
         stopImmediatePropagation: () => {},
@@ -180,6 +191,7 @@ export class FoliateInkInteractionController {
     private readonly docSessions: Map<Document, InkDocSession> = new Map();
     private readonly comicScopeSessions: Map<EventTarget, InkDocSession> = new Map();
     private gesture: InkGesture | null = null;
+    private externalReflowInput = false;
     private cancelledTouchByMultitouch = false;
     private globalListenersAttached = false;
     private globalListenerCleanup: Array<() => void> = [];
@@ -251,14 +263,40 @@ export class FoliateInkInteractionController {
         return this.gesture !== null;
     }
 
+    /**
+     * Switch reflow ink between the default in-iframe listeners and external
+     * pointer input (for example the reflow input surface/router). Enabling
+     * external mode detaches any iframe reflow sessions and restores styles;
+     * comic and fixed-layout behavior is unchanged.
+     */
+    setExternalReflowInput(enabled: boolean): void {
+        if (this.externalReflowInput === enabled) return;
+        this.externalReflowInput = enabled;
+        if (enabled) {
+            if (this.host.isComic?.() !== true) {
+                this.detachAllDocSessions();
+            }
+            return;
+        }
+        this.cancelActiveGesture();
+        this.syncLoadedDocuments();
+    }
+
+    private usesExternalReflowInput(): boolean {
+        return this.externalReflowInput && this.host.isComic?.() !== true;
+    }
+
     handleReflowPointer(input: ReflowInkPointerInput): boolean {
         if (!this.isDrawingSupported() || this.host.isComic?.() === true || this.host.isFixedLayout()) {
             return false;
         }
+        if (!this.externalReflowInput) {
+            this.setExternalReflowInput(true);
+        }
         const session = this.ensureReflowExternalSession(input.doc, input.sectionIndex);
         const event = createReflowInkEvent(input);
         if (input.phase === "down") {
-            this.handlePointerDown(session, event, { capture: false, stop: false });
+            this.handlePointerDown(session, event, { capture: false, stop: false, external: true });
         } else if (input.phase === "move") {
             this.handlePointerMove(session, event);
         } else if (input.phase === "up") {
@@ -270,8 +308,8 @@ export class FoliateInkInteractionController {
     }
 
     private ensureReflowExternalSession(doc: Document, sectionIndex: number): InkDocSession {
-        const existing = this.docSessions.get(doc);
-        if (existing && existing.sectionIndex === sectionIndex) return existing;
+        // Never reuse an iframe document session for external input: external
+        // sessions attach no listeners and own no drawing styles.
         return {
             scopeTarget: doc,
             doc,
@@ -309,6 +347,12 @@ export class FoliateInkInteractionController {
             this.cancelActiveGesture();
             this.detachAllDocSessions();
             this.detachAllComicScopeSessions();
+            return;
+        }
+        if (this.usesExternalReflowInput()) {
+            for (const [doc, session] of Array.from(this.docSessions.entries())) {
+                this.detachDocSession(doc, session);
+            }
             return;
         }
         const activeDocs = new Set<Document>();
@@ -357,6 +401,11 @@ export class FoliateInkInteractionController {
     ensureDocSession(doc: Document, sectionIndex: number | null): void {
         if (!this.isDrawingSupported()) return;
         if (!doc || typeof doc.addEventListener !== "function") return;
+        if (this.usesExternalReflowInput()) {
+            const existing = this.docSessions.get(doc);
+            if (existing) this.detachDocSession(doc, existing);
+            return;
+        }
 
         const existing = this.docSessions.get(doc);
         if (existing) {
@@ -481,6 +530,7 @@ export class FoliateInkInteractionController {
     }
 
     applyStylesToDocument(doc: Document): void {
+        if (this.usesExternalReflowInput()) return;
         const session = this.docSessions.get(doc);
         if (session) this.applyDrawingStyles(session);
     }
@@ -498,6 +548,10 @@ export class FoliateInkInteractionController {
 
     private gestureMatchesSession(gesture: InkGesture, session: InkDocSession): boolean {
         return this.gestureScope(gesture) === session.scopeTarget;
+    }
+
+    private isExternalInputGesture(gesture: InkGesture): boolean {
+        return (gesture.kind === "pen" || gesture.kind === "eraser") && gesture.external;
     }
 
     private isActiveSession(session: InkDocSession): boolean {
@@ -613,6 +667,10 @@ export class FoliateInkInteractionController {
         };
         const endStaleGesture = (event: Event) => {
             if (!this.gesture) return;
+            // External reflow gestures are owned by the external pointer/router
+            // path; parent capture listeners must not cancel them before the
+            // explicit up/cancel call arrives. Window blur still cancels below.
+            if (this.isExternalInputGesture(this.gesture)) return;
             // Events originating inside the section iframe are handled by the
             // document session listeners; parent-level events while a gesture
             // is still open mean the pointer ended or started outside the
@@ -1048,7 +1106,7 @@ export class FoliateInkInteractionController {
     private handlePointerDown(
         session: InkDocSession,
         event: Event,
-        options: { capture?: boolean; stop?: boolean } = {},
+        options: { capture?: boolean; stop?: boolean; external?: boolean } = {},
     ): void {
         if (!this.isDrawingSupported()) return;
         const pointerId = this.readPointerId(event);
@@ -1096,6 +1154,7 @@ export class FoliateInkInteractionController {
                 sectionIndex: resolved.sectionIndex,
                 captureTarget,
                 captured,
+                external: options.external === true,
                 lastPoint: point,
             };
             this.gesture = gesture;
@@ -1110,6 +1169,7 @@ export class FoliateInkInteractionController {
             sectionIndex: resolved.sectionIndex,
             captureTarget,
             captured,
+            external: options.external === true,
             points: [point],
             color: this.color,
             widthLevel: this.widthLevel,
