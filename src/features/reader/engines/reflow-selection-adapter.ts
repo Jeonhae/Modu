@@ -17,14 +17,6 @@ interface BlockCandidate {
     texts: Text[];
 }
 
-interface DocumentCandidateCache {
-    root: Node | null;
-    rootChildCount: number;
-    blocks: BlockCandidate[];
-    blockChildCounts: number[];
-    blockRects: Map<Element, SimpleRect | null>;
-}
-
 interface TextCandidate {
     node: Text;
     rect: SimpleRect | null;
@@ -93,12 +85,10 @@ const BLOCK_TAGS = new Set([
     "UL",
 ]);
 
-const MAX_CANDIDATE_BLOCKS = 4;
-const MAX_FALLBACK_BLOCKS = 8;
+const MAX_CANDIDATE_BLOCKS = 8;
 const MAX_CANDIDATE_TEXT_NODES = 64;
+const MAX_TEXTS_PER_BLOCK = 24;
 const RECT_EPSILON = 0.5;
-
-const documentCandidateCache = new WeakMap<Document, DocumentCandidateCache>();
 
 function isTextNode(node: Node | null | undefined): node is Text {
     return Boolean(node && node.nodeType === 3);
@@ -202,8 +192,7 @@ function buildBlockCandidates(doc: Document): BlockCandidate[] {
             return;
         }
         if (isElementNode(node)) {
-            if (!isRoot && isHiddenOrNonContentElement(node, doc)) return;
-            if (isRoot && NON_CONTENT_TAGS.has(tagNameOf(node))) return;
+            if (isHiddenOrNonContentElement(node, doc)) return;
             let block = currentBlock;
             if (isRoot || BLOCK_TAGS.has(tagNameOf(node)) || block === null) {
                 block = node;
@@ -226,33 +215,10 @@ function buildBlockCandidates(doc: Document): BlockCandidate[] {
         const texts = buckets.get(block);
         if (texts && texts.length > 0) blocks.push({ block, texts });
     }
-    const cache: DocumentCandidateCache = {
-        root,
-        rootChildCount: root.childNodes ? root.childNodes.length : 0,
-        blocks,
-        blockChildCounts: blocks.map((entry) => entry.block.childNodes ? entry.block.childNodes.length : 0),
-        blockRects: new Map(),
-    };
-    documentCandidateCache.set(doc, cache);
     return blocks;
 }
 
 function getBlockCandidates(doc: Document): BlockCandidate[] {
-    const root = doc?.body ?? doc?.documentElement;
-    if (!root) return [];
-    const cached = documentCandidateCache.get(doc);
-    if (
-        cached
-        && cached.root === root
-        && cached.rootChildCount === (root.childNodes ? root.childNodes.length : 0)
-        && cached.blocks.length === cached.blockChildCounts.length
-        && cached.blocks.every((entry, index) =>
-            entry.block.isConnected !== false
-            && (entry.block.childNodes ? entry.block.childNodes.length : 0) === cached.blockChildCounts[index]
-        )
-    ) {
-        return cached.blocks;
-    }
     return buildBlockCandidates(doc);
 }
 
@@ -267,15 +233,6 @@ function getElementRect(element: Element | null): SimpleRect | null {
     } catch {
         return null;
     }
-}
-
-function getCachedBlockRect(doc: Document, element: Element): SimpleRect | null {
-    const cache = documentCandidateCache.get(doc);
-    if (!cache) return getElementRect(element);
-    if (cache.blockRects.has(element)) return cache.blockRects.get(element) ?? null;
-    const rect = getElementRect(element);
-    cache.blockRects.set(element, rect);
-    return rect;
 }
 
 function getTextRects(doc: Document, node: Text): SimpleRect[] {
@@ -305,7 +262,7 @@ function getTextRects(doc: Document, node: Text): SimpleRect[] {
     let depth = 0;
     while (parent && depth < 4) {
         if (isElementNode(parent)) {
-            const rect = getCachedBlockRect(doc, parent);
+            const rect = getElementRect(parent);
             if (rect) {
                 rects.push(rect);
                 break;
@@ -464,88 +421,68 @@ function getElementFromPoint(doc: Document, x: number, y: number): Element | nul
     }
 }
 
-function collectVisibleTextNodes(
-    doc: Document,
-    root: Node,
-    limit: number,
-): Text[] {
+function buildCandidateTexts(blocks: BlockCandidate[]): Text[] {
+    const capped = blocks.map((entry) => entry.texts.slice(0, MAX_TEXTS_PER_BLOCK));
     const texts: Text[] = [];
-    const visit = (node: Node): void => {
-        if (texts.length >= limit) return;
-        if (isTextNode(node)) {
-            if (isSelectableTextNode(node)) texts.push(node);
-            return;
+    let offset = 0;
+    while (texts.length < MAX_CANDIDATE_TEXT_NODES) {
+        let added = false;
+        for (const blockTexts of capped) {
+            if (offset >= blockTexts.length) continue;
+            texts.push(blockTexts[offset]);
+            added = true;
+            if (texts.length >= MAX_CANDIDATE_TEXT_NODES) break;
         }
-        if (isElementNode(node)) {
-            if (isHiddenOrNonContentElement(node, doc)) return;
-        } else if (node.nodeType !== 9 && node.nodeType !== 11) {
-            return;
-        }
-        for (let child = node.firstChild; child && texts.length < limit; child = child.nextSibling) {
-            visit(child);
-        }
-    };
-    visit(root);
+        if (!added) break;
+        offset += 1;
+    }
     return texts;
 }
 
 function selectCandidateTextNodes(doc: Document, x: number, y: number): Text[] {
     const blocks = getBlockCandidates(doc);
     if (blocks.length === 0) return [];
-    const blockIndex = new Map<Element, number>();
-    for (let index = 0; index < blocks.length; index += 1) {
-        blockIndex.set(blocks[index].block, index);
-    }
 
-    let selected: BlockCandidate[] = [];
     const elementAtPoint = getElementFromPoint(doc, x, y);
+    let related = blocks;
     if (elementAtPoint) {
         const tag = tagNameOf(elementAtPoint);
         if (tag !== "BODY" && tag !== "HTML") {
-            const directTexts = collectVisibleTextNodes(doc, elementAtPoint, MAX_CANDIDATE_TEXT_NODES);
-            if (directTexts.length > 0) return directTexts;
-        }
-        let node: Node | null = elementAtPoint;
-        while (node) {
-            if (isElementNode(node)) {
-                const index = blockIndex.get(node);
-                if (index !== undefined) {
-                    for (
-                        let candidateIndex = Math.max(0, index - 1);
-                        candidateIndex <= Math.min(blocks.length - 1, index + 1);
-                        candidateIndex += 1
-                    ) {
-                        selected.push(blocks[candidateIndex]);
-                    }
-                    break;
-                }
-            }
-            node = node.parentNode;
+            const filtered = blocks.filter((candidate) => {
+                const block = candidate.block;
+                const elementContainsBlock = typeof elementAtPoint.contains === "function"
+                    && elementAtPoint.contains(block);
+                const blockContainsElement = block === elementAtPoint
+                    || (typeof block.contains === "function" && block.contains(elementAtPoint));
+                return elementContainsBlock || blockContainsElement;
+            });
+            if (filtered.length > 0) related = filtered;
         }
     }
 
-    if (selected.length === 0) {
-        const measured: Array<{ block: BlockCandidate; distance: number }> = [];
-        for (const block of blocks) {
-            const rect = getCachedBlockRect(doc, block.block);
-            if (rect) measured.push({ block, distance: rectDistanceSquared(rect, x, y) });
-        }
-        if (measured.length > 0) {
-            measured.sort((a, b) => a.distance - b.distance);
-            selected = measured.slice(0, MAX_CANDIDATE_BLOCKS).map((entry) => entry.block);
-        } else {
-            selected = blocks.slice(0, MAX_FALLBACK_BLOCKS);
-        }
+    const measured = related.map((entry, orderIndex) => {
+        const rect = getElementRect(entry.block);
+        return {
+            entry,
+            rect,
+            orderIndex,
+            distance: rect ? rectDistanceSquared(rect, x, y) : Number.POSITIVE_INFINITY,
+            area: rect ? rect.width * rect.height : Number.POSITIVE_INFINITY,
+        };
+    });
+    const hasGeometry = measured.some((item) => item.rect !== null);
+    if (hasGeometry) {
+        measured.sort((a, b) =>
+            a.distance - b.distance
+            || a.area - b.area
+            || a.orderIndex - b.orderIndex
+        );
     }
-
-    const texts: Text[] = [];
-    for (const block of selected) {
-        for (const text of block.texts) {
-            texts.push(text);
-            if (texts.length >= MAX_CANDIDATE_TEXT_NODES) return texts;
-        }
+    let ordered = measured.map((item) => item.entry);
+    if (ordered.length > MAX_CANDIDATE_BLOCKS) {
+        ordered = ordered.slice(0, MAX_CANDIDATE_BLOCKS);
     }
-    return texts;
+    return buildCandidateTexts(ordered);
 }
 
 function findNearestTextCandidate(doc: Document, x: number, y: number): TextCandidate | null {

@@ -282,33 +282,92 @@ describe("reflow selection adapter", () => {
         expect(resolveCaretFromPoint(hiddenOnly, 5, 5)).toBeNull();
     });
 
-    it("caches block geometry across repeated moves over the same document", () => {
+    it("bounds candidate text work across repeated moves over the same document", () => {
         const doc = document.implementation.createHTMLDocument("many-blocks");
-        const spies: Array<ReturnType<typeof vi.spyOn>> = [];
         for (let index = 0; index < 30; index += 1) {
             const paragraph = appendParagraph(doc, `block ${index}`);
-            spies.push(
-                vi.spyOn(paragraph.p, "getBoundingClientRect").mockReturnValue(
-                    new DOMRect(0, index * 25, 100, 20),
-                ),
+            vi.spyOn(paragraph.p, "getBoundingClientRect").mockReturnValue(
+                new DOMRect(0, index * 25, 100, 20),
             );
         }
         (doc as any).caretRangeFromPoint = vi.fn(() => null);
+        const createRange = vi.spyOn(doc, "createRange");
         expect(resolveCaretFromPoint(doc, -10, 730)).toEqual({
             node: (doc.body.children[29]!.firstChild) as Text,
             offset: 0,
         });
-        const rectCallsAfterFirstPass = spies.reduce(
-            (total, spy) => total + spy.mock.calls.length,
-            0,
-        );
-        expect(rectCallsAfterFirstPass).toBeGreaterThan(0);
-        resolveCaretFromPoint(doc, -10, 730);
-        const rectCallsAfterSecondPass = spies.reduce(
-            (total, spy) => total + spy.mock.calls.length,
-            0,
-        );
-        expect(rectCallsAfterSecondPass).toBe(rectCallsAfterFirstPass);
+        const rangeCallsAfterFirstPass = createRange.mock.calls.length;
+        expect(rangeCallsAfterFirstPass).toBeGreaterThan(0);
+        expect(rangeCallsAfterFirstPass).toBeLessThan(30);
+        expect(resolveCaretFromPoint(doc, -10, 730)).toEqual({
+            node: (doc.body.children[29]!.firstChild) as Text,
+            offset: 0,
+        });
+        const rangeCallsAfterSecondPass = createRange.mock.calls.length - rangeCallsAfterFirstPass;
+        expect(rangeCallsAfterSecondPass).toBeGreaterThan(0);
+        expect(rangeCallsAfterSecondPass).toBeLessThan(30);
+    });
+
+    it("selects nearby descendant blocks when elementFromPoint returns a wrapper container", () => {
+        const doc = document.implementation.createHTMLDocument("chapter");
+        const wrapper = doc.createElement("div");
+        doc.body.append(wrapper);
+        const paragraphs: HTMLParagraphElement[] = [];
+        for (let index = 0; index < 85; index += 1) {
+            const paragraph = doc.createElement("p");
+            paragraph.textContent = `paragraph ${index}`;
+            wrapper.append(paragraph);
+            vi.spyOn(paragraph, "getBoundingClientRect").mockReturnValue(
+                new DOMRect(0, index * 24, 300, 20),
+            );
+            paragraphs.push(paragraph);
+        }
+        (doc as any).elementFromPoint = vi.fn(() => wrapper);
+        (doc as any).caretRangeFromPoint = vi.fn(() => null);
+
+        const lastText = paragraphs[84].firstChild as Text;
+        expect(resolveCaretFromPoint(doc, -10, 2024)).toEqual({ node: lastText, offset: 0 });
+        expect(resolveCaretFromPoint(doc, 400, 2024)).toEqual({
+            node: lastText,
+            offset: lastText.data.length,
+        });
+    });
+
+    it("refreshes block geometry and visibility between calls", () => {
+        const doc = document.implementation.createHTMLDocument("layout-refresh");
+        const first = appendParagraph(doc, "first");
+        const second = appendParagraph(doc, "second");
+        let firstRect = new DOMRect(0, 0, 100, 20);
+        let secondRect = new DOMRect(0, 100, 100, 20);
+        vi.spyOn(first.p, "getBoundingClientRect").mockImplementation(() => firstRect);
+        vi.spyOn(second.p, "getBoundingClientRect").mockImplementation(() => secondRect);
+        (doc as any).caretRangeFromPoint = vi.fn(() => null);
+
+        expect(resolveCaretFromPoint(doc, -10, 5)).toEqual({ node: first.text, offset: 0 });
+        firstRect = new DOMRect(0, 100, 100, 20);
+        secondRect = new DOMRect(0, 0, 100, 20);
+        expect(resolveCaretFromPoint(doc, -10, 5)).toEqual({ node: second.text, offset: 0 });
+
+        second.p.style.display = "none";
+        expect(resolveCaretFromPoint(doc, -10, 5)).toEqual({ node: first.text, offset: 0 });
+        first.p.style.visibility = "hidden";
+        expect(resolveCaretFromPoint(doc, -10, 5)).toBeNull();
+    });
+
+    it("skips documents whose root element is hidden or aria-hidden", () => {
+        const hiddenBody = document.implementation.createHTMLDocument("hidden-body");
+        const visibleText = appendParagraph(hiddenBody, "visible text");
+        vi.spyOn(visibleText.p, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 20));
+        (hiddenBody as any).caretRangeFromPoint = vi.fn(() => null);
+        hiddenBody.body.style.display = "none";
+        expect(resolveCaretFromPoint(hiddenBody, 10, 10)).toBeNull();
+
+        const ariaHiddenBody = document.implementation.createHTMLDocument("aria-hidden-body");
+        const ariaText = appendParagraph(ariaHiddenBody, "aria hidden");
+        vi.spyOn(ariaText.p, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 20));
+        (ariaHiddenBody as any).caretRangeFromPoint = vi.fn(() => null);
+        ariaHiddenBody.body.setAttribute("aria-hidden", "true");
+        expect(resolveCaretFromPoint(ariaHiddenBody, 10, 10)).toBeNull();
     });
 
     it("returns null when the document has no selectable content and guards invalid input", () => {
