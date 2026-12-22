@@ -2978,7 +2978,7 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         h.controller.setupIframeSelectionListener(h.callback);
         const selection = h.doc.getSelection() as any;
 
-        expect(h.controller.beginExternalSelection({ pointerId: 1, doc: h.doc, sectionIndex: 0, x: 10, y: 10 })).toBe(true);
+        expect(h.controller.beginExternalSelection({ pointerType: "mouse", pointerId: 1, doc: h.doc, sectionIndex: 0, x: 10, y: 10 })).toBe(true);
         expect(h.onSelectionInteractionStart).toHaveBeenCalledTimes(1);
         expect(selection.setBaseAndExtent).toHaveBeenCalledWith(text, 0, text, 0);
         expect(h.onSelectionDragConfirmed).not.toHaveBeenCalled();
@@ -3000,7 +3000,7 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         })).toBe(false);
 
         const beforeEnd = Date.now();
-        h.controller.endExternalSelection({ doc: h.doc, x: 100, y: 10 });
+        h.controller.endExternalSelection({ pointerType: "mouse", doc: h.doc, x: 100, y: 10 });
         expect(h.callback).not.toHaveBeenCalled();
         vi.advanceTimersByTime(SELECTION_CAPTURE_DELAY - 1);
         expect(h.callback).not.toHaveBeenCalled();
@@ -3017,14 +3017,14 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         expect(navLock.mock.calls[0][0]).toBeGreaterThanOrEqual(beforeEnd + 2000);
 
         // A second end without begin does not commit again.
-        h.controller.endExternalSelection({ doc: h.doc, x: 100, y: 10 });
+        h.controller.endExternalSelection({ pointerType: "mouse", doc: h.doc, x: 100, y: 10 });
         vi.advanceTimersByTime(500);
         expect(h.callback).toHaveBeenCalledTimes(1);
 
         // A fresh external gesture recommits the same selection identity.
-        expect(h.controller.beginExternalSelection({ pointerId: 2, doc: h.doc, sectionIndex: 0, x: 10, y: 10 })).toBe(true);
+        expect(h.controller.beginExternalSelection({ pointerType: "mouse", pointerId: 2, doc: h.doc, sectionIndex: 0, x: 10, y: 10 })).toBe(true);
         expect(h.controller.updateExternalSelection({ doc: h.doc, x: 100, y: 10 })).toBe(true);
-        h.controller.endExternalSelection({ doc: h.doc, x: 100, y: 10 });
+        h.controller.endExternalSelection({ pointerType: "mouse", doc: h.doc, x: 100, y: 10 });
         vi.advanceTimersByTime(SELECTION_CAPTURE_DELAY + 1);
         expect(h.callback).toHaveBeenCalledTimes(2);
         h.controller.destroy();
@@ -3038,12 +3038,12 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
             range.collapse(true);
             return range;
         });
-        expect(mouse.controller.beginExternalSelection({
+        expect(mouse.controller.beginExternalSelection({ pointerType: "mouse",
             pointerId: 1, doc: mouse.doc, sectionIndex: 0, x: 10, y: 10,
         })).toBe(true);
         expect(mouse.controller.updateExternalSelection({ doc: mouse.doc, x: 20, y: 10 })).toBe(true);
         expect(mouse.onSelectionDragConfirmed).not.toHaveBeenCalled();
-        mouse.controller.endExternalSelection({ doc: mouse.doc, x: 20, y: 10 });
+        mouse.controller.endExternalSelection({ pointerType: "mouse", doc: mouse.doc, x: 20, y: 10 });
         vi.advanceTimersByTime(399);
         expect(mouse.callback).not.toHaveBeenCalled();
         vi.advanceTimersByTime(1);
@@ -3061,22 +3061,24 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         expect(touch.controller.beginExternalSelection({
             pointerId: 2, doc: touch.doc, sectionIndex: 0, x: 10, y: 10, pointerType: "touch",
         })).toBe(true);
-        expect(touch.controller.updateExternalSelection({ doc: touch.doc, x: 20, y: 10 })).toBe(true);
-        touch.controller.endExternalSelection({ doc: touch.doc, x: 20, y: 10, pointerType: "touch" });
+        expect(touch.controller.updateExternalSelection({ doc: touch.doc, x: 100, y: 10 })).toBe(true);
+        expect(touch.onSelectionDragConfirmed).toHaveBeenCalledTimes(1);
+        touch.controller.endExternalSelection({ doc: touch.doc, x: 100, y: 10, pointerType: "touch" });
         vi.advanceTimersByTime(SELECTION_TOUCH_SETTLE_DELAY - 1);
         expect(touch.callback).not.toHaveBeenCalled();
         vi.advanceTimersByTime(1);
         expect(touch.callback).toHaveBeenCalledTimes(1);
+        expect(touch.callback.mock.calls[0][0]).toMatchObject({ text: "hello" });
         touch.controller.destroy();
     });
 
     it("resolves final end coordinates and confirms drag once at release", () => {
         const h = makeExternalHarness();
-        expect(h.controller.beginExternalSelection({
+        expect(h.controller.beginExternalSelection({ pointerType: "mouse",
             pointerId: 1, doc: h.doc, sectionIndex: 0, x: 10, y: 10,
         })).toBe(true);
         expect(h.onSelectionDragConfirmed).not.toHaveBeenCalled();
-        h.controller.endExternalSelection({ doc: h.doc, x: 100, y: 10 });
+        h.controller.endExternalSelection({ pointerType: "mouse", doc: h.doc, x: 100, y: 10 });
         expect(h.onSelectionDragConfirmed).toHaveBeenCalledTimes(1);
         vi.advanceTimersByTime(SELECTION_CAPTURE_DELAY - 1);
         expect(h.callback).not.toHaveBeenCalled();
@@ -3089,25 +3091,25 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
     it("collapses stale selections on begin and notifies cleared on tap or collapsed end", () => {
         const h = makeExternalHarness();
         h.setSelectionValue("stale");
-        expect(h.controller.beginExternalSelection({
+        expect(h.controller.beginExternalSelection({ pointerType: "mouse",
             pointerId: 1, doc: h.doc, sectionIndex: 0, x: 10, y: 10,
         })).toBe(true);
         expect(h.onSelectionCleared).toHaveBeenCalledTimes(1);
         expect(h.doc.getSelection()?.isCollapsed).toBe(true);
-        h.controller.endExternalSelection({ doc: h.doc, x: 10, y: 10 });
+        h.controller.endExternalSelection({ pointerType: "mouse", doc: h.doc, x: 10, y: 10 });
         vi.advanceTimersByTime(500);
         expect(h.callback).not.toHaveBeenCalled();
         expect(h.onSelectionCleared).toHaveBeenCalledTimes(1);
         h.controller.destroy();
 
         const collapsed = makeExternalHarness();
-        expect(collapsed.controller.beginExternalSelection({
+        expect(collapsed.controller.beginExternalSelection({ pointerType: "mouse",
             pointerId: 1, doc: collapsed.doc, sectionIndex: 0, x: 10, y: 10,
         })).toBe(true);
         expect(collapsed.onSelectionCleared).not.toHaveBeenCalled();
         expect(collapsed.controller.updateExternalSelection({ doc: collapsed.doc, x: 100, y: 10 })).toBe(true);
         expect(collapsed.doc.getSelection()?.isCollapsed).toBe(false);
-        collapsed.controller.endExternalSelection({ doc: collapsed.doc, x: 10, y: 10 });
+        collapsed.controller.endExternalSelection({ pointerType: "mouse", doc: collapsed.doc, x: 10, y: 10 });
         vi.advanceTimersByTime(500);
         expect(collapsed.callback).not.toHaveBeenCalled();
         expect(collapsed.onSelectionCleared).toHaveBeenCalledTimes(1);
@@ -3118,11 +3120,11 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         const selection = stubborn.doc.getSelection() as any;
         selection.setBaseAndExtent.mockImplementation(() => {});
         selection.removeAllRanges.mockImplementation(() => {});
-        expect(stubborn.controller.beginExternalSelection({
+        expect(stubborn.controller.beginExternalSelection({ pointerType: "mouse",
             pointerId: 1, doc: stubborn.doc, sectionIndex: 0, x: 10, y: 10,
         })).toBe(true);
         expect(stubborn.onSelectionCleared).toHaveBeenCalledTimes(1);
-        stubborn.controller.endExternalSelection({ doc: stubborn.doc, x: 10, y: 10 });
+        stubborn.controller.endExternalSelection({ pointerType: "mouse", doc: stubborn.doc, x: 10, y: 10 });
         vi.advanceTimersByTime(500);
         expect(stubborn.callback).not.toHaveBeenCalled();
         stubborn.controller.destroy();
@@ -3130,11 +3132,11 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
 
     it("records committed identity before releasing suppression so queued selectionchange cannot duplicate", () => {
         const h = makeExternalHarness();
-        expect(h.controller.beginExternalSelection({
+        expect(h.controller.beginExternalSelection({ pointerType: "mouse",
             pointerId: 1, doc: h.doc, sectionIndex: 0, x: 10, y: 10,
         })).toBe(true);
         expect(h.controller.updateExternalSelection({ doc: h.doc, x: 100, y: 10 })).toBe(true);
-        h.controller.endExternalSelection({ doc: h.doc, x: 100, y: 10 });
+        h.controller.endExternalSelection({ pointerType: "mouse", doc: h.doc, x: 100, y: 10 });
         // Queued selectionchange delivered in the same task after end.
         h.setSelection("hello");
         vi.advanceTimersByTime(SELECTION_CAPTURE_DELAY);
@@ -3149,7 +3151,7 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
 
     it("cancels without commit, blocks queued partial selectionchange, and allows a later gesture to commit", () => {
         const h = makeExternalHarness();
-        expect(h.controller.beginExternalSelection({
+        expect(h.controller.beginExternalSelection({ pointerType: "mouse",
             pointerId: 1, doc: h.doc, sectionIndex: 0, x: 10, y: 10,
         })).toBe(true);
         expect(h.controller.updateExternalSelection({ doc: h.doc, x: 100, y: 10 })).toBe(true);
@@ -3163,11 +3165,11 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         vi.advanceTimersByTime(500);
         expect(h.callback).not.toHaveBeenCalled();
 
-        expect(h.controller.beginExternalSelection({
+        expect(h.controller.beginExternalSelection({ pointerType: "mouse",
             pointerId: 2, doc: h.doc, sectionIndex: 0, x: 10, y: 10,
         })).toBe(true);
         expect(h.controller.updateExternalSelection({ doc: h.doc, x: 100, y: 10 })).toBe(true);
-        h.controller.endExternalSelection({ doc: h.doc, x: 100, y: 10 });
+        h.controller.endExternalSelection({ pointerType: "mouse", doc: h.doc, x: 100, y: 10 });
         vi.advanceTimersByTime(SELECTION_CAPTURE_DELAY + 1);
         expect(h.callback).toHaveBeenCalledTimes(1);
         expect(h.callback.mock.calls[0][0]).toMatchObject({ text: "hello" });
@@ -3176,11 +3178,11 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
 
     it("cancels pending external commit timers", () => {
         const h = makeExternalHarness();
-        expect(h.controller.beginExternalSelection({
+        expect(h.controller.beginExternalSelection({ pointerType: "mouse",
             pointerId: 1, doc: h.doc, sectionIndex: 0, x: 10, y: 10,
         })).toBe(true);
         expect(h.controller.updateExternalSelection({ doc: h.doc, x: 100, y: 10 })).toBe(true);
-        h.controller.endExternalSelection({ doc: h.doc, x: 100, y: 10 });
+        h.controller.endExternalSelection({ pointerType: "mouse", doc: h.doc, x: 100, y: 10 });
         h.controller.cancelExternalSelection();
         vi.advanceTimersByTime(1000);
         expect(h.callback).not.toHaveBeenCalled();
@@ -3190,29 +3192,37 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
     it("validates external starts, doc ownership, and callback overrides", () => {
         const h = makeExternalHarness();
         const empty = document.implementation.createHTMLDocument("empty");
-        expect(h.controller.beginExternalSelection({
+        expect(h.controller.beginExternalSelection({ pointerType: "mouse",
             pointerId: 1, doc: empty, sectionIndex: 0, x: 10, y: 10,
         })).toBe(false);
-        expect(h.controller.beginExternalSelection({
+        expect(h.controller.beginExternalSelection({ pointerType: "mouse",
             pointerId: 1, doc: h.doc, sectionIndex: 0, x: Number.NaN, y: 10,
+        })).toBe(false);
+        expect(h.controller.beginExternalSelection({
+            pointerType: "stylus" as any,
+            pointerId: 1,
+            doc: h.doc,
+            sectionIndex: 0,
+            x: 10,
+            y: 10,
         })).toBe(false);
         expect(h.onSelectionInteractionStart).not.toHaveBeenCalled();
 
-        expect(h.controller.beginExternalSelection({
+        expect(h.controller.beginExternalSelection({ pointerType: "mouse",
             pointerId: 2, doc: h.doc, sectionIndex: 0, x: 10, y: 10,
         })).toBe(true);
         expect(h.controller.updateExternalSelection({ doc: h.doc, x: 100, y: 10 })).toBe(true);
         const other = document.implementation.createHTMLDocument("other");
-        h.controller.endExternalSelection({ doc: other, x: 100, y: 10 });
+        h.controller.endExternalSelection({ pointerType: "mouse", doc: other, x: 100, y: 10 });
         vi.advanceTimersByTime(500);
         expect(h.callback).not.toHaveBeenCalled();
 
-        expect(h.controller.beginExternalSelection({
+        expect(h.controller.beginExternalSelection({ pointerType: "mouse",
             pointerId: 3, doc: h.doc, sectionIndex: 0, x: 10, y: 10,
         })).toBe(true);
         expect(h.controller.updateExternalSelection({ doc: h.doc, x: 100, y: 10 })).toBe(true);
         const override = vi.fn();
-        h.controller.endExternalSelection({ doc: h.doc, x: 100, y: 10, callback: override });
+        h.controller.endExternalSelection({ pointerType: "mouse", doc: h.doc, x: 100, y: 10, callback: override });
         vi.advanceTimersByTime(SELECTION_CAPTURE_DELAY + 1);
         expect(override).toHaveBeenCalledTimes(1);
         expect(h.callback).not.toHaveBeenCalled();
@@ -3234,7 +3244,7 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         const firstSelection = h.first.doc.getSelection() as any;
         firstSelection.setBaseAndExtent = vi.fn();
         firstSelection.removeAllRanges = vi.fn();
-        expect(h.controller.beginExternalSelection({
+        expect(h.controller.beginExternalSelection({ pointerType: "mouse",
             pointerId: 1, doc: h.first.doc, sectionIndex: 0, x: 10, y: 10,
         })).toBe(true);
         h.second.setSelection("other section");
@@ -3252,11 +3262,11 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
 
     it("shares committed selection identity across external and fallback postMessage paths", () => {
         const h = makeExternalHarness();
-        expect(h.controller.beginExternalSelection({
+        expect(h.controller.beginExternalSelection({ pointerType: "mouse",
             pointerId: 1, doc: h.doc, sectionIndex: 0, x: 10, y: 10,
         })).toBe(true);
         expect(h.controller.updateExternalSelection({ doc: h.doc, x: 100, y: 10 })).toBe(true);
-        h.controller.endExternalSelection({ doc: h.doc, x: 100, y: 10 });
+        h.controller.endExternalSelection({ pointerType: "mouse", doc: h.doc, x: 100, y: 10 });
         vi.advanceTimersByTime(SELECTION_CAPTURE_DELAY + 1);
         expect(h.callback).toHaveBeenCalledTimes(1);
 
@@ -3284,25 +3294,108 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
 
     it("clears external gesture state and pending timers on destroy", () => {
         const h = makeExternalHarness();
-        expect(h.controller.beginExternalSelection({
+        expect(h.controller.beginExternalSelection({ pointerType: "mouse",
             pointerId: 1, doc: h.doc, sectionIndex: 0, x: 10, y: 10,
         })).toBe(true);
         expect(h.controller.updateExternalSelection({ doc: h.doc, x: 100, y: 10 })).toBe(true);
         h.controller.destroy();
-        h.controller.endExternalSelection({ doc: h.doc, x: 100, y: 10 });
+        h.controller.endExternalSelection({ pointerType: "mouse", doc: h.doc, x: 100, y: 10 });
         h.setSelection("hello");
         vi.advanceTimersByTime(500);
         expect(h.callback).not.toHaveBeenCalled();
 
         const pending = makeExternalHarness();
-        expect(pending.controller.beginExternalSelection({
+        expect(pending.controller.beginExternalSelection({ pointerType: "mouse",
             pointerId: 1, doc: pending.doc, sectionIndex: 0, x: 10, y: 10,
         })).toBe(true);
         expect(pending.controller.updateExternalSelection({ doc: pending.doc, x: 100, y: 10 })).toBe(true);
-        pending.controller.endExternalSelection({ doc: pending.doc, x: 100, y: 10 });
+        pending.controller.endExternalSelection({ pointerType: "mouse", doc: pending.doc, x: 100, y: 10 });
         pending.controller.destroy();
         vi.advanceTimersByTime(1000);
         expect(pending.callback).not.toHaveBeenCalled();
+    });
+
+    it("owns an external gesture on a fallback document through the controller API", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
+        const doc = document.implementation.createHTMLDocument("fallback-external-controller");
+        const p = doc.createElement("p");
+        p.textContent = "hello world";
+        doc.body.append(p);
+        const textNode = p.firstChild as Text;
+        (doc as any).caretRangeFromPoint = vi.fn((x: number) => {
+            const range = doc.createRange();
+            range.setStart(textNode, x < 50 ? 0 : 5);
+            range.collapse(true);
+            return range;
+        });
+        let collapsed = true;
+        let selected = "";
+        const range = {
+            startContainer: textNode,
+            startOffset: 0,
+            endContainer: textNode,
+            endOffset: 5,
+            cloneRange: () => range,
+            getClientRects: () => [new DOMRect(10, 20, 30, 10)],
+            getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+        };
+        const selection: any = {
+            get isCollapsed() {
+                return collapsed;
+            },
+            get rangeCount() {
+                return collapsed ? 0 : 1;
+            },
+            toString: () => collapsed ? "" : selected,
+            getRangeAt: () => range,
+            setBaseAndExtent: vi.fn((baseNode: Node, baseOffset: number, extentNode: Node, extentOffset: number) => {
+                if (baseNode === textNode && extentNode === textNode) {
+                    const start = Math.min(baseOffset, extentOffset);
+                    const end = Math.max(baseOffset, extentOffset);
+                    selected = textNode.data.slice(start, end);
+                    collapsed = start === end;
+                    return;
+                }
+                selected = baseOffset === extentOffset ? "" : "selected";
+                collapsed = selected.length === 0;
+            }),
+            removeAllRanges: vi.fn(() => {
+                collapsed = true;
+                selected = "";
+            }),
+            addRange: vi.fn(),
+        };
+        const { controller, postMessage } = runFallbackSelectionScript(doc, () => selection);
+        const selections = () => postMessage.mock.calls
+            .map(([data]: any[]) => data)
+            .filter((data) => data?.type === "foliate-selection");
+        const callback = vi.fn();
+
+        expect(controller.beginExternalSelection({
+            pointerType: "mouse", pointerId: 1, doc, sectionIndex: 0, x: 10, y: 10,
+        })).toBe(true);
+        expect(controller.updateExternalSelection({ doc, x: 100, y: 10 })).toBe(true);
+        doc.dispatchEvent(new Event("selectionchange"));
+        vi.advanceTimersByTime(100);
+        expect(selections()).toHaveLength(0);
+
+        controller.cancelExternalSelection();
+        doc.dispatchEvent(new Event("selectionchange"));
+        vi.advanceTimersByTime(500);
+        expect(selections()).toHaveLength(0);
+
+        expect(controller.beginExternalSelection({
+            pointerType: "mouse", pointerId: 2, doc, sectionIndex: 0, x: 10, y: 10,
+        })).toBe(true);
+        expect(controller.updateExternalSelection({ doc, x: 100, y: 10 })).toBe(true);
+        controller.endExternalSelection({ pointerType: "mouse", doc, x: 100, y: 10, callback });
+        vi.advanceTimersByTime(500);
+        expect(callback).toHaveBeenCalledTimes(1);
+        expect(callback.mock.calls[0][0]).toMatchObject({ sectionIndex: 0, text: "hello" });
+        expect(selections()).toHaveLength(0);
+        controller.destroy();
+        vi.useRealTimers();
     });
 
     it("suppresses injected fallback auto-capture while external selection owns the document", () => {

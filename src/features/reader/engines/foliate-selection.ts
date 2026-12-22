@@ -59,9 +59,15 @@ export interface FoliateSelectionHost {
     onSelectionDragConfirmed?: () => void;
 }
 
+export type ExternalSelectionPointerType = "touch" | "pen" | "mouse";
+
+function isExternalSelectionPointerType(value: unknown): value is ExternalSelectionPointerType {
+    return value === "touch" || value === "pen" || value === "mouse";
+}
+
 interface ExternalSelectionGestureState {
     pointerId: number;
-    pointerType: string;
+    pointerType: ExternalSelectionPointerType;
     sectionIndex: number;
     doc: Document;
     anchor: ReflowCaret;
@@ -2362,13 +2368,19 @@ export class FoliateSelectionController {
 
     beginExternalSelection(input: {
         pointerId: number;
-        pointerType?: string;
+        pointerType: ExternalSelectionPointerType;
         doc: Document;
         sectionIndex: number;
         x: number;
         y: number;
     }): boolean {
-        if (!input?.doc || !isValidSectionIndex(input.sectionIndex)) return false;
+        if (
+            !input?.doc
+            || !isValidSectionIndex(input.sectionIndex)
+            || !isExternalSelectionPointerType(input.pointerType)
+        ) {
+            return false;
+        }
         const anchor = resolveCaretFromPoint(input.doc, input.x, input.y);
         if (!anchor) return false;
         this.clearExternalCommitTimer();
@@ -2390,7 +2402,7 @@ export class FoliateSelectionController {
         }
         this.externalGestureAnchor = {
             pointerId: input.pointerId,
-            pointerType: input.pointerType ?? "mouse",
+            pointerType: input.pointerType,
             sectionIndex: input.sectionIndex,
             doc: input.doc,
             anchor,
@@ -2408,9 +2420,18 @@ export class FoliateSelectionController {
         return true;
     }
 
-    updateExternalSelection(input: { doc: Document; x: number; y: number }): boolean {
+    updateExternalSelection(input: {
+        doc: Document;
+        x: number;
+        y: number;
+        pointerType?: ExternalSelectionPointerType;
+    }): boolean {
         const state = this.externalGestureAnchor;
         if (!state || !input?.doc || state.doc !== input.doc) return false;
+        if (input.pointerType !== undefined) {
+            if (!isExternalSelectionPointerType(input.pointerType)) return false;
+            state.pointerType = input.pointerType;
+        }
         if (typeof input.x === "number" && Number.isFinite(input.x)
             && typeof input.y === "number" && Number.isFinite(input.y)) {
             const distance = selectionDistance(input.x - state.x, input.y - state.y);
@@ -2434,14 +2455,18 @@ export class FoliateSelectionController {
         doc: Document;
         x: number;
         y: number;
-        pointerType?: string;
+        pointerType: ExternalSelectionPointerType;
         callback?: (selection: ReaderTextSelection) => void;
     }): void {
         const state = this.externalGestureAnchor;
         if (!state) return;
         this.externalGestureAnchor = null;
         const targetDoc = input?.doc ?? null;
-        if (!targetDoc || state.doc !== targetDoc) {
+        if (
+            !targetDoc
+            || state.doc !== targetDoc
+            || !isExternalSelectionPointerType(input?.pointerType)
+        ) {
             if (targetDoc && targetDoc !== state.doc) {
                 this.suppressExternalDocument(targetDoc, false);
             }
@@ -2471,8 +2496,7 @@ export class FoliateSelectionController {
         this.syncExternalSelectionState(state, drag);
 
         const elapsed = Math.max(0, Date.now() - state.startedAt);
-        const pointerType = input?.pointerType ?? state.pointerType ?? "mouse";
-        const isTouch = pointerType === "touch";
+        const isTouch = input.pointerType === "touch" || state.pointerType === "touch";
         const tap = isTapGesture({
             distance,
             elapsed,

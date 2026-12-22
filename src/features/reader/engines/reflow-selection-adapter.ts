@@ -12,6 +12,32 @@ interface SimpleRect {
     height: number;
 }
 
+interface BlockCandidate {
+    block: Element;
+    texts: Text[];
+}
+
+interface DocumentCandidateCache {
+    root: Node | null;
+    rootChildCount: number;
+    blocks: BlockCandidate[];
+    blockChildCounts: number[];
+    blockRects: Map<Element, SimpleRect | null>;
+}
+
+interface TextCandidate {
+    node: Text;
+    rect: SimpleRect | null;
+    lineRects: SimpleRect[];
+    lineIndex: number;
+}
+
+interface CaretQueryResult {
+    caret: ReflowCaret | null;
+    hintContainer: Node | null;
+    hintOffset: number | null;
+}
+
 const NON_CONTENT_TAGS = new Set([
     "SCRIPT",
     "STYLE",
@@ -23,12 +49,67 @@ const NON_CONTENT_TAGS = new Set([
     "LINK",
 ]);
 
+const BLOCK_TAGS = new Set([
+    "ADDRESS",
+    "ARTICLE",
+    "ASIDE",
+    "BLOCKQUOTE",
+    "BODY",
+    "CAPTION",
+    "DD",
+    "DETAILS",
+    "DIALOG",
+    "DIV",
+    "DL",
+    "DT",
+    "FIELDSET",
+    "FIGCAPTION",
+    "FIGURE",
+    "FOOTER",
+    "FORM",
+    "H1",
+    "H2",
+    "H3",
+    "H4",
+    "H5",
+    "H6",
+    "HEADER",
+    "HTML",
+    "LI",
+    "MAIN",
+    "NAV",
+    "OL",
+    "P",
+    "PRE",
+    "SECTION",
+    "SUMMARY",
+    "TABLE",
+    "TBODY",
+    "TD",
+    "TFOOT",
+    "TH",
+    "THEAD",
+    "TR",
+    "UL",
+]);
+
+const MAX_CANDIDATE_BLOCKS = 4;
+const MAX_FALLBACK_BLOCKS = 8;
+const MAX_CANDIDATE_TEXT_NODES = 64;
+const RECT_EPSILON = 0.5;
+
+const documentCandidateCache = new WeakMap<Document, DocumentCandidateCache>();
+
 function isTextNode(node: Node | null | undefined): node is Text {
     return Boolean(node && node.nodeType === 3);
 }
 
 function isElementNode(node: Node | null | undefined): node is Element {
     return Boolean(node && node.nodeType === 1);
+}
+
+function tagNameOf(element: Element): string {
+    return (element.tagName || element.nodeName || "").toUpperCase();
 }
 
 function caretFromRange(range: Range | null | undefined): ReflowCaret | null {
@@ -69,28 +150,132 @@ function isSelectableTextNode(node: Text): boolean {
     return typeof node.data === "string" && node.data.trim().length > 0;
 }
 
-function collectTextNodes(root: Node, out: Text[]): void {
-    if (!root) return;
-    if (isTextNode(root)) {
-        if (isSelectableTextNode(root)) out.push(root);
-        return;
+function isHiddenOrNonContentElement(element: Element, doc: Document): boolean {
+    const tag = tagNameOf(element);
+    if (NON_CONTENT_TAGS.has(tag)) return true;
+    try {
+        if (element.hasAttribute("hidden")) return true;
+        const ariaHidden = element.getAttribute("aria-hidden");
+        if (ariaHidden && ariaHidden.toLowerCase() === "true") return true;
+    } catch {
     }
-    if (isElementNode(root)) {
-        const tag = (root.tagName || root.nodeName || "").toUpperCase();
-        if (NON_CONTENT_TAGS.has(tag)) return;
-    } else if (root.nodeType !== 9 && root.nodeType !== 11) {
-        return;
+    const inlineStyle = (element as HTMLElement).style;
+    if (inlineStyle) {
+        const display = (inlineStyle.display || "").toLowerCase();
+        const visibility = (inlineStyle.visibility || "").toLowerCase();
+        if (display === "none" || visibility === "hidden" || visibility === "collapse") {
+            return true;
+        }
     }
-    for (let child = root.firstChild; child; child = child.nextSibling) {
-        collectTextNodes(child, out);
+    try {
+        const view = doc.defaultView
+            ?? (typeof window !== "undefined" ? window : null);
+        const computed = view?.getComputedStyle?.(element);
+        if (computed) {
+            const display = (computed.display || "").toLowerCase();
+            const visibility = (computed.visibility || "").toLowerCase();
+            if (display === "none" || visibility === "hidden" || visibility === "collapse") {
+                return true;
+            }
+        }
+    } catch {
+    }
+    return false;
+}
+
+function buildBlockCandidates(doc: Document): BlockCandidate[] {
+    const root = doc?.body ?? doc?.documentElement;
+    if (!root) return [];
+    const buckets = new Map<Element, Text[]>();
+    const order: Element[] = [];
+
+    const visit = (node: Node, currentBlock: Element | null, isRoot: boolean): void => {
+        if (isTextNode(node)) {
+            if (!currentBlock || !isSelectableTextNode(node)) return;
+            let list = buckets.get(currentBlock);
+            if (!list) {
+                list = [];
+                buckets.set(currentBlock, list);
+                order.push(currentBlock);
+            }
+            list.push(node);
+            return;
+        }
+        if (isElementNode(node)) {
+            if (!isRoot && isHiddenOrNonContentElement(node, doc)) return;
+            if (isRoot && NON_CONTENT_TAGS.has(tagNameOf(node))) return;
+            let block = currentBlock;
+            if (isRoot || BLOCK_TAGS.has(tagNameOf(node)) || block === null) {
+                block = node;
+            }
+            for (let child = node.firstChild; child; child = child.nextSibling) {
+                visit(child, block, false);
+            }
+            return;
+        }
+        if (node.nodeType === 9 || node.nodeType === 11) {
+            for (let child = node.firstChild; child; child = child.nextSibling) {
+                visit(child, currentBlock, false);
+            }
+        }
+    };
+
+    visit(root, isElementNode(root) ? root : null, true);
+    const blocks: BlockCandidate[] = [];
+    for (const block of order) {
+        const texts = buckets.get(block);
+        if (texts && texts.length > 0) blocks.push({ block, texts });
+    }
+    const cache: DocumentCandidateCache = {
+        root,
+        rootChildCount: root.childNodes ? root.childNodes.length : 0,
+        blocks,
+        blockChildCounts: blocks.map((entry) => entry.block.childNodes ? entry.block.childNodes.length : 0),
+        blockRects: new Map(),
+    };
+    documentCandidateCache.set(doc, cache);
+    return blocks;
+}
+
+function getBlockCandidates(doc: Document): BlockCandidate[] {
+    const root = doc?.body ?? doc?.documentElement;
+    if (!root) return [];
+    const cached = documentCandidateCache.get(doc);
+    if (
+        cached
+        && cached.root === root
+        && cached.rootChildCount === (root.childNodes ? root.childNodes.length : 0)
+        && cached.blocks.length === cached.blockChildCounts.length
+        && cached.blocks.every((entry, index) =>
+            entry.block.isConnected !== false
+            && (entry.block.childNodes ? entry.block.childNodes.length : 0) === cached.blockChildCounts[index]
+        )
+    ) {
+        return cached.blocks;
+    }
+    return buildBlockCandidates(doc);
+}
+
+function getElementRect(element: Element | null): SimpleRect | null {
+    if (!element) return null;
+    try {
+        return normalizeRect(
+            typeof element.getBoundingClientRect === "function"
+                ? element.getBoundingClientRect()
+                : null,
+        );
+    } catch {
+        return null;
     }
 }
 
-function collectSelectableTextNodes(doc: Document): Text[] {
-    const root = doc?.body ?? doc?.documentElement;
-    const out: Text[] = [];
-    if (root) collectTextNodes(root, out);
-    return out;
+function getCachedBlockRect(doc: Document, element: Element): SimpleRect | null {
+    const cache = documentCandidateCache.get(doc);
+    if (!cache) return getElementRect(element);
+    if (cache.blockRects.has(element)) return cache.blockRects.get(element) ?? null;
+    const rect = getElementRect(element);
+    cache.blockRects.set(element, rect);
+    return rect;
 }
 
 function getTextRects(doc: Document, node: Text): SimpleRect[] {
@@ -120,17 +305,10 @@ function getTextRects(doc: Document, node: Text): SimpleRect[] {
     let depth = 0;
     while (parent && depth < 4) {
         if (isElementNode(parent)) {
-            try {
-                const rect = normalizeRect(
-                    typeof parent.getBoundingClientRect === "function"
-                        ? parent.getBoundingClientRect()
-                        : null,
-                );
-                if (rect) {
-                    rects.push(rect);
-                    break;
-                }
-            } catch {
+            const rect = getCachedBlockRect(doc, parent);
+            if (rect) {
+                rects.push(rect);
+                break;
             }
             depth += 1;
         }
@@ -145,21 +323,43 @@ function rectDistanceSquared(rect: SimpleRect, x: number, y: number): number {
     return dx * dx + dy * dy;
 }
 
+function clampValue(value: number, min: number, max: number): number {
+    if (value < min) return min;
+    if (value > max) return max;
+    return value;
+}
+
 function clampOffset(offset: number, length: number): number {
     if (!Number.isFinite(offset)) return 0;
     return Math.max(0, Math.min(length, Math.round(offset)));
 }
 
-function hintCaretFromElement(
-    element: Element,
-    offset: number,
-): ReflowCaret | null {
-    const tag = (element.tagName || element.nodeName || "").toUpperCase();
+function rectsNearlyEqual(a: SimpleRect, b: SimpleRect): boolean {
+    return Math.abs(a.left - b.left) <= RECT_EPSILON
+        && Math.abs(a.top - b.top) <= RECT_EPSILON
+        && Math.abs(a.right - b.right) <= RECT_EPSILON
+        && Math.abs(a.bottom - b.bottom) <= RECT_EPSILON;
+}
+
+function hintCaretFromElement(element: Element, offset: number): ReflowCaret | null {
+    const tag = tagNameOf(element);
     if (tag === "BODY" || tag === "HTML" || tag === "HEAD" || NON_CONTENT_TAGS.has(tag)) {
         return null;
     }
     const texts: Text[] = [];
-    collectTextNodes(element, texts);
+    const visit = (node: Node): void => {
+        if (isTextNode(node)) {
+            if (isSelectableTextNode(node)) texts.push(node);
+            return;
+        }
+        if (isElementNode(node)) {
+            if (NON_CONTENT_TAGS.has(tagNameOf(node))) return;
+        } else if (node.nodeType !== 9 && node.nodeType !== 11) {
+            return;
+        }
+        for (let child = node.firstChild; child; child = child.nextSibling) visit(child);
+    };
+    visit(element);
     if (texts.length === 0) return null;
     const childCount = element.childNodes ? element.childNodes.length : 0;
     if (offset <= 0) {
@@ -172,13 +372,33 @@ function hintCaretFromElement(
     if (childCount > 0 && offset > 0 && offset < childCount) {
         const after = element.childNodes[offset];
         const afterTexts: Text[] = [];
-        if (after) collectTextNodes(after, afterTexts);
+        if (after) {
+            const collect = (node: Node): void => {
+                if (isTextNode(node)) {
+                    if (isSelectableTextNode(node)) afterTexts.push(node);
+                    return;
+                }
+                if (isElementNode(node) && NON_CONTENT_TAGS.has(tagNameOf(node))) return;
+                for (let child = node.firstChild; child; child = child.nextSibling) collect(child);
+            };
+            collect(after);
+        }
         if (afterTexts.length > 0) {
             return { node: afterTexts[0], offset: 0 };
         }
         const before = element.childNodes[offset - 1];
         const beforeTexts: Text[] = [];
-        if (before) collectTextNodes(before, beforeTexts);
+        if (before) {
+            const collect = (node: Node): void => {
+                if (isTextNode(node)) {
+                    if (isSelectableTextNode(node)) beforeTexts.push(node);
+                    return;
+                }
+                if (isElementNode(node) && NON_CONTENT_TAGS.has(tagNameOf(node))) return;
+                for (let child = node.firstChild; child; child = child.nextSibling) collect(child);
+            };
+            collect(before);
+        }
         if (beforeTexts.length > 0) {
             const last = beforeTexts[beforeTexts.length - 1];
             return { node: last, offset: last.data.length };
@@ -187,79 +407,7 @@ function hintCaretFromElement(
     return null;
 }
 
-function hasTextGeometryOutsidePoint(
-    doc: Document,
-    element: Element,
-    x: number,
-    y: number,
-): boolean {
-    const texts: Text[] = [];
-    collectTextNodes(element, texts);
-    let hasGeometry = false;
-    for (const node of texts) {
-        for (const rect of getTextRects(doc, node)) {
-            hasGeometry = true;
-            if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
-                return false;
-            }
-        }
-    }
-    return hasGeometry;
-}
-
-function findNearestTextBoundary(doc: Document, x: number, y: number): ReflowCaret | null {
-    const texts = collectSelectableTextNodes(doc);
-    if (texts.length === 0) return null;
-
-    let best: {
-        node: Text;
-        rect: SimpleRect;
-        startOffset: number;
-        endOffset: number;
-        distance: number;
-    } | null = null;
-
-    for (const node of texts) {
-        const rects = getTextRects(doc, node);
-        if (rects.length === 0) continue;
-        const total = node.data.length;
-        for (let index = 0; index < rects.length; index += 1) {
-            const rect = rects[index];
-            const distance = rectDistanceSquared(rect, x, y);
-            if (!best || distance < best.distance) {
-                best = {
-                    node,
-                    rect,
-                    startOffset: rects.length === 1 ? 0 : Math.round((total * index) / rects.length),
-                    endOffset: rects.length === 1 ? total : Math.round((total * (index + 1)) / rects.length),
-                    distance,
-                };
-            }
-        }
-    }
-
-    if (!best) {
-        const first = texts[0];
-        return { node: first, offset: 0 };
-    }
-
-    const total = best.node.data.length;
-    let offset: number;
-    if (x < best.rect.left || y < best.rect.top) {
-        offset = best.startOffset;
-    } else if (x > best.rect.right || y > best.rect.bottom) {
-        offset = best.endOffset;
-    } else if (best.rect.width > 0 && best.endOffset > best.startOffset) {
-        const ratio = Math.max(0, Math.min(1, (x - best.rect.left) / best.rect.width));
-        offset = best.startOffset + (best.endOffset - best.startOffset) * ratio;
-    } else {
-        offset = best.startOffset;
-    }
-    return { node: best.node, offset: clampOffset(offset, total) };
-}
-
-export function resolveCaretFromPoint(doc: Document, x: number, y: number): ReflowCaret | null {
-    if (!doc || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+function queryCaretApis(doc: Document, x: number, y: number): CaretQueryResult {
     let hintContainer: Node | null = null;
     let hintOffset: number | null = null;
 
@@ -270,7 +418,7 @@ export function resolveCaretFromPoint(doc: Document, x: number, y: number): Refl
                 const node = range.startContainer as Node | null;
                 if (isTextNode(node)) {
                     const caret = caretFromRange(range);
-                    if (caret) return caret;
+                    if (caret) return { caret, hintContainer: null, hintOffset: null };
                 } else if (node) {
                     hintContainer = node;
                     hintOffset = typeof range.startOffset === "number" ? range.startOffset : null;
@@ -289,7 +437,7 @@ export function resolveCaretFromPoint(doc: Document, x: number, y: number): Refl
                     if (isTextNode(node)) {
                         const offset = position.offset ?? 0;
                         if (typeof offset === "number" && Number.isFinite(offset)) {
-                            return { node, offset };
+                            return { caret: { node, offset }, hintContainer: null, hintOffset: null };
                         }
                     } else if (node) {
                         hintContainer = node;
@@ -303,15 +451,399 @@ export function resolveCaretFromPoint(doc: Document, x: number, y: number): Refl
         }
     }
 
-    if (hintContainer && hintOffset !== null && isElementNode(hintContainer)) {
-        const outsideTextGeometry = hasTextGeometryOutsidePoint(doc, hintContainer, x, y);
-        if (!outsideTextGeometry) {
-            const hinted = hintCaretFromElement(hintContainer, hintOffset);
-            if (hinted) return hinted;
+    return { caret: null, hintContainer, hintOffset };
+}
+
+function getElementFromPoint(doc: Document, x: number, y: number): Element | null {
+    try {
+        if (typeof (doc as any).elementFromPoint !== "function") return null;
+        const element = (doc as any).elementFromPoint(x, y);
+        return isElementNode(element) ? element : null;
+    } catch {
+        return null;
+    }
+}
+
+function collectVisibleTextNodes(
+    doc: Document,
+    root: Node,
+    limit: number,
+): Text[] {
+    const texts: Text[] = [];
+    const visit = (node: Node): void => {
+        if (texts.length >= limit) return;
+        if (isTextNode(node)) {
+            if (isSelectableTextNode(node)) texts.push(node);
+            return;
+        }
+        if (isElementNode(node)) {
+            if (isHiddenOrNonContentElement(node, doc)) return;
+        } else if (node.nodeType !== 9 && node.nodeType !== 11) {
+            return;
+        }
+        for (let child = node.firstChild; child && texts.length < limit; child = child.nextSibling) {
+            visit(child);
+        }
+    };
+    visit(root);
+    return texts;
+}
+
+function selectCandidateTextNodes(doc: Document, x: number, y: number): Text[] {
+    const blocks = getBlockCandidates(doc);
+    if (blocks.length === 0) return [];
+    const blockIndex = new Map<Element, number>();
+    for (let index = 0; index < blocks.length; index += 1) {
+        blockIndex.set(blocks[index].block, index);
+    }
+
+    let selected: BlockCandidate[] = [];
+    const elementAtPoint = getElementFromPoint(doc, x, y);
+    if (elementAtPoint) {
+        const tag = tagNameOf(elementAtPoint);
+        if (tag !== "BODY" && tag !== "HTML") {
+            const directTexts = collectVisibleTextNodes(doc, elementAtPoint, MAX_CANDIDATE_TEXT_NODES);
+            if (directTexts.length > 0) return directTexts;
+        }
+        let node: Node | null = elementAtPoint;
+        while (node) {
+            if (isElementNode(node)) {
+                const index = blockIndex.get(node);
+                if (index !== undefined) {
+                    for (
+                        let candidateIndex = Math.max(0, index - 1);
+                        candidateIndex <= Math.min(blocks.length - 1, index + 1);
+                        candidateIndex += 1
+                    ) {
+                        selected.push(blocks[candidateIndex]);
+                    }
+                    break;
+                }
+            }
+            node = node.parentNode;
         }
     }
 
-    return findNearestTextBoundary(doc, x, y);
+    if (selected.length === 0) {
+        const measured: Array<{ block: BlockCandidate; distance: number }> = [];
+        for (const block of blocks) {
+            const rect = getCachedBlockRect(doc, block.block);
+            if (rect) measured.push({ block, distance: rectDistanceSquared(rect, x, y) });
+        }
+        if (measured.length > 0) {
+            measured.sort((a, b) => a.distance - b.distance);
+            selected = measured.slice(0, MAX_CANDIDATE_BLOCKS).map((entry) => entry.block);
+        } else {
+            selected = blocks.slice(0, MAX_FALLBACK_BLOCKS);
+        }
+    }
+
+    const texts: Text[] = [];
+    for (const block of selected) {
+        for (const text of block.texts) {
+            texts.push(text);
+            if (texts.length >= MAX_CANDIDATE_TEXT_NODES) return texts;
+        }
+    }
+    return texts;
+}
+
+function findNearestTextCandidate(doc: Document, x: number, y: number): TextCandidate | null {
+    const texts = selectCandidateTextNodes(doc, x, y);
+    if (texts.length === 0) return null;
+
+    let best: {
+        node: Text;
+        rect: SimpleRect;
+        lineRects: SimpleRect[];
+        lineIndex: number;
+        distance: number;
+    } | null = null;
+
+    for (const node of texts) {
+        const rects = getTextRects(doc, node);
+        for (let index = 0; index < rects.length; index += 1) {
+            const rect = rects[index];
+            const distance = rectDistanceSquared(rect, x, y);
+            if (!best || distance < best.distance) {
+                best = {
+                    node,
+                    rect,
+                    lineRects: rects,
+                    lineIndex: index,
+                    distance,
+                };
+            }
+        }
+    }
+
+    if (best) {
+        return {
+            node: best.node,
+            rect: best.rect,
+            lineRects: best.lineRects,
+            lineIndex: best.lineIndex,
+        };
+    }
+    return {
+        node: texts[0],
+        rect: null,
+        lineRects: [],
+        lineIndex: 0,
+    };
+}
+
+function getRangeRectsForOffsets(
+    doc: Document,
+    node: Text,
+    start: number,
+    end: number,
+): SimpleRect[] {
+    const from = Math.max(0, Math.min(start, end));
+    const to = Math.min(node.data.length, Math.max(start, end));
+    if (to <= from) return [];
+    const rects: SimpleRect[] = [];
+    try {
+        const range = doc.createRange();
+        range.setStart(node, from);
+        range.setEnd(node, to);
+        if (typeof range.getClientRects === "function") {
+            const raw = range.getClientRects();
+            if (raw) {
+                for (let index = 0; index < raw.length; index += 1) {
+                    const rect = normalizeRect(raw[index]);
+                    if (rect) rects.push(rect);
+                }
+            }
+        }
+        if (rects.length === 0 && typeof range.getBoundingClientRect === "function") {
+            const rect = normalizeRect(range.getBoundingClientRect());
+            if (rect) rects.push(rect);
+        }
+    } catch {
+    }
+    return rects;
+}
+
+function lowerBound(
+    low: number,
+    high: number,
+    predicate: (index: number) => boolean,
+): number {
+    let lo = low;
+    let hi = high;
+    while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (predicate(mid)) hi = mid;
+        else lo = mid + 1;
+    }
+    return lo;
+}
+
+function tryCharacterOffsetSearch(
+    doc: Document,
+    node: Text,
+    targetRect: SimpleRect,
+    pointX: number,
+): number | null {
+    const total = node.data.length;
+    if (total <= 0) return 0;
+    const rectCache = new Map<number, SimpleRect | null>();
+    const rectAt = (index: number): SimpleRect | null => {
+        if (index < 0 || index >= total) return null;
+        if (rectCache.has(index)) return rectCache.get(index) ?? null;
+        const rects = getRangeRectsForOffsets(doc, node, index, index + 1);
+        let picked: SimpleRect | null = null;
+        if (rects.length > 0) {
+            const targetCenterY = targetRect.top + targetRect.height / 2;
+            picked = rects.reduce((best, rect) => {
+                const bestDistance = Math.abs(best.top + best.height / 2 - targetCenterY);
+                const rectDistance = Math.abs(rect.top + rect.height / 2 - targetCenterY);
+                return rectDistance < bestDistance ? rect : best;
+            });
+        }
+        rectCache.set(index, picked);
+        return picked;
+    };
+
+    const firstRect = rectAt(0);
+    const lastRect = rectAt(total - 1);
+    if (!firstRect || !lastRect) return null;
+    if (total > 1 && rectsNearlyEqual(firstRect, lastRect)) return null;
+
+    const rectCenterY = (rect: SimpleRect): number => rect.top + rect.height / 2;
+    const lineStart = lowerBound(0, total, (index) => {
+        const rect = rectAt(index);
+        return Boolean(rect && rectCenterY(rect) >= targetRect.top - RECT_EPSILON);
+    });
+    const lineEnd = lowerBound(lineStart, total, (index) => {
+        const rect = rectAt(index);
+        return Boolean(rect && rectCenterY(rect) >= targetRect.bottom - RECT_EPSILON);
+    });
+    if (lineEnd <= lineStart) return null;
+
+    const clampedX = clampValue(pointX, targetRect.left, targetRect.right);
+    const insertion = lowerBound(lineStart, lineEnd, (index) => {
+        const rect = rectAt(index);
+        if (!rect) return false;
+        const center = rect.left + rect.width / 2;
+        return center >= clampedX;
+    });
+    return clampOffset(insertion, total);
+}
+
+function tryPrefixOffsetSearch(
+    doc: Document,
+    node: Text,
+    targetRect: SimpleRect,
+    pointX: number,
+): number | null {
+    const total = node.data.length;
+    if (total <= 0) return 0;
+    const prefixCache = new Map<number, SimpleRect[]>();
+    const prefixRects = (count: number): SimpleRect[] => {
+        if (count <= 0) return [];
+        const cached = prefixCache.get(count);
+        if (cached) return cached;
+        const rects = getRangeRectsForOffsets(doc, node, 0, Math.min(count, total));
+        prefixCache.set(count, rects);
+        return rects;
+    };
+    const reachesLineAtOrBelow = (count: number, thresholdY: number): boolean => {
+        const rects = prefixRects(count);
+        for (const rect of rects) {
+            if (rect.top + rect.height / 2 >= thresholdY) return true;
+        }
+        return false;
+    };
+
+    const lineStartCount = lowerBound(1, total + 1, (count) =>
+        reachesLineAtOrBelow(count, targetRect.top - RECT_EPSILON)
+    );
+    if (lineStartCount > total) return null;
+    const lineStart = Math.max(0, lineStartCount - 1);
+
+    const nextLineCount = lowerBound(Math.max(1, lineStartCount), total + 1, (count) =>
+        reachesLineAtOrBelow(count, targetRect.bottom - RECT_EPSILON)
+    );
+    const lineEnd = nextLineCount <= total ? Math.max(lineStart, nextLineCount - 1) : total;
+    if (lineEnd < lineStart) return null;
+
+    const clampedX = clampValue(pointX, targetRect.left, targetRect.right);
+    if (lineEnd > lineStart + 1) {
+        const lastRectForCount = (count: number): SimpleRect | null => {
+            const rects = prefixRects(count);
+            if (rects.length === 0) return null;
+            return rects[rects.length - 1];
+        };
+        const firstLineRect = lastRectForCount(lineStart + 1);
+        const lastLineRect = lastRectForCount(lineEnd);
+        if (
+            firstLineRect
+            && lastLineRect
+            && Math.abs(firstLineRect.right - lastLineRect.right) > RECT_EPSILON
+        ) {
+            const offsetForX = (offset: number): number | null => {
+                if (offset <= lineStart) return targetRect.left;
+                if (offset >= lineEnd) return lastLineRect.right;
+                const rect = lastRectForCount(offset);
+                return rect ? rect.right : null;
+            };
+            const firstAtOrAfter = lowerBound(lineStart, lineEnd + 1, (offset) => {
+                const x = offsetForX(offset);
+                return x !== null && x >= clampedX;
+            });
+            const candidates: number[] = [];
+            if (firstAtOrAfter <= lineEnd) candidates.push(firstAtOrAfter);
+            if (firstAtOrAfter - 1 >= lineStart) candidates.push(firstAtOrAfter - 1);
+            let bestOffset: number | null = null;
+            let bestDistance = Number.POSITIVE_INFINITY;
+            for (const candidate of candidates) {
+                const x = offsetForX(candidate);
+                if (x === null) continue;
+                const distance = Math.abs(x - clampedX);
+                if (distance < bestDistance) {
+                    bestDistance = distance;
+                    bestOffset = candidate;
+                }
+            }
+            if (bestOffset !== null) return clampOffset(bestOffset, total);
+        }
+    }
+
+    const ratio = targetRect.width > 0
+        ? clampValue((clampedX - targetRect.left) / targetRect.width, 0, 1)
+        : 0;
+    return clampOffset(lineStart + Math.round((lineEnd - lineStart) * ratio), total);
+}
+
+function resolveOffsetWithinTextNode(
+    doc: Document,
+    candidate: TextCandidate,
+    targetRect: SimpleRect,
+    clampedX: number,
+    originalX: number,
+    originalY: number,
+): number {
+    const total = candidate.node.data.length;
+    if (total <= 0) return 0;
+
+    const charOffset = tryCharacterOffsetSearch(doc, candidate.node, targetRect, clampedX);
+    if (charOffset !== null) return clampOffset(charOffset, total);
+
+    const prefixOffset = tryPrefixOffsetSearch(doc, candidate.node, targetRect, clampedX);
+    if (prefixOffset !== null) return clampOffset(prefixOffset, total);
+
+    if (candidate.lineRects.length > 1) {
+        const lineCount = candidate.lineRects.length;
+        const start = Math.round((total * candidate.lineIndex) / lineCount);
+        const end = Math.round((total * (candidate.lineIndex + 1)) / lineCount);
+        if (originalX < targetRect.left || originalY < targetRect.top) return clampOffset(start, total);
+        if (originalX > targetRect.right || originalY > targetRect.bottom) return clampOffset(end, total);
+        const ratio = targetRect.width > 0
+            ? clampValue((clampedX - targetRect.left) / targetRect.width, 0, 1)
+            : 0;
+        return clampOffset(start + (end - start) * ratio, total);
+    }
+    if (originalX < targetRect.left || originalY < targetRect.top) return 0;
+    if (originalX > targetRect.right || originalY > targetRect.bottom) return total;
+    const ratio = targetRect.width > 0
+        ? clampValue((clampedX - targetRect.left) / targetRect.width, 0, 1)
+        : 0;
+    return clampOffset(total * ratio, total);
+}
+
+export function resolveCaretFromPoint(doc: Document, x: number, y: number): ReflowCaret | null {
+    if (!doc || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+    const initial = queryCaretApis(doc, x, y);
+    if (initial.caret) return initial.caret;
+
+    const candidate = findNearestTextCandidate(doc, x, y);
+    if (!candidate) return null;
+
+    if (!candidate.rect) {
+        if (initial.hintContainer && initial.hintOffset !== null && isElementNode(initial.hintContainer)) {
+            const hinted = hintCaretFromElement(initial.hintContainer, initial.hintOffset);
+            if (hinted) return hinted;
+        }
+        return { node: candidate.node, offset: 0 };
+    }
+
+    const targetRect = candidate.rect;
+    const clampedX = clampValue(x, targetRect.left, targetRect.right);
+    const clampedY = clampValue(y, targetRect.top, targetRect.bottom);
+    const requery = queryCaretApis(doc, clampedX, clampedY);
+    if (requery.caret) return requery.caret;
+
+    const offset = resolveOffsetWithinTextNode(
+        doc,
+        candidate,
+        targetRect,
+        clampedX,
+        x,
+        y,
+    );
+    return { node: candidate.node, offset };
 }
 
 export function setSelectionFromCaret(

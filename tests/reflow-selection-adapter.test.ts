@@ -160,6 +160,157 @@ describe("reflow selection adapter", () => {
         expect(resolveCaretFromPoint(doc, 300, 10)).toEqual({ node: first.text, offset: 5 });
     });
 
+    it("maps unequal wrapped line rects to accurate character boundaries", () => {
+        const doc = document.implementation.createHTMLDocument("wrapped");
+        const p = doc.createElement("p");
+        p.textContent = "abcdefghij";
+        doc.body.append(p);
+        const text = p.firstChild as Text;
+        vi.spyOn(p, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 0, 80, 40));
+        const createMockRange = () => {
+            let startNode: Node | null = null;
+            let endNode: Node | null = null;
+            let startOffset = 0;
+            let endOffset = 0;
+            const rectsFor = () => {
+                if (startNode !== text || endNode !== text) return [] as DOMRect[];
+                const from = Math.min(startOffset, endOffset);
+                const to = Math.max(startOffset, endOffset);
+                const rects: DOMRect[] = [];
+                if (from < 8 && to > 0) {
+                    const start = Math.max(0, from);
+                    const end = Math.min(8, to);
+                    rects.push(new DOMRect(10 + start * 10, 0, (end - start) * 10, 20));
+                }
+                if (to > 8 && from < 10) {
+                    const start = Math.max(8, from);
+                    const end = Math.min(10, to);
+                    rects.push(new DOMRect(10 + (start - 8) * 10, 20, (end - start) * 10, 20));
+                }
+                return rects;
+            };
+            return {
+                get startContainer() {
+                    return startNode;
+                },
+                get startOffset() {
+                    return startOffset;
+                },
+                get endContainer() {
+                    return endNode;
+                },
+                get endOffset() {
+                    return endOffset;
+                },
+                setStart(node: Node, offset: number) {
+                    startNode = node;
+                    startOffset = offset;
+                },
+                setEnd(node: Node, offset: number) {
+                    endNode = node;
+                    endOffset = offset;
+                },
+                getClientRects() {
+                    return rectsFor();
+                },
+                getBoundingClientRect() {
+                    const rects = rectsFor();
+                    if (rects.length === 0) return new DOMRect(0, 0, 0, 0);
+                    const left = Math.min(...rects.map((rect) => rect.left));
+                    const top = Math.min(...rects.map((rect) => rect.top));
+                    const right = Math.max(...rects.map((rect) => rect.right));
+                    const bottom = Math.max(...rects.map((rect) => rect.bottom));
+                    return new DOMRect(left, top, right - left, bottom - top);
+                },
+            } as unknown as Range;
+        };
+        (doc as any).createRange = vi.fn(createMockRange);
+        (doc as any).caretRangeFromPoint = vi.fn(() => null);
+
+        expect(resolveCaretFromPoint(doc, 18, 30)).toEqual({ node: text, offset: 9 });
+        expect(resolveCaretFromPoint(doc, 10, 30)).toEqual({ node: text, offset: 8 });
+        expect(resolveCaretFromPoint(doc, 29, 30)).toEqual({ node: text, offset: 10 });
+        expect(resolveCaretFromPoint(doc, 30, 10)).toEqual({ node: text, offset: 2 });
+    });
+
+    it("re-queries caret APIs at the clamped point inside the selected line rect", () => {
+        const doc = document.implementation.createHTMLDocument("requery");
+        const { p, text } = appendParagraph(doc, "hello");
+        vi.spyOn(p, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 10, 100, 20));
+        const elementRange = doc.createRange();
+        elementRange.setStart(p, 0);
+        const textRange = doc.createRange();
+        textRange.setStart(text, 4);
+        const caretRange = vi.fn((x: number, y: number) => {
+            if (x === 200 && y === 30) return textRange;
+            return elementRange;
+        });
+        (doc as any).caretRangeFromPoint = caretRange;
+
+        expect(resolveCaretFromPoint(doc, 300, 50)).toEqual({ node: text, offset: 4 });
+        expect(caretRange).toHaveBeenCalledWith(300, 50);
+        expect(caretRange).toHaveBeenCalledWith(200, 30);
+    });
+
+    it("skips hidden, aria-hidden, and non-content text when choosing candidates", () => {
+        const doc = document.implementation.createHTMLDocument("hidden-content");
+        const visible = appendParagraph(doc, "visible");
+        vi.spyOn(visible.p, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 0, 60, 20));
+        const displayNone = appendParagraph(doc, "display-none");
+        displayNone.p.style.display = "none";
+        vi.spyOn(displayNone.p, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 10, 10));
+        const ariaHidden = appendParagraph(doc, "aria-hidden");
+        ariaHidden.p.setAttribute("aria-hidden", "true");
+        vi.spyOn(ariaHidden.p, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 10, 10));
+        const hiddenAttr = appendParagraph(doc, "hidden-attribute");
+        hiddenAttr.p.hidden = true;
+        vi.spyOn(hiddenAttr.p, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 10, 10));
+        const script = doc.createElement("script");
+        script.textContent = "const ignored = 'script text';";
+        const style = doc.createElement("style");
+        style.textContent = ".ignored { color: red; }";
+        doc.body.append(script, style);
+        (doc as any).caretRangeFromPoint = vi.fn(() => null);
+
+        expect(resolveCaretFromPoint(doc, 0, 5)).toEqual({ node: visible.text, offset: 0 });
+
+        const hiddenOnly = document.implementation.createHTMLDocument("hidden-only");
+        const hiddenParagraph = appendParagraph(hiddenOnly, "just hidden");
+        hiddenParagraph.p.style.display = "none";
+        vi.spyOn(hiddenParagraph.p, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 10, 10));
+        (hiddenOnly as any).caretRangeFromPoint = vi.fn(() => null);
+        expect(resolveCaretFromPoint(hiddenOnly, 5, 5)).toBeNull();
+    });
+
+    it("caches block geometry across repeated moves over the same document", () => {
+        const doc = document.implementation.createHTMLDocument("many-blocks");
+        const spies: Array<ReturnType<typeof vi.spyOn>> = [];
+        for (let index = 0; index < 30; index += 1) {
+            const paragraph = appendParagraph(doc, `block ${index}`);
+            spies.push(
+                vi.spyOn(paragraph.p, "getBoundingClientRect").mockReturnValue(
+                    new DOMRect(0, index * 25, 100, 20),
+                ),
+            );
+        }
+        (doc as any).caretRangeFromPoint = vi.fn(() => null);
+        expect(resolveCaretFromPoint(doc, -10, 730)).toEqual({
+            node: (doc.body.children[29]!.firstChild) as Text,
+            offset: 0,
+        });
+        const rectCallsAfterFirstPass = spies.reduce(
+            (total, spy) => total + spy.mock.calls.length,
+            0,
+        );
+        expect(rectCallsAfterFirstPass).toBeGreaterThan(0);
+        resolveCaretFromPoint(doc, -10, 730);
+        const rectCallsAfterSecondPass = spies.reduce(
+            (total, spy) => total + spy.mock.calls.length,
+            0,
+        );
+        expect(rectCallsAfterSecondPass).toBe(rectCallsAfterFirstPass);
+    });
+
     it("returns null when the document has no selectable content and guards invalid input", () => {
         const empty = document.implementation.createHTMLDocument("empty");
         expect(resolveCaretFromPoint(empty, 10, 10)).toBeNull();
