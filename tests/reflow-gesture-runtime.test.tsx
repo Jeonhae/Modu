@@ -2170,4 +2170,56 @@ describe("reflow content layer hooks", () => {
             destroyPaginator(paginator);
         }
     });
+
+    it("exposes the loaded layer and reuses its snapshot until the layer changes", async () => {
+        const paginator = createOpenPaginator([
+            { load: async () => "about:blank" },
+            { load: async () => "about:blank" },
+        ]);
+        try {
+            const first = await loadSection(paginator, 0);
+            const firstLayer = paginator.getContentLayer();
+            expect(firstLayer).not.toBeNull();
+            expect(firstLayer).toMatchObject({
+                mount: first.frame.parentElement,
+                frame: first.frame,
+                doc: first.doc,
+                index: 0,
+            });
+            expect(firstLayer.overlayer).toBe(paginator.getContents()[0]?.overlayer ?? null);
+            expect(firstLayer.overlayer).toBeNull();
+            expect(paginator.getContentLayer()).toBe(firstLayer);
+            expect(paginator.getContentLayer()).toBe(firstLayer);
+
+            const overlayer = {
+                element: document.createElement("div"),
+                redraw: vi.fn(),
+            };
+            const attachOverlayer = (event: Event) => {
+                (event as CustomEvent).detail.attach(overlayer);
+            };
+            paginator.addEventListener("create-overlayer", attachOverlayer);
+            const second = await loadSection(paginator, 1, { previousFrame: first.frame });
+            paginator.removeEventListener("create-overlayer", attachOverlayer);
+
+            const secondLayer = paginator.getContentLayer();
+            expect(secondLayer).not.toBeNull();
+            expect(secondLayer).not.toBe(firstLayer);
+            expect(secondLayer).toMatchObject({
+                mount: second.frame.parentElement,
+                frame: second.frame,
+                doc: second.doc,
+                overlayer,
+                index: 1,
+            });
+            expect(secondLayer.overlayer).toBe(paginator.getContents()[0]?.overlayer ?? null);
+            expect(paginator.getContentLayer()).toBe(secondLayer);
+            expect(paginator.getContentLayer()).toBe(secondLayer);
+
+            paginator.destroy();
+            expect(paginator.getContentLayer()).toBeNull();
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
 });

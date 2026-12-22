@@ -542,7 +542,7 @@
          'max-inline-size', 'max-block-size', 'max-column-count',
      ]
      #root = this.attachShadow({ mode: 'closed' })
-@@ -431,6 +536,10 @@
+@@ -431,24 +536,141 @@
      #top
      #background
      #container
@@ -553,7 +553,13 @@
      #header
      #footer
      #view
-@@ -438,17 +547,124 @@
++    #contentLayer = null
++    #contentLayerView = null
++    #contentLayerIndex = -1
++    #contentLayerOverlayer = null
++    #contentLayerDoc = null
++    #contentLayerFrame = null
+     #vertical = false
      #rtl = false
      #margin = 0
      #index = -1
@@ -682,7 +688,7 @@
      constructor() {
          super()
          this.#root.innerHTML = `<style>
-@@ -499,19 +715,80 @@
+@@ -499,19 +721,80 @@
                  }
              }
          }
@@ -765,7 +771,7 @@
          }
          #header {
              grid-column: 3 / 4;
-@@ -544,7 +821,7 @@
+@@ -544,7 +827,7 @@
          <div id="top">
              <div id="background" part="filter"></div>
              <div id="header"></div>
@@ -774,7 +780,7 @@
              <div id="footer"></div>
          </div>
          `
-@@ -552,72 +829,29 @@
+@@ -552,72 +835,29 @@
          this.#top = this.#root.getElementById('top')
          this.#background = this.#root.getElementById('background')
          this.#container = this.#root.getElementById('container')
@@ -864,7 +870,7 @@
 
          this.#mediaQueryListener = () => {
              if (!this.#view) return
-@@ -628,51 +862,68 @@
+@@ -628,51 +868,68 @@
      attributeChangedCallback(name, _, value) {
          switch (name) {
              case 'flow':
@@ -953,7 +959,7 @@
          return this.#view
      }
      #beforeRender({ vertical, rtl, background }) {
-@@ -680,42 +931,28 @@
+@@ -680,42 +937,28 @@
          this.#rtl = rtl
          this.#top.classList.toggle('vertical', vertical)
 
@@ -1009,7 +1015,7 @@
              this.setAttribute('dir', vertical ? 'rtl' : 'ltr')
              this.#top.style.padding = '0'
              const columnWidth = maxInlineSize
-@@ -725,15 +962,15 @@
+@@ -725,15 +968,15 @@
              this.#header.replaceChildren()
              this.#footer.replaceChildren()
 
@@ -1029,7 +1035,7 @@
              : divisor
          const marginalStyle = {
              gridTemplateColumns: `repeat(${marginalDivisor}, 1fr)`,
-@@ -749,15 +986,46 @@
+@@ -749,15 +992,46 @@
          this.#header.replaceChildren(...heads)
          this.#footer.replaceChildren(...feet)
 
@@ -1080,7 +1086,7 @@
      }
      get scrolled() {
          return this.getAttribute('flow') === 'scrolled'
-@@ -773,33 +1041,763 @@
+@@ -773,33 +1047,763 @@
              : scrolled ? 'height' : 'width'
      }
      get size() {
@@ -1855,7 +1861,7 @@
      }
      snap(vx, vy) {
          const velocity = this.#vertical ? vy : vx
-@@ -814,55 +1812,632 @@
+@@ -814,55 +1818,632 @@
 
          this.#scrollToPage(page, 'snap').then(() => {
              const dir = page <= 0 ? -1 : page >= pages - 1 ? 1 : null
@@ -2518,7 +2524,7 @@
      #getRectMapper() {
          if (this.scrolled) {
              const size = this.viewSize
-@@ -880,97 +2455,197 @@
+@@ -880,97 +2461,197 @@
                  ? ({ top, bottom }) => ({ left: top, right: bottom })
                  : f => f
      }
@@ -2762,7 +2768,7 @@
          const hasFocus = this.#view?.document?.hasFocus()
          if (src) {
              const view = this.#createView()
-@@ -979,6 +2654,18 @@
+@@ -979,6 +2660,18 @@
                      const $styleBefore = doc.createElement('style')
                      doc.head.prepend($styleBefore)
                      const $style = doc.createElement('style')
@@ -2781,7 +2787,7 @@
                      doc.head.append($style)
                      this.#styleMap.set(doc, [$styleBefore, $style])
                  }
-@@ -994,15 +2681,35 @@
+@@ -994,15 +2687,35 @@
              }))
              this.#view = view
          }
@@ -2821,7 +2827,7 @@
          else {
              const oldIndex = this.#index
              const onLoad = detail => {
-@@ -1011,18 +2718,26 @@
+@@ -1011,18 +2724,26 @@
                  this.dispatchEvent(new CustomEvent('load', { detail }))
              }
              await this.#display(Promise.resolve(this.sections[index].load())
@@ -2851,7 +2857,7 @@
      }
      #scrollPrev(distance) {
          if (!this.#view) return true
-@@ -1038,8 +2753,9 @@
+@@ -1038,8 +2759,9 @@
      #scrollNext(distance) {
          if (!this.#view) return true
          if (this.scrolled) {
@@ -2863,7 +2869,7 @@
              return true
          }
          if (this.atEnd) return
-@@ -1048,9 +2764,17 @@
+@@ -1048,9 +2770,17 @@
          return this.#scrollToPage(page, 'page', true).then(() => page >= pages - 1)
      }
      get atStart() {
@@ -2881,7 +2887,7 @@
          return this.#adjacentIndex(1) == null && this.page >= this.pages - 2
      }
      #adjacentIndex(dir) {
-@@ -1060,14 +2784,24 @@
+@@ -1060,14 +2790,24 @@
      async #turnPage(dir, distance) {
          if (this.#locked) return
          this.#locked = true
@@ -2914,20 +2920,50 @@
      }
      prev(distance) {
          return this.#turnPage(-1, distance)
-@@ -1089,6 +2823,22 @@
+@@ -1089,6 +2829,52 @@
          const index = this.sections.findLastIndex(section => section.linear !== 'no')
          return this.goTo({ index })
      }
 +    getContentLayer() {
 +        const view = this.#view
-+        if (!view) return null
-+        return {
-+            mount: view.element,
-+            frame: view.frame ?? null,
-+            doc: view.document ?? null,
-+            overlayer: view.overlayer ?? null,
-+            index: this.#index,
++        if (!view) {
++            this.#clearContentLayer()
++            return null
 +        }
++        const frame = view.frame ?? null
++        const doc = view.document ?? null
++        const overlayer = view.overlayer ?? null
++        const index = this.#index
++        if (this.#contentLayer
++            && this.#contentLayerView === view
++            && this.#contentLayerIndex === index
++            && this.#contentLayerOverlayer === overlayer
++            && this.#contentLayerDoc === doc
++            && this.#contentLayerFrame === frame) {
++            return this.#contentLayer
++        }
++        this.#contentLayerView = view
++        this.#contentLayerIndex = index
++        this.#contentLayerOverlayer = overlayer
++        this.#contentLayerDoc = doc
++        this.#contentLayerFrame = frame
++        this.#contentLayer = {
++            mount: view.element,
++            frame,
++            doc,
++            overlayer,
++            index,
++        }
++        return this.#contentLayer
++    }
++
++    #clearContentLayer() {
++        this.#contentLayer = null
++        this.#contentLayerView = null
++        this.#contentLayerIndex = -1
++        this.#contentLayerOverlayer = null
++        this.#contentLayerDoc = null
++        this.#contentLayerFrame = null
 +    }
 +
 +    getScrollHost() {
@@ -2937,7 +2973,7 @@
      getContents() {
          if (this.#view) return [{
              index: this.#index,
-@@ -1097,8 +2847,52 @@
+@@ -1097,8 +2883,52 @@
          }]
          return []
      }
@@ -2990,7 +3026,7 @@
          const $$styles = this.#styleMap.get(this.#view?.document)
          if (!$$styles) return
          const [$beforeStyle, $style] = $$styles
-@@ -1108,21 +2902,44 @@
+@@ -1108,21 +2938,45 @@
              $style.textContent = style
          } else $style.textContent = styles
 
@@ -3040,6 +3076,7 @@
 +        this.#view?.destroy?.()
          this.#view = null
 -        this.sections[this.#index]?.unload?.()
++        this.#clearContentLayer()
 +        this.sections?.[this.#index]?.unload?.()
          this.#mediaQuery.removeEventListener('change', this.#mediaQueryListener)
      }

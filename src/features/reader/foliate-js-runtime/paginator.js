@@ -543,6 +543,12 @@ export class Paginator extends HTMLElement {
     #header
     #footer
     #view
+    #contentLayer = null
+    #contentLayerView = null
+    #contentLayerIndex = -1
+    #contentLayerOverlayer = null
+    #contentLayerDoc = null
+    #contentLayerFrame = null
     #vertical = false
     #rtl = false
     #margin = 0
@@ -2825,14 +2831,44 @@ export class Paginator extends HTMLElement {
     }
     getContentLayer() {
         const view = this.#view
-        if (!view) return null
-        return {
-            mount: view.element,
-            frame: view.frame ?? null,
-            doc: view.document ?? null,
-            overlayer: view.overlayer ?? null,
-            index: this.#index,
+        if (!view) {
+            this.#clearContentLayer()
+            return null
         }
+        const frame = view.frame ?? null
+        const doc = view.document ?? null
+        const overlayer = view.overlayer ?? null
+        const index = this.#index
+        if (this.#contentLayer
+            && this.#contentLayerView === view
+            && this.#contentLayerIndex === index
+            && this.#contentLayerOverlayer === overlayer
+            && this.#contentLayerDoc === doc
+            && this.#contentLayerFrame === frame) {
+            return this.#contentLayer
+        }
+        this.#contentLayerView = view
+        this.#contentLayerIndex = index
+        this.#contentLayerOverlayer = overlayer
+        this.#contentLayerDoc = doc
+        this.#contentLayerFrame = frame
+        this.#contentLayer = {
+            mount: view.element,
+            frame,
+            doc,
+            overlayer,
+            index,
+        }
+        return this.#contentLayer
+    }
+
+    #clearContentLayer() {
+        this.#contentLayer = null
+        this.#contentLayerView = null
+        this.#contentLayerIndex = -1
+        this.#contentLayerOverlayer = null
+        this.#contentLayerDoc = null
+        this.#contentLayerFrame = null
     }
 
     getScrollHost() {
@@ -2939,6 +2975,7 @@ export class Paginator extends HTMLElement {
         }
         this.#view?.destroy?.()
         this.#view = null
+        this.#clearContentLayer()
         this.sections?.[this.#index]?.unload?.()
         this.#mediaQuery.removeEventListener('change', this.#mediaQueryListener)
     }
