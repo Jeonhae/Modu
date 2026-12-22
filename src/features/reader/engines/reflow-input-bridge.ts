@@ -5,6 +5,7 @@ import {
     type ReflowContentGeometry,
     type ReflowPoint,
 } from "../lib/reflow-input-geometry";
+import type { ReflowInputCursor } from "./reflow-input-surface";
 
 export type { ReflowPoint } from "../lib/reflow-input-geometry";
 
@@ -21,8 +22,14 @@ export interface ReflowContentLayer {
     overlayer?: ReflowOverlayerLike | null;
 }
 
+export interface ReflowRendererLike {
+    getContentLayer?: () => ReflowContentLayer | null;
+    getScrollHost?: () => HTMLElement | null;
+    scrollBy?: (dx: number, dy: number) => void;
+}
+
 export interface ReflowInputBridgeHost {
-    getRenderer: () => any;
+    getRenderer: () => ReflowRendererLike | null | undefined;
     getViewScale: () => number;
 }
 
@@ -32,9 +39,30 @@ export interface ReflowPointTarget {
     highlight?: [string, Range];
 }
 
+export type ReflowActiveTool = "none" | "pen" | "eraser" | "highlighter";
+
 const INTERACTIVE_SELECTOR =
     "a[href],button,input,textarea,select,summary,label,[role='button'],[contenteditable='true']";
 const TEXT_BLOCK_SELECTOR = "p,li,blockquote,h1,h2,h3,h4,h5,h6,span,div";
+const SEARCH_HIGHLIGHT_PREFIX = "foliate-search:";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null;
+}
+
+function isReflowContentLayer(value: unknown): value is ReflowContentLayer {
+    if (!isRecord(value)) return false;
+    return isRecord(value.mount)
+        && (value.frame === null || isRecord(value.frame));
+}
+
+function isFinitePoint(point: unknown): point is ReflowPoint {
+    if (!isRecord(point)) return false;
+    return typeof point.x === "number"
+        && Number.isFinite(point.x)
+        && typeof point.y === "number"
+        && Number.isFinite(point.y);
+}
 
 function isRange(value: unknown): value is Range {
     if (typeof Range !== "undefined" && value instanceof Range) return true;
@@ -54,17 +82,17 @@ export class ReflowInputBridge {
 
     sync(): boolean {
         const renderer = this.getRenderer();
-        let nextLayer: ReflowContentLayer | null = null;
+        let rawLayer: unknown = null;
         if (renderer && typeof renderer.getContentLayer === "function") {
             try {
-                const layer = renderer.getContentLayer();
-                nextLayer = layer && typeof layer === "object" ? layer as ReflowContentLayer : null;
+                rawLayer = renderer.getContentLayer();
             } catch {
-                nextLayer = null;
+                rawLayer = null;
             }
         }
+        const nextLayer = isReflowContentLayer(rawLayer) ? rawLayer : null;
         if (nextLayer === this.layer) {
-            if (!nextLayer) this.geometry = null;
+            this.geometry = this.computeGeometry(nextLayer);
             return false;
         }
         this.layer = nextLayer;
@@ -94,6 +122,7 @@ export class ReflowInputBridge {
     }
 
     resolvePointTarget(point: ReflowPoint): ReflowPointTarget {
+        if (!isFinitePoint(point)) return { kind: "blank" };
         const layer = this.layer;
         if (!layer) return { kind: "blank" };
         try {
@@ -101,6 +130,7 @@ export class ReflowInputBridge {
             if (Array.isArray(hit)
                 && hit.length >= 2
                 && typeof hit[0] === "string"
+                && !hit[0].startsWith(SEARCH_HIGHLIGHT_PREFIX)
                 && isRange(hit[1])) {
                 return { kind: "highlight", highlight: [hit[0], hit[1]] };
             }
@@ -124,8 +154,8 @@ export class ReflowInputBridge {
 
     getCursorForTarget(
         target: ReflowPointTarget,
-        activeTool: "none" | "pen" | "eraser" | "highlighter" = "none",
-    ): string {
+        activeTool: ReflowActiveTool = "none",
+    ): ReflowInputCursor {
         if (activeTool === "pen" || activeTool === "eraser") return "crosshair";
         if (activeTool === "highlighter") return "text";
         if (target.kind === "interactive" || target.kind === "highlight") return "pointer";
@@ -138,44 +168,49 @@ export class ReflowInputBridge {
         point: ReflowPoint,
         viewport?: { clientX: number; clientY: number },
     ): boolean {
-        if (target.kind === "interactive" && target.element) {
-            const element = target.element as HTMLElement;
-            if (typeof element.click === "function") {
-                try {
-                    element.click();
-                    return true;
-                } catch {
-                    return false;
-                }
-            }
-            const doc = element.ownerDocument;
-            if (!doc) return false;
+        if (target.kind !== "interactive" || !target.element) return false;
+        const element = target.element;
+        const clickable = element as Element & { click?: () => void };
+        if (typeof clickable.click === "function") {
             try {
-                element.dispatchEvent(new MouseEvent("click", {
-                    bubbles: true,
-                    cancelable: true,
-                    clientX: viewport?.clientX ?? point.x,
-                    clientY: viewport?.clientY ?? point.y,
-                }));
+                clickable.click();
                 return true;
             } catch {
                 return false;
             }
         }
-        return false;
+        const doc = element.ownerDocument;
+        if (!doc) return false;
+        const coordinates = viewport ?? this.sectionPointToClient(point);
+        const clientX = coordinates?.clientX ?? 0;
+        const clientY = coordinates?.clientY ?? 0;
+        try {
+            const MouseEventCtor = doc.defaultView?.MouseEvent ?? MouseEvent;
+            element.dispatchEvent(new MouseEventCtor("click", {
+                bubbles: true,
+                cancelable: true,
+                clientX,
+                clientY,
+            }));
+            return true;
+        } catch {
+            return false;
+        }
     }
 
     getScrollHost(): HTMLElement | null {
         const renderer = this.getRenderer();
         if (!renderer || typeof renderer.getScrollHost !== "function") return null;
         try {
-            return renderer.getScrollHost();
+            const host = renderer.getScrollHost();
+            return host && typeof host === "object" ? host : null;
         } catch {
             return null;
         }
     }
 
     scrollBy(dx: number, dy: number): boolean {
+        if (!Number.isFinite(dx) || !Number.isFinite(dy)) return false;
         const renderer = this.getRenderer();
         if (!renderer || typeof renderer.scrollBy !== "function") return false;
         try {
@@ -186,9 +221,10 @@ export class ReflowInputBridge {
         }
     }
 
-    private getRenderer(): any {
+    private getRenderer(): ReflowRendererLike | null {
         try {
-            return this.host.getRenderer?.() ?? null;
+            const renderer = this.host.getRenderer?.();
+            return renderer && typeof renderer === "object" ? renderer : null;
         } catch {
             return null;
         }
@@ -200,6 +236,14 @@ export class ReflowInputBridge {
         } catch {
             return null;
         }
+    }
+
+    private sectionPointToClient(point: ReflowPoint): { clientX: number; clientY: number } | null {
+        if (!this.geometry || !isFinitePoint(point)) return null;
+        const clientX = this.geometry.left + point.x * this.geometry.scale;
+        const clientY = this.geometry.top + point.y * this.geometry.scale;
+        if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
+        return { clientX, clientY };
     }
 
     private computeGeometry(layer: ReflowContentLayer | null): ReflowContentGeometry | null {
