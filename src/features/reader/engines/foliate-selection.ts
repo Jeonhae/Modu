@@ -59,18 +59,42 @@ export interface FoliateSelectionHost {
     onSelectionDragConfirmed?: () => void;
 }
 
+interface ExternalSelectionGestureState {
+    pointerId: number;
+    pointerType: string;
+    sectionIndex: number;
+    doc: Document;
+    anchor: ReflowCaret;
+    x: number;
+    y: number;
+    startedAt: number;
+    moved: boolean;
+    dragConfirmed: boolean;
+    hadLiveSelection: boolean;
+    clearedNotified: boolean;
+    staleSelectionKey: string | null;
+}
+
 export class FoliateSelectionController {
     private iframeListenersAttached = new WeakSet<Document>();
     private selectionCheckInterval: ReturnType<typeof setInterval> | null = null;
     private postMessageHandler: ((event: MessageEvent) => void) | null = null;
-    private postMessageSelectionKeys = new Map<number, string>();
+    private selectionCommitKeys = new Map<number, string>();
     private attachedCleanups = new Set<() => void>();
     private sectionCleanups = new Map<Document, Set<() => void>>();
     private lastTapNotifiedAt = 0;
     private externalGestureActive = false;
+    private externalGestureDoc: Document | null = null;
     private externalGestureCallback: ((selection: ReaderTextSelection) => void) | null = null;
-    private externalGestureKeys = new Map<number, string>();
-    private externalGestureAnchor: { sectionIndex: number; doc: Document; anchor: ReflowCaret } | null = null;
+    private externalGestureAnchor: ExternalSelectionGestureState | null = null;
+    private externalGestureCommitTimer: number | null = null;
+    private externalGestureReleaseTimer: number | null = null;
+    private externalGestureGeneration = 0;
+    private externalPendingCommit: {
+        state: ExternalSelectionGestureState;
+        doc: Document;
+        generation: number;
+    } | null = null;
 
     constructor(private readonly host: FoliateSelectionHost) {}
 
@@ -175,6 +199,7 @@ export class FoliateSelectionController {
 
                     if (content?.doc) {
                         const doc = content.doc;
+                        if (this.isExternalSelectionSuppressed(doc)) return;
                         const selection = doc.getSelection();
                         const frameElement = doc.defaultView?.frameElement;
                         const frameRect = frameElement && typeof frameElement.getBoundingClientRect === "function"
@@ -223,10 +248,10 @@ export class FoliateSelectionController {
                                     }
                                     if (payload) {
                                         const key = selectionIdentityKey({ sectionIndex, cfi, text: payload.text });
-                                        if (this.postMessageSelectionKeys.get(sectionIndex) === key) {
+                                        if (this.selectionCommitKeys.get(sectionIndex) === key) {
                                             return;
                                         }
-                                        this.postMessageSelectionKeys.set(sectionIndex, key);
+                                        this.selectionCommitKeys.set(sectionIndex, key);
                                         this.host.setSelectionNavLockUntil(Date.now() + 2000);
                                         try {
                                             callback(payload);
@@ -248,14 +273,14 @@ export class FoliateSelectionController {
                     }
                 } else if (event.data?.type === "foliate-selection-interaction-start") {
                     if (isValidSectionIndex(event.data.sectionIndex)) {
-                        this.postMessageSelectionKeys.delete(event.data.sectionIndex);
+                        this.selectionCommitKeys.delete(event.data.sectionIndex);
                     }
                     this.host.onSelectionInteractionStart?.();
                 } else if (event.data?.type === "foliate-selection-drag-confirmed") {
                     this.host.onSelectionDragConfirmed?.();
                 } else if (event.data?.type === "foliate-selection-cleared") {
                     if (isValidSectionIndex(event.data.sectionIndex)) {
-                        this.postMessageSelectionKeys.delete(event.data.sectionIndex);
+                        this.selectionCommitKeys.delete(event.data.sectionIndex);
                     }
                     this.host.onSelectionCleared?.();
                 } else if (event.data?.type === "foliate-tap") {
@@ -281,9 +306,9 @@ export class FoliateSelectionController {
         const contents = view.renderer.getContents?.() || [];
         this.pruneDetachedSections(contents);
         const activeSectionIndexes = new Set(contents.map((content: any) => content?.index));
-        for (const sectionIndex of [...this.postMessageSelectionKeys.keys()]) {
+        for (const sectionIndex of [...this.selectionCommitKeys.keys()]) {
             if (!activeSectionIndexes.has(sectionIndex)) {
-                this.postMessageSelectionKeys.delete(sectionIndex);
+                this.selectionCommitKeys.delete(sectionIndex);
             }
         }
 
@@ -470,6 +495,7 @@ export class FoliateSelectionController {
                 clearKeyboardTimer();
                 lastSelectionKey = "";
                 lastKeyboardDragKey = "";
+                this.selectionCommitKeys.delete(index);
                 this.host.onSelectionInteractionStart?.();
             };
             const closeKeyboardGesture = () => {
@@ -568,12 +594,12 @@ export class FoliateSelectionController {
                 delay: number = SELECTION_CAPTURE_DELAY,
             ) => {
                 clearCaptureTimer();
-                if (this.externalGestureActive) return;
+                if (this.isExternalSelectionSuppressed(doc)) return;
                 const timerId = window.setTimeout(() => {
                     this.host.pendingTimeouts.delete(timerId);
                     captureTimeout = null;
                     clickReleasePending = false;
-                    if (this.externalGestureActive) return;
+                    if (this.isExternalSelectionSuppressed(doc)) return;
                     if (!this.host.getView()) return;
                     if (cancelledGesture || pointer || touchMoved) return;
                     if (!isSectionCurrent()) return;
@@ -584,6 +610,7 @@ export class FoliateSelectionController {
                             if (hasReportedSelection) {
                                 hasReportedSelection = false;
                                 lastSelectionKey = "";
+                                this.selectionCommitKeys.delete(index);
                                 this.host.onSelectionCleared?.();
                             }
                             return;
@@ -595,6 +622,11 @@ export class FoliateSelectionController {
                             text: current.text,
                         });
                         if (selectionKey === lastSelectionKey) return;
+                        if (this.selectionCommitKeys.get(index) === selectionKey) {
+                            lastSelectionKey = selectionKey;
+                            hasReportedSelection = true;
+                            return;
+                        }
 
                         const scale = normalizeViewScale(this.host.getViewScale?.() ?? 1);
                         let payload: ReaderTextSelection | null = null;
@@ -632,6 +664,7 @@ export class FoliateSelectionController {
                         }
                         if (!payload) return;
                         lastSelectionKey = selectionKey;
+                        this.selectionCommitKeys.set(index, selectionKey);
                         hasReportedSelection = true;
                         lastSelectionCapturedAt = Date.now();
                         this.host.setSelectionNavLockUntil(Date.now() + 2000);
@@ -892,7 +925,7 @@ export class FoliateSelectionController {
             }, { capture: true, passive: true });
 
             trackedAdd(doc, "selectionchange", () => {
-                if (this.externalGestureActive) return;
+                if (this.isExternalSelectionSuppressed(doc)) return;
                 const sel = doc.getSelection();
                 const nonCollapsed = Boolean(sel && !sel.isCollapsed && sel.toString().trim().length > 0);
                 if (nonCollapsed) this.host.setSelectionNavLockUntil(Date.now() + 2000);
@@ -2126,11 +2159,210 @@ export class FoliateSelectionController {
 
     private setExternalSelectionSuppressed(doc: Document | null, active: boolean): void {
         this.externalGestureActive = active;
+        if (doc && active) this.externalGestureDoc = doc;
         this.suppressExternalDocument(doc, active);
+    }
+
+    private isExternalSelectionSuppressed(doc: Document | null): boolean {
+        if (!doc) return false;
+        if (this.externalGestureActive && this.externalGestureDoc === doc) return true;
+        try {
+            return Boolean((doc as any).__modu_external_selection_active);
+        } catch {
+            return false;
+        }
+    }
+
+    private getDocumentSelection(doc: Document | null): Selection | null {
+        if (!doc) return null;
+        try {
+            return doc.getSelection?.() ?? null;
+        } catch {
+            return null;
+        }
+    }
+
+    private hasNonCollapsedSelection(doc: Document | null): boolean {
+        const selection = this.getDocumentSelection(doc);
+        if (!selection) return false;
+        try {
+            return Boolean(!selection.isCollapsed && selection.rangeCount > 0);
+        } catch {
+            return false;
+        }
+    }
+
+    private readSelectionSnapshot(
+        sectionIndex: number,
+        doc: Document | null,
+    ): { text: string; cfi: string; range: Range; key: string } | null {
+        if (!doc || !isValidSectionIndex(sectionIndex)) return null;
+        try {
+            const selection = doc.getSelection();
+            if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
+            const text = selection.toString().trim();
+            if (!text) return null;
+            const range = selection.getRangeAt(0);
+            const cfi = this.host.getCFIFromRange(sectionIndex, range);
+            if (!cfi) return null;
+            return {
+                text,
+                cfi,
+                range,
+                key: selectionIdentityKey({ sectionIndex, cfi, text }),
+            };
+        } catch {
+            return null;
+        }
+    }
+
+    private clearExternalCommitTimer(): void {
+        if (this.externalGestureCommitTimer !== null) {
+            window.clearTimeout(this.externalGestureCommitTimer);
+            this.host.pendingTimeouts.delete(this.externalGestureCommitTimer);
+            this.externalGestureCommitTimer = null;
+        }
+        this.externalPendingCommit = null;
+    }
+
+    private clearExternalReleaseTimer(): void {
+        if (this.externalGestureReleaseTimer !== null) {
+            window.clearTimeout(this.externalGestureReleaseTimer);
+            this.host.pendingTimeouts.delete(this.externalGestureReleaseTimer);
+            this.externalGestureReleaseTimer = null;
+        }
+    }
+
+    private scheduleExternalSuppressionRelease(doc: Document | null, generation: number): void {
+        if (!doc) {
+            this.externalGestureActive = false;
+            this.externalGestureDoc = null;
+            return;
+        }
+        this.clearExternalReleaseTimer();
+        const timerId = window.setTimeout(() => {
+            this.host.pendingTimeouts.delete(timerId);
+            if (this.externalGestureReleaseTimer === timerId) {
+                this.externalGestureReleaseTimer = null;
+            }
+            if (this.externalGestureGeneration !== generation) return;
+            this.externalGestureActive = false;
+            if (this.externalGestureDoc === doc) this.externalGestureDoc = null;
+            this.suppressExternalDocument(doc, false);
+        }, 0);
+        this.externalGestureReleaseTimer = timerId;
+        this.host.pendingTimeouts.add(timerId);
+    }
+
+    private collapseExternalSelection(doc: Document | null, anchor: ReflowCaret): void {
+        if (!doc) return;
+        try {
+            setSelectionFromCaret(doc, anchor, anchor);
+        } catch {
+        }
+        const selection = this.getDocumentSelection(doc);
+        if (!selection) return;
+        try {
+            if (!selection.isCollapsed && selection.rangeCount > 0 && typeof selection.removeAllRanges === "function") {
+                selection.removeAllRanges();
+            }
+        } catch {
+        }
+    }
+
+    private syncExternalSelectionState(state: ExternalSelectionGestureState, drag: boolean): void {
+        const snapshot = this.readSelectionSnapshot(state.sectionIndex, state.doc);
+        if (snapshot) {
+            state.hadLiveSelection = true;
+            if (state.staleSelectionKey) {
+                const sameAsStale = snapshot.key === state.staleSelectionKey;
+                if (!sameAsStale || drag) {
+                    if (this.selectionCommitKeys.get(state.sectionIndex) === state.staleSelectionKey) {
+                        this.selectionCommitKeys.delete(state.sectionIndex);
+                    }
+                    state.staleSelectionKey = null;
+                }
+            }
+            return;
+        }
+        if (state.staleSelectionKey) {
+            if (this.selectionCommitKeys.get(state.sectionIndex) === state.staleSelectionKey) {
+                this.selectionCommitKeys.delete(state.sectionIndex);
+            }
+            state.staleSelectionKey = null;
+        }
+    }
+
+    private abortExternalGestureState(
+        state: ExternalSelectionGestureState,
+        generation: number,
+    ): void {
+        const doc = state.doc;
+        try {
+            const partial = this.readSelectionSnapshot(state.sectionIndex, doc);
+            if (partial) {
+                this.selectionCommitKeys.set(state.sectionIndex, partial.key);
+            }
+            this.collapseExternalSelection(doc, state.anchor);
+            if ((state.hadLiveSelection || partial) && !state.clearedNotified) {
+                state.clearedNotified = true;
+                this.host.onSelectionCleared?.();
+            }
+            this.externalGestureActive = true;
+            this.externalGestureDoc = doc;
+            this.suppressExternalDocument(doc, true);
+            this.scheduleExternalSuppressionRelease(doc, generation);
+        } catch {
+            this.externalGestureActive = false;
+            if (this.externalGestureDoc === doc) this.externalGestureDoc = null;
+            this.suppressExternalDocument(doc, false);
+        }
+    }
+
+    private commitExternalSelection(
+        state: ExternalSelectionGestureState,
+        doc: Document,
+        callback: ((selection: ReaderTextSelection) => void) | null,
+        tap: boolean,
+    ): void {
+        const snapshot = this.readSelectionSnapshot(state.sectionIndex, doc);
+        if (!snapshot) {
+            if (state.hadLiveSelection && !state.clearedNotified) {
+                state.clearedNotified = true;
+                this.host.onSelectionCleared?.();
+            }
+            if (state.staleSelectionKey) {
+                this.selectionCommitKeys.set(state.sectionIndex, state.staleSelectionKey);
+            }
+            return;
+        }
+        const sameAsStale = Boolean(state.staleSelectionKey && snapshot.key === state.staleSelectionKey);
+        if (sameAsStale && (tap || (!state.moved && !state.dragConfirmed))) {
+            this.selectionCommitKeys.set(state.sectionIndex, snapshot.key);
+            if (state.hadLiveSelection && !state.clearedNotified) {
+                state.clearedNotified = true;
+                this.host.onSelectionCleared?.();
+            }
+            return;
+        }
+        if (this.selectionCommitKeys.get(state.sectionIndex) === snapshot.key) return;
+        if (!callback) return;
+        const payload = createReaderTextSelection({
+            cfi: snapshot.cfi,
+            sectionIndex: state.sectionIndex,
+            text: snapshot.text,
+            anchor: typeof snapshot.range.cloneRange === "function" ? snapshot.range.cloneRange() : snapshot.range,
+            viewScale: this.host.getViewScale?.() ?? 1,
+        });
+        if (!payload) return;
+        this.selectionCommitKeys.set(state.sectionIndex, snapshot.key);
+        this.host.setSelectionNavLockUntil(Date.now() + 2000);
+        callback(payload);
     }
 
     beginExternalSelection(input: {
         pointerId: number;
+        pointerType?: string;
         doc: Document;
         sectionIndex: number;
         x: number;
@@ -2139,87 +2371,172 @@ export class FoliateSelectionController {
         if (!input?.doc || !isValidSectionIndex(input.sectionIndex)) return false;
         const anchor = resolveCaretFromPoint(input.doc, input.x, input.y);
         if (!anchor) return false;
-        const previous = this.externalGestureAnchor;
-        if (previous?.doc && previous.doc !== input.doc) {
-            this.suppressExternalDocument(previous.doc, false);
+        this.clearExternalCommitTimer();
+        this.clearExternalReleaseTimer();
+        this.externalGestureGeneration += 1;
+        const previousDoc = this.externalGestureDoc;
+        if (previousDoc && previousDoc !== input.doc) {
+            this.suppressExternalDocument(previousDoc, false);
         }
-        this.externalGestureKeys.delete(input.sectionIndex);
+        this.selectionCommitKeys.delete(input.sectionIndex);
+        const hadSelection = this.hasNonCollapsedSelection(input.doc);
+        this.setExternalSelectionSuppressed(input.doc, true);
+        this.collapseExternalSelection(input.doc, anchor);
+        const remaining = this.readSelectionSnapshot(input.sectionIndex, input.doc);
+        let staleSelectionKey: string | null = null;
+        if (remaining) {
+            staleSelectionKey = remaining.key;
+            this.selectionCommitKeys.set(input.sectionIndex, remaining.key);
+        }
         this.externalGestureAnchor = {
+            pointerId: input.pointerId,
+            pointerType: input.pointerType ?? "mouse",
             sectionIndex: input.sectionIndex,
             doc: input.doc,
             anchor,
+            x: input.x,
+            y: input.y,
+            startedAt: Date.now(),
+            moved: false,
+            dragConfirmed: false,
+            hadLiveSelection: hadSelection,
+            clearedNotified: hadSelection,
+            staleSelectionKey,
         };
-        this.setExternalSelectionSuppressed(input.doc, true);
         this.host.onSelectionInteractionStart?.();
+        if (hadSelection) this.host.onSelectionCleared?.();
         return true;
     }
 
     updateExternalSelection(input: { doc: Document; x: number; y: number }): boolean {
         const state = this.externalGestureAnchor;
         if (!state || !input?.doc || state.doc !== input.doc) return false;
+        if (typeof input.x === "number" && Number.isFinite(input.x)
+            && typeof input.y === "number" && Number.isFinite(input.y)) {
+            const distance = selectionDistance(input.x - state.x, input.y - state.y);
+            if (isDragDistance(distance)) state.moved = true;
+            const drag = state.moved || state.dragConfirmed;
+            if (drag && !state.dragConfirmed) {
+                state.dragConfirmed = true;
+                this.host.onSelectionDragConfirmed?.();
+            }
+        }
         const focus = resolveCaretFromPoint(input.doc, input.x, input.y);
         if (!focus) return false;
-        return setSelectionFromCaret(input.doc, state.anchor, focus);
+        const applied = setSelectionFromCaret(input.doc, state.anchor, focus);
+        if (applied) {
+            this.syncExternalSelectionState(state, state.moved || state.dragConfirmed);
+        }
+        return applied;
     }
 
     endExternalSelection(input: {
         doc: Document;
         x: number;
         y: number;
+        pointerType?: string;
         callback?: (selection: ReaderTextSelection) => void;
     }): void {
         const state = this.externalGestureAnchor;
-        const targetDoc = input?.doc ?? null;
+        if (!state) return;
         this.externalGestureAnchor = null;
-        try {
-            this.setExternalSelectionSuppressed(targetDoc, false);
-            if (state?.doc && state.doc !== targetDoc) {
-                this.suppressExternalDocument(state.doc, false);
+        const targetDoc = input?.doc ?? null;
+        if (!targetDoc || state.doc !== targetDoc) {
+            if (targetDoc && targetDoc !== state.doc) {
+                this.suppressExternalDocument(targetDoc, false);
             }
-            if (!state || !targetDoc || state.doc !== targetDoc) return;
-            const callback = input?.callback ?? this.externalGestureCallback;
-            if (!callback) return;
-            const selection = targetDoc.getSelection();
-            if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
-            const text = selection.toString().trim();
-            if (!text) return;
-            const range = selection.getRangeAt(0);
-            const cfi = this.host.getCFIFromRange(state.sectionIndex, range);
-            if (!cfi) return;
-            const payload = createReaderTextSelection({
-                cfi,
-                sectionIndex: state.sectionIndex,
-                text,
-                anchor: typeof range.cloneRange === "function" ? range.cloneRange() : range,
-                viewScale: this.host.getViewScale?.() ?? 1,
-            });
-            if (!payload) return;
-            const key = selectionIdentityKey({
-                sectionIndex: state.sectionIndex,
-                cfi,
-                text: payload.text,
-            });
-            if (this.externalGestureKeys.get(state.sectionIndex) === key) return;
-            this.externalGestureKeys.set(state.sectionIndex, key);
-            this.host.setSelectionNavLockUntil(Date.now() + 2000);
-            callback(payload);
-        } catch {
-            // Selection may have been collapsed or the section document replaced.
-        } finally {
-            this.setExternalSelectionSuppressed(targetDoc, false);
-            if (state?.doc && state.doc !== targetDoc) {
-                this.suppressExternalDocument(state.doc, false);
+            this.clearExternalCommitTimer();
+            this.clearExternalReleaseTimer();
+            this.externalGestureGeneration += 1;
+            this.abortExternalGestureState(state, this.externalGestureGeneration);
+            return;
+        }
+        const hasEndPoint = typeof input?.x === "number" && Number.isFinite(input.x)
+            && typeof input?.y === "number" && Number.isFinite(input.y);
+        const releaseX = hasEndPoint ? input.x : state.x;
+        const releaseY = hasEndPoint ? input.y : state.y;
+        const distance = selectionDistance(releaseX - state.x, releaseY - state.y);
+        if (isDragDistance(distance)) state.moved = true;
+        const drag = state.moved || state.dragConfirmed || isDragDistance(distance);
+        if (drag && !state.dragConfirmed) {
+            state.dragConfirmed = true;
+            this.host.onSelectionDragConfirmed?.();
+        }
+        if (hasEndPoint) {
+            const focus = resolveCaretFromPoint(targetDoc, input.x, input.y);
+            if (focus) {
+                setSelectionFromCaret(targetDoc, state.anchor, focus);
             }
         }
+        this.syncExternalSelectionState(state, drag);
+
+        const elapsed = Math.max(0, Date.now() - state.startedAt);
+        const pointerType = input?.pointerType ?? state.pointerType ?? "mouse";
+        const isTouch = pointerType === "touch";
+        const tap = isTapGesture({
+            distance,
+            elapsed,
+            moved: state.moved || state.dragConfirmed,
+        });
+        const delay = isTouch
+            ? SELECTION_TOUCH_SETTLE_DELAY
+            : drag
+                ? SELECTION_CAPTURE_DELAY
+                : SELECTION_CLICK_SETTLE_DELAY;
+        const generation = this.externalGestureGeneration;
+        const callback = input?.callback ?? this.externalGestureCallback;
+        this.clearExternalCommitTimer();
+        this.clearExternalReleaseTimer();
+        this.externalPendingCommit = { state, doc: targetDoc, generation };
+        const timerId = window.setTimeout(() => {
+            this.host.pendingTimeouts.delete(timerId);
+            if (this.externalGestureCommitTimer === timerId) {
+                this.externalGestureCommitTimer = null;
+            }
+            const pending = this.externalPendingCommit;
+            if (!pending || pending.generation !== generation || this.externalGestureGeneration !== generation) {
+                return;
+            }
+            this.externalPendingCommit = null;
+            try {
+                this.commitExternalSelection(state, targetDoc, callback, tap);
+            } catch {
+                // Selection may have been collapsed or the section document replaced.
+            } finally {
+                this.scheduleExternalSuppressionRelease(targetDoc, generation);
+            }
+        }, delay);
+        this.externalGestureCommitTimer = timerId;
+        this.host.pendingTimeouts.add(timerId);
     }
 
     cancelExternalSelection(doc?: Document): void {
-        const state = this.externalGestureAnchor;
-        const targetDoc = doc ?? state?.doc ?? null;
+        const state = this.externalGestureAnchor ?? this.externalPendingCommit?.state ?? null;
         this.externalGestureAnchor = null;
-        this.setExternalSelectionSuppressed(targetDoc, false);
-        if (state?.doc && state.doc !== targetDoc) {
-            this.suppressExternalDocument(state.doc, false);
+        this.clearExternalCommitTimer();
+        this.clearExternalReleaseTimer();
+        this.externalGestureGeneration += 1;
+        const generation = this.externalGestureGeneration;
+        if (state) {
+            if (doc && doc !== state.doc) {
+                this.suppressExternalDocument(doc, false);
+            }
+            this.abortExternalGestureState(state, generation);
+            return;
+        }
+        const gestureDoc = this.externalGestureDoc ?? doc ?? null;
+        if (doc && gestureDoc && doc !== gestureDoc) {
+            this.suppressExternalDocument(doc, false);
+        }
+        if (gestureDoc) {
+            this.externalGestureActive = true;
+            this.externalGestureDoc = gestureDoc;
+            this.suppressExternalDocument(gestureDoc, true);
+            this.scheduleExternalSuppressionRelease(gestureDoc, generation);
+        } else {
+            this.externalGestureActive = false;
+            this.externalGestureDoc = null;
+            if (doc) this.suppressExternalDocument(doc, false);
         }
     }
 
@@ -2240,6 +2557,19 @@ export class FoliateSelectionController {
     }
 
     destroy(): void {
+        const externalDocs = new Set<Document>();
+        if (this.externalGestureAnchor?.doc) {
+            externalDocs.add(this.externalGestureAnchor.doc);
+        }
+        if (this.externalGestureDoc) {
+            externalDocs.add(this.externalGestureDoc);
+        }
+        if (this.externalPendingCommit?.doc) {
+            externalDocs.add(this.externalPendingCommit.doc);
+        }
+        this.clearExternalCommitTimer();
+        this.clearExternalReleaseTimer();
+        this.externalGestureGeneration += 1;
         if (this.selectionCheckInterval) {
             clearInterval(this.selectionCheckInterval);
             this.selectionCheckInterval = null;
@@ -2253,11 +2583,7 @@ export class FoliateSelectionController {
         }
         this.attachedCleanups.clear();
         this.sectionCleanups.clear();
-        this.postMessageSelectionKeys.clear();
-        const externalDocs = new Set<Document>();
-        if (this.externalGestureAnchor?.doc) {
-            externalDocs.add(this.externalGestureAnchor.doc);
-        }
+        this.selectionCommitKeys.clear();
         try {
             const contents = this.host.getView()?.renderer?.getContents?.() || [];
             for (const content of contents) {
@@ -2274,7 +2600,7 @@ export class FoliateSelectionController {
         }
         this.externalGestureAnchor = null;
         this.externalGestureActive = false;
+        this.externalGestureDoc = null;
         this.externalGestureCallback = null;
-        this.externalGestureKeys.clear();
     }
 }
