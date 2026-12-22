@@ -2,9 +2,22 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReflowSelectionHandleLayer } from "../src/features/reader/engines/reflow-selection-handles";
 
-function pointerEvent(type: string, pointerId = 1, clientX = 0, clientY = 0): Event {
+function pointerEvent(
+    type: string,
+    pointerId = 1,
+    clientX = 0,
+    clientY = 0,
+    options: { button?: number; isPrimary?: boolean } = {},
+): Event {
     const event = new Event(type, { bubbles: true, cancelable: true });
-    Object.assign(event, { pointerId, clientX, clientY, pointerType: "touch", button: 0 });
+    Object.assign(event, {
+        pointerId,
+        clientX,
+        clientY,
+        pointerType: "touch",
+        button: options.button ?? 0,
+        isPrimary: options.isPrimary ?? true,
+    });
     return event;
 }
 
@@ -16,6 +29,23 @@ function setPointerCaptureMock(element: Element, impl?: (id: number) => void): R
         value: mock,
     });
     return mock;
+}
+
+function pointerCaptureMock(element: Element) {
+    const captured = new Set<number>();
+    const set = vi.fn((id: number) => {
+        captured.add(id);
+    });
+    const has = vi.fn((id: number) => captured.has(id));
+    const release = vi.fn((id: number) => {
+        captured.delete(id);
+    });
+    Object.defineProperties(element, {
+        setPointerCapture: { configurable: true, writable: true, value: set },
+        hasPointerCapture: { configurable: true, writable: true, value: has },
+        releasePointerCapture: { configurable: true, writable: true, value: release },
+    });
+    return { set, has, release };
 }
 
 afterEach(() => {
@@ -74,7 +104,7 @@ describe("reflow selection handles", () => {
         expect(host.contains(layer.element)).toBe(false);
     });
 
-    it("replaces handles on show and ignores duplicate or invalid positions", () => {
+    it("updates handle positions in place and ignores duplicate or invalid positions", () => {
         const host = document.createElement("div");
         document.body.appendChild(host);
         const layer = new ReflowSelectionHandleLayer({
@@ -87,6 +117,8 @@ describe("reflow selection handles", () => {
             { x: 10, y: 20, role: "start" },
             { x: 80, y: 20, role: "end" },
         ]);
+        const initialStart = layer.element.querySelector<HTMLButtonElement>('[data-role="start"]')!;
+        const initialEnd = layer.element.querySelector<HTMLButtonElement>('[data-role="end"]')!;
         layer.show([
             { x: 5, y: 6, role: "start" },
             { x: 7, y: 8, role: "start" },
@@ -95,10 +127,14 @@ describe("reflow selection handles", () => {
         ]);
         const handles = layer.element.querySelectorAll("button");
         expect(handles).toHaveLength(2);
+        expect(handles[0]).toBe(initialStart);
+        expect(handles[1]).toBe(initialEnd);
         expect((handles[0] as HTMLElement).dataset.role).toBe("start");
         expect((handles[0] as HTMLElement).style.left).toBe("5px");
+        expect((handles[0] as HTMLElement).style.top).toBe("6px");
         expect((handles[1] as HTMLElement).dataset.role).toBe("end");
         expect((handles[1] as HTMLElement).style.left).toBe("9px");
+        expect((handles[1] as HTMLElement).style.top).toBe("10px");
         layer.hide();
         layer.show([]);
         expect(layer.element.querySelectorAll("button")).toHaveLength(0);
@@ -138,7 +174,8 @@ describe("reflow selection handles", () => {
         const onDragStart = vi.fn();
         const onDragMove = vi.fn();
         const onDragEnd = vi.fn();
-        const layer = new ReflowSelectionHandleLayer({ onDragStart, onDragMove, onDragEnd });
+        const onDragCancel = vi.fn();
+        const layer = new ReflowSelectionHandleLayer({ onDragStart, onDragMove, onDragEnd, onDragCancel });
         layer.mount(host);
         layer.show([
             { x: 10, y: 20, role: "start" },
@@ -146,13 +183,13 @@ describe("reflow selection handles", () => {
         ]);
         const start = layer.element.querySelector<HTMLButtonElement>('[data-role="start"]')!;
         const end = layer.element.querySelector<HTMLButtonElement>('[data-role="end"]')!;
-        const capture = setPointerCaptureMock(start);
+        const capture = pointerCaptureMock(start);
 
         const down = pointerEvent("pointerdown", 7, 10, 20);
         start.dispatchEvent(down);
         expect(onDragStart).toHaveBeenCalledTimes(1);
         expect(onDragStart).toHaveBeenCalledWith("start", down);
-        expect(capture).toHaveBeenCalledWith(7);
+        expect(capture.set).toHaveBeenCalledWith(7);
         expect(down.defaultPrevented).toBe(true);
         expect(parentStart).not.toHaveBeenCalled();
 
@@ -171,7 +208,9 @@ describe("reflow selection handles", () => {
         start.dispatchEvent(up);
         expect(onDragEnd).toHaveBeenCalledTimes(1);
         expect(onDragEnd).toHaveBeenCalledWith("start", up);
+        expect(capture.release).toHaveBeenCalledWith(7);
         expect(parentUp).not.toHaveBeenCalled();
+        expect(onDragCancel).not.toHaveBeenCalled();
 
         // After end, further moves and ups are ignored.
         start.dispatchEvent(pointerEvent("pointermove", 7, 30, 30));
@@ -181,11 +220,102 @@ describe("reflow selection handles", () => {
         layer.destroy();
     });
 
+    it("ignores non-primary, right-button, second-pointer, and non-matching pointer events", () => {
+        const callbacks = {
+            onDragStart: vi.fn(),
+            onDragMove: vi.fn(),
+            onDragEnd: vi.fn(),
+            onDragCancel: vi.fn(),
+        };
+        const layer = new ReflowSelectionHandleLayer(callbacks);
+        layer.show([
+            { x: 10, y: 20, role: "start" },
+            { x: 80, y: 20, role: "end" },
+        ]);
+        const start = layer.element.querySelector<HTMLButtonElement>('[data-role="start"]')!;
+        const end = layer.element.querySelector<HTMLButtonElement>('[data-role="end"]')!;
+        const capture = pointerCaptureMock(start);
+
+        start.dispatchEvent(pointerEvent("pointerdown", 1, 0, 0, { isPrimary: false }));
+        start.dispatchEvent(pointerEvent("pointerdown", 1, 0, 0, { button: 2 }));
+        expect(callbacks.onDragStart).not.toHaveBeenCalled();
+        expect(capture.set).not.toHaveBeenCalled();
+
+        const down = pointerEvent("pointerdown", 5);
+        start.dispatchEvent(down);
+        expect(callbacks.onDragStart).toHaveBeenCalledTimes(1);
+        expect(capture.set).toHaveBeenCalledTimes(1);
+        expect(capture.set).toHaveBeenCalledWith(5);
+
+        // A second pointer (or another down from the same handle) cannot hijack.
+        end.dispatchEvent(pointerEvent("pointerdown", 6));
+        start.dispatchEvent(pointerEvent("pointerdown", 7));
+        expect(callbacks.onDragStart).toHaveBeenCalledTimes(1);
+        expect(capture.set).toHaveBeenCalledTimes(1);
+
+        // Moves, ups, and cancels from another pointer are ignored.
+        start.dispatchEvent(pointerEvent("pointermove", 6, 10, 10));
+        start.dispatchEvent(pointerEvent("pointerup", 6, 10, 10));
+        start.dispatchEvent(pointerEvent("pointercancel", 6));
+        expect(callbacks.onDragMove).not.toHaveBeenCalled();
+        expect(callbacks.onDragEnd).not.toHaveBeenCalled();
+        expect(callbacks.onDragCancel).not.toHaveBeenCalled();
+
+        // The original pointer still drives the drag.
+        const move = pointerEvent("pointermove", 5, 20, 20);
+        start.dispatchEvent(move);
+        expect(callbacks.onDragMove).toHaveBeenCalledWith("start", move);
+        const up = pointerEvent("pointerup", 5, 20, 20);
+        start.dispatchEvent(up);
+        expect(callbacks.onDragEnd).toHaveBeenCalledWith("start", up);
+        expect(callbacks.onDragEnd).toHaveBeenCalledTimes(1);
+        expect(callbacks.onDragCancel).not.toHaveBeenCalled();
+        layer.destroy();
+    });
+
+    it("invokes cancel instead of end on pointercancel and lost pointer capture", () => {
+        const callbacks = {
+            onDragStart: vi.fn(),
+            onDragMove: vi.fn(),
+            onDragEnd: vi.fn(),
+            onDragCancel: vi.fn(),
+        };
+        const layer = new ReflowSelectionHandleLayer(callbacks);
+        layer.show([{ x: 10, y: 20, role: "start" }]);
+        const start = layer.element.querySelector<HTMLButtonElement>('[data-role="start"]')!;
+        const capture = pointerCaptureMock(start);
+
+        start.dispatchEvent(pointerEvent("pointerdown", 11));
+        expect(capture.set).toHaveBeenCalledWith(11);
+
+        const lost = pointerEvent("lostpointercapture", 11);
+        start.dispatchEvent(lost);
+        expect(callbacks.onDragCancel).toHaveBeenCalledTimes(1);
+        expect(callbacks.onDragCancel).toHaveBeenCalledWith("start", lost);
+        expect(callbacks.onDragEnd).not.toHaveBeenCalled();
+        // Capture is already gone, so releasePointerCapture is not called again.
+        expect(capture.release).not.toHaveBeenCalled();
+
+        // The lost capture ended the drag; a later up does not commit.
+        start.dispatchEvent(pointerEvent("pointerup", 11));
+        expect(callbacks.onDragEnd).not.toHaveBeenCalled();
+
+        start.dispatchEvent(pointerEvent("pointerdown", 12));
+        const cancel = pointerEvent("pointercancel", 12);
+        start.dispatchEvent(cancel);
+        expect(callbacks.onDragCancel).toHaveBeenCalledTimes(2);
+        expect(callbacks.onDragCancel).toHaveBeenLastCalledWith("start", cancel);
+        expect(capture.release).toHaveBeenCalledWith(12);
+        expect(callbacks.onDragEnd).not.toHaveBeenCalled();
+        layer.destroy();
+    });
+
     it("tolerates missing or throwing pointer capture and still reports the drag", () => {
         const layerCallbacks = {
             onDragStart: vi.fn(),
             onDragMove: vi.fn(),
             onDragEnd: vi.fn(),
+            onDragCancel: vi.fn(),
         };
         const layer = new ReflowSelectionHandleLayer(layerCallbacks);
         layer.show([{ x: 0, y: 0, role: "start" }]);
@@ -199,12 +329,14 @@ describe("reflow selection handles", () => {
         start.dispatchEvent(missingCancel);
         expect(layerCallbacks.onDragStart).toHaveBeenCalledWith("start", missingDown);
         expect(layerCallbacks.onDragMove).toHaveBeenCalledWith("start", missingMove);
-        expect(layerCallbacks.onDragEnd).toHaveBeenCalledWith("start", missingCancel);
+        expect(layerCallbacks.onDragCancel).toHaveBeenCalledWith("start", missingCancel);
+        expect(layerCallbacks.onDragEnd).not.toHaveBeenCalled();
 
         const throwingCallbacks = {
             onDragStart: vi.fn(),
             onDragMove: vi.fn(),
             onDragEnd: vi.fn(),
+            onDragCancel: vi.fn(),
         };
         const throwing = new ReflowSelectionHandleLayer(throwingCallbacks);
         throwing.show([{ x: 0, y: 0, role: "end" }]);
@@ -220,22 +352,176 @@ describe("reflow selection handles", () => {
         end.dispatchEvent(cancel);
         expect(throwingCallbacks.onDragStart).toHaveBeenCalledWith("end", down);
         expect(throwingCallbacks.onDragMove).toHaveBeenCalledWith("end", endMove);
-        expect(throwingCallbacks.onDragEnd).toHaveBeenCalledWith("end", cancel);
+        expect(throwingCallbacks.onDragCancel).toHaveBeenCalledWith("end", cancel);
+        expect(throwingCallbacks.onDragEnd).not.toHaveBeenCalled();
         throwing.destroy();
         layer.destroy();
+    });
+
+    it("repositions handles during an active drag without rebuilding or cancelling", () => {
+        const callbacks = {
+            onDragStart: vi.fn(),
+            onDragMove: vi.fn(),
+            onDragEnd: vi.fn(),
+            onDragCancel: vi.fn(),
+        };
+        const layer = new ReflowSelectionHandleLayer(callbacks);
+        layer.show([
+            { x: 10, y: 20, role: "start" },
+            { x: 80, y: 20, role: "end" },
+        ]);
+        const start = layer.element.querySelector<HTMLButtonElement>('[data-role="start"]')!;
+        const end = layer.element.querySelector<HTMLButtonElement>('[data-role="end"]')!;
+        const capture = pointerCaptureMock(start);
+        start.dispatchEvent(pointerEvent("pointerdown", 21));
+
+        layer.show([
+            { x: 30, y: 40, role: "start" },
+            { x: 90, y: 50, role: "end" },
+        ]);
+        expect(layer.element.querySelector('[data-role="start"]')).toBe(start);
+        expect(layer.element.querySelector('[data-role="end"]')).toBe(end);
+        expect(start.style.left).toBe("30px");
+        expect(start.style.top).toBe("40px");
+        expect(end.style.left).toBe("90px");
+        expect(end.style.top).toBe("50px");
+        expect(callbacks.onDragStart).toHaveBeenCalledTimes(1);
+        expect(callbacks.onDragMove).not.toHaveBeenCalled();
+        expect(callbacks.onDragEnd).not.toHaveBeenCalled();
+        expect(callbacks.onDragCancel).not.toHaveBeenCalled();
+        expect(capture.set).toHaveBeenCalledTimes(1);
+        expect(capture.release).not.toHaveBeenCalled();
+
+        const move = pointerEvent("pointermove", 21, 35, 45);
+        start.dispatchEvent(move);
+        expect(callbacks.onDragMove).toHaveBeenCalledWith("start", move);
+        const up = pointerEvent("pointerup", 21, 35, 45);
+        start.dispatchEvent(up);
+        expect(callbacks.onDragEnd).toHaveBeenCalledWith("start", up);
+        layer.destroy();
+    });
+
+    it("cancels an active drag when show removes its handle role", () => {
+        const callbacks = {
+            onDragStart: vi.fn(),
+            onDragMove: vi.fn(),
+            onDragEnd: vi.fn(),
+            onDragCancel: vi.fn(),
+        };
+        const layer = new ReflowSelectionHandleLayer(callbacks);
+        layer.show([
+            { x: 10, y: 20, role: "start" },
+            { x: 80, y: 20, role: "end" },
+        ]);
+        const start = layer.element.querySelector<HTMLButtonElement>('[data-role="start"]')!;
+        const capture = pointerCaptureMock(start);
+        start.dispatchEvent(pointerEvent("pointerdown", 31));
+
+        layer.show([{ x: 50, y: 60, role: "end" }]);
+        expect(callbacks.onDragCancel).toHaveBeenCalledTimes(1);
+        expect(callbacks.onDragCancel).toHaveBeenCalledWith("start");
+        expect(capture.release).toHaveBeenCalledWith(31);
+        expect(callbacks.onDragEnd).not.toHaveBeenCalled();
+        expect(layer.element.querySelectorAll("button")).toHaveLength(1);
+        expect(layer.element.querySelector('[data-role="start"]')).toBeNull();
+        expect(layer.element.querySelector('[data-role="end"]')).not.toBeNull();
+
+        start.dispatchEvent(pointerEvent("pointermove", 31));
+        start.dispatchEvent(pointerEvent("pointerup", 31));
+        expect(callbacks.onDragMove).not.toHaveBeenCalled();
+        expect(callbacks.onDragEnd).not.toHaveBeenCalled();
+        layer.destroy();
+        expect(callbacks.onDragCancel).toHaveBeenCalledTimes(1);
+    });
+
+    it("cancels and releases an active drag on hide and destroy", () => {
+        const host = document.createElement("div");
+        document.body.appendChild(host);
+        const callbacks = {
+            onDragStart: vi.fn(),
+            onDragMove: vi.fn(),
+            onDragEnd: vi.fn(),
+            onDragCancel: vi.fn(),
+        };
+        const layer = new ReflowSelectionHandleLayer(callbacks);
+        layer.mount(host);
+        layer.show([{ x: 10, y: 20, role: "start" }]);
+        const start = layer.element.querySelector<HTMLButtonElement>('[data-role="start"]')!;
+        const capture = pointerCaptureMock(start);
+        start.dispatchEvent(pointerEvent("pointerdown", 31));
+        expect(callbacks.onDragStart).toHaveBeenCalledTimes(1);
+
+        layer.hide();
+        expect(callbacks.onDragCancel).toHaveBeenCalledTimes(1);
+        expect(callbacks.onDragCancel).toHaveBeenCalledWith("start");
+        expect(capture.release).toHaveBeenCalledWith(31);
+        expect(callbacks.onDragEnd).not.toHaveBeenCalled();
+        expect(layer.element.querySelectorAll("button")).toHaveLength(0);
+        layer.hide();
+        expect(callbacks.onDragCancel).toHaveBeenCalledTimes(1);
+        start.dispatchEvent(pointerEvent("pointermove", 31));
+        start.dispatchEvent(pointerEvent("pointerup", 31));
+        expect(callbacks.onDragMove).not.toHaveBeenCalled();
+        expect(callbacks.onDragEnd).not.toHaveBeenCalled();
+
+        layer.show([{ x: 30, y: 40, role: "end" }]);
+        const end = layer.element.querySelector<HTMLButtonElement>('[data-role="end"]')!;
+        const endCapture = pointerCaptureMock(end);
+        end.dispatchEvent(pointerEvent("pointerdown", 32));
+        expect(callbacks.onDragStart).toHaveBeenCalledTimes(2);
+        layer.destroy();
+        expect(callbacks.onDragCancel).toHaveBeenCalledTimes(2);
+        expect(callbacks.onDragCancel).toHaveBeenLastCalledWith("end");
+        expect(endCapture.release).toHaveBeenCalledWith(32);
+        expect(callbacks.onDragEnd).not.toHaveBeenCalled();
+        layer.destroy();
+        expect(callbacks.onDragCancel).toHaveBeenCalledTimes(2);
+    });
+
+    it("cancels and releases an active drag on unmount", () => {
+        const host = document.createElement("div");
+        document.body.appendChild(host);
+        const callbacks = {
+            onDragStart: vi.fn(),
+            onDragMove: vi.fn(),
+            onDragEnd: vi.fn(),
+            onDragCancel: vi.fn(),
+        };
+        const layer = new ReflowSelectionHandleLayer(callbacks);
+        layer.mount(host);
+        layer.show([{ x: 10, y: 20, role: "start" }]);
+        const start = layer.element.querySelector<HTMLButtonElement>('[data-role="start"]')!;
+        const capture = pointerCaptureMock(start);
+        start.dispatchEvent(pointerEvent("pointerdown", 41));
+
+        layer.unmount();
+        expect(callbacks.onDragCancel).toHaveBeenCalledTimes(1);
+        expect(callbacks.onDragCancel).toHaveBeenCalledWith("start");
+        expect(capture.release).toHaveBeenCalledWith(41);
+        expect(callbacks.onDragEnd).not.toHaveBeenCalled();
+        expect(host.contains(layer.element)).toBe(false);
+
+        layer.unmount();
+        expect(callbacks.onDragCancel).toHaveBeenCalledTimes(1);
+        layer.destroy();
+        expect(callbacks.onDragCancel).toHaveBeenCalledTimes(1);
+        expect(host.contains(layer.element)).toBe(false);
     });
 
     it("hide clears drag state so a stale button cannot keep dragging", () => {
         const onDragStart = vi.fn();
         const onDragMove = vi.fn();
         const onDragEnd = vi.fn();
-        const layer = new ReflowSelectionHandleLayer({ onDragStart, onDragMove, onDragEnd });
+        const onDragCancel = vi.fn();
+        const layer = new ReflowSelectionHandleLayer({ onDragStart, onDragMove, onDragEnd, onDragCancel });
         layer.show([{ x: 10, y: 20, role: "start" }]);
         const oldButton = layer.element.querySelector<HTMLButtonElement>('[data-role="start"]')!;
         oldButton.dispatchEvent(pointerEvent("pointerdown", 1));
         expect(onDragStart).toHaveBeenCalledTimes(1);
 
         layer.hide();
+        expect(onDragCancel).toHaveBeenCalledTimes(1);
+        expect(onDragCancel).toHaveBeenCalledWith("start");
         expect(layer.element.querySelectorAll("button")).toHaveLength(0);
         oldButton.dispatchEvent(pointerEvent("pointermove", 1));
         oldButton.dispatchEvent(pointerEvent("pointerup", 1));

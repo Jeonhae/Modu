@@ -178,7 +178,9 @@ describe("reflow pointer scroll controller", () => {
         controller.move({ x: 10, y: 0 });
         controller.end();
         expect(controller.hasMomentum()).toBe(true);
-        controller.onExternalScroll();
+        // A true external scroll moves the host away from our last write.
+        scrollHost.scrollTop += 200;
+        expect(controller.onExternalScroll()).toBe(true);
         expect(controller.isActive()).toBe(false);
         expect(controller.hasMomentum()).toBe(false);
 
@@ -197,7 +199,213 @@ describe("reflow pointer scroll controller", () => {
         expect(controller.hasMomentum()).toBe(false);
         expect(controller.isActive()).toBe(true);
         controller.move({ x: 50, y: 40 });
-        expect(scrollHost.scrollTop).toBe(150);
+        expect(scrollHost.scrollTop).toBe(350);
+    });
+
+    it("ignores matching programmatic scroll events and clears the marker", () => {
+        const scrollHost = createScrollHost();
+        stubFrames();
+        const controller = new ReflowScrollController({ onProgress: vi.fn() });
+        controller.setScrollHost(scrollHost);
+        controller.start({ x: 10, y: 100 });
+        controller.move({ x: 10, y: 60 });
+        controller.end();
+        expect(scrollHost.scrollTop).toBe(40);
+        expect(controller.hasMomentum()).toBe(true);
+
+        // Scroll event for our own programmatic write is ignored.
+        expect(controller.onExternalScroll()).toBe(false);
+        expect(controller.hasMomentum()).toBe(true);
+        expect(controller.isActive()).toBe(true);
+
+        // The matching marker was consumed, so a second event without a new
+        // programmatic write counts as external.
+        expect(controller.onExternalScroll()).toBe(true);
+        expect(controller.hasMomentum()).toBe(false);
+        expect(controller.isActive()).toBe(false);
+        controller.cancel("unmount");
+    });
+
+    it("keeps momentum across programmatic scroll events and cancels on true external scroll", () => {
+        const scrollHost = createScrollHost();
+        const frame = stubFrames();
+        const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+        const controller = new ReflowScrollController({ onProgress: vi.fn() });
+        controller.setScrollHost(scrollHost);
+        controller.start({ x: 10, y: 100 });
+        controller.move({ x: 10, y: 60 });
+        controller.end();
+        expect(controller.hasMomentum()).toBe(true);
+        expect(controller.onExternalScroll()).toBe(false);
+        expect(controller.hasMomentum()).toBe(true);
+
+        now.mockReturnValue(1016);
+        expect(frame.flushNext(1016)).toBe(true);
+        const afterTick = scrollHost.scrollTop;
+        expect(afterTick).toBeGreaterThan(40);
+        expect(controller.hasMomentum()).toBe(true);
+        // The momentum frame's own programmatic scroll event is ignored too.
+        expect(controller.onExternalScroll()).toBe(false);
+        expect(controller.hasMomentum()).toBe(true);
+
+        scrollHost.scrollTop = afterTick + 250;
+        expect(controller.onExternalScroll()).toBe(true);
+        expect(controller.hasMomentum()).toBe(false);
+        expect(controller.isActive()).toBe(false);
+        expect(frame.pendingCount()).toBe(0);
+    });
+
+    it("cancels an active pan on true external scroll", () => {
+        const scrollHost = createScrollHost();
+        stubFrames();
+        const controller = new ReflowScrollController({ onProgress: vi.fn() });
+        controller.setScrollHost(scrollHost);
+        controller.start({ x: 0, y: 100 });
+        controller.move({ x: 0, y: 80 });
+        expect(scrollHost.scrollTop).toBe(20);
+        expect(controller.isActive()).toBe(true);
+        expect(controller.hasMomentum()).toBe(false);
+
+        // Matching programmatic write is ignored and keeps the pan active.
+        expect(controller.onExternalScroll()).toBe(false);
+        expect(controller.isActive()).toBe(true);
+
+        scrollHost.scrollTop = 500;
+        expect(controller.onExternalScroll()).toBe(true);
+        expect(controller.isActive()).toBe(false);
+        expect(controller.hasMomentum()).toBe(false);
+    });
+
+    it("stops momentum cleanly when requestAnimationFrame throws mid-momentum", () => {
+        const scrollHost = createScrollHost();
+        const frame = stubFrames();
+        vi.spyOn(performance, "now").mockReturnValue(1000);
+        const onProgress = vi.fn();
+        const controller = new ReflowScrollController({ onProgress });
+        controller.setScrollHost(scrollHost);
+        controller.start({ x: 0, y: 100 });
+        controller.move({ x: 0, y: 60 });
+        controller.end();
+        expect(controller.hasMomentum()).toBe(true);
+        expect(frame.pendingCount()).toBe(1);
+
+        vi.stubGlobal("requestAnimationFrame", vi.fn(() => {
+            throw new Error("raf gone");
+        }));
+        expect(frame.flushNext(1016)).toBe(true);
+        expect(controller.hasMomentum()).toBe(false);
+        expect(controller.isActive()).toBe(false);
+        expect(frame.pendingCount()).toBe(0);
+        const progressCalls = onProgress.mock.calls.length;
+        expect(() => controller.cancel("unmount")).not.toThrow();
+        expect(onProgress.mock.calls.length).toBe(progressCalls);
+    });
+
+    it("stops momentum cleanly when requestAnimationFrame is unavailable mid-momentum", () => {
+        const scrollHost = createScrollHost();
+        const frame = stubFrames();
+        vi.spyOn(performance, "now").mockReturnValue(1000);
+        const controller = new ReflowScrollController({ onProgress: vi.fn() });
+        controller.setScrollHost(scrollHost);
+        controller.start({ x: 0, y: 100 });
+        controller.move({ x: 0, y: 60 });
+        controller.end();
+        expect(controller.hasMomentum()).toBe(true);
+        expect(frame.pendingCount()).toBe(1);
+
+        vi.stubGlobal("requestAnimationFrame", undefined);
+        expect(frame.flushNext(1016)).toBe(true);
+        expect(controller.hasMomentum()).toBe(false);
+        expect(controller.isActive()).toBe(false);
+        expect(frame.pendingCount()).toBe(0);
+        expect(() => controller.cancel("unmount")).not.toThrow();
+    });
+
+    it("stops momentum when the scroll host clamps the applied delta to zero", () => {
+        const scrollHost = document.createElement("div");
+        let scrollTop = 100;
+        Object.defineProperty(scrollHost, "scrollTop", {
+            configurable: true,
+            get: () => scrollTop,
+            set: (value: number) => {
+                scrollTop = Math.min(100, Math.max(0, value));
+            },
+        });
+        Object.defineProperty(scrollHost, "scrollLeft", { writable: true, value: 0 });
+        const frame = stubFrames();
+        vi.spyOn(performance, "now").mockReturnValue(1000);
+        const onProgress = vi.fn();
+        const controller = new ReflowScrollController({ onProgress });
+        controller.setScrollHost(scrollHost);
+        controller.start({ x: 0, y: 200 });
+        controller.move({ x: 0, y: 100 });
+        expect(scrollHost.scrollTop).toBe(100);
+        controller.end();
+        expect(controller.hasMomentum()).toBe(true);
+        expect(frame.pendingCount()).toBe(1);
+
+        frame.flushNext(1016);
+        expect(controller.hasMomentum()).toBe(false);
+        expect(controller.isActive()).toBe(false);
+        expect(frame.pendingCount()).toBe(0);
+        expect(scrollHost.scrollTop).toBe(100);
+        expect(onProgress).toHaveBeenLastCalledWith({ top: 100, left: 0, deltaY: 0 });
+        controller.cancel("unmount");
+    });
+
+    it("clamps long frame gaps when decaying momentum", () => {
+        const scrollHost = createScrollHost();
+        const frame = stubFrames();
+        vi.spyOn(performance, "now").mockReturnValue(1000);
+        const controller = new ReflowScrollController({ onProgress: vi.fn() });
+        controller.setScrollHost(scrollHost);
+        controller.start({ x: 0, y: 100 });
+        controller.move({ x: 0, y: 0 });
+        controller.end();
+        frame.flushNext(10000);
+        const expectedStep = 100 * Math.pow(0.94, 50 / 16) * (50 / 16);
+        expect(scrollHost.scrollTop).toBeCloseTo(100 + expectedStep, 5);
+        expect(controller.hasMomentum()).toBe(true);
+        expect(frame.pendingCount()).toBe(1);
+        controller.cancel("unmount");
+    });
+
+    it("preserves momentum when the same scroll host is set again", () => {
+        const scrollHost = createScrollHost();
+        const frame = stubFrames();
+        vi.spyOn(performance, "now").mockReturnValue(1000);
+        const controller = new ReflowScrollController({ onProgress: vi.fn() });
+        controller.setScrollHost(scrollHost);
+        controller.start({ x: 0, y: 100 });
+        controller.move({ x: 0, y: 0 });
+        controller.end();
+        expect(controller.hasMomentum()).toBe(true);
+
+        controller.setScrollHost(scrollHost);
+        expect(controller.hasMomentum()).toBe(true);
+        expect(controller.isActive()).toBe(true);
+        expect(frame.pendingCount()).toBe(1);
+        frame.flushNext(1016);
+        expect(scrollHost.scrollTop).toBeGreaterThan(100);
+        controller.cancel("unmount");
+    });
+
+    it("normalizes momentum velocity from optional pointer timestamps", () => {
+        const scrollHost = createScrollHost();
+        const frame = stubFrames();
+        vi.spyOn(performance, "now").mockReturnValue(0);
+        const controller = new ReflowScrollController({ onProgress: vi.fn() });
+        controller.setScrollHost(scrollHost);
+        controller.start({ x: 0, y: 100, timeStamp: 1000 });
+        controller.move({ x: 0, y: 80, timeStamp: 1008 });
+        expect(scrollHost.scrollTop).toBe(20);
+        controller.end();
+        expect(controller.hasMomentum()).toBe(true);
+
+        frame.flushNext(16);
+        // dy 20 over 8ms normalizes to 40 per 16ms frame, then decays by 0.94.
+        expect(scrollHost.scrollTop).toBeCloseTo(20 + 37.6, 5);
+        controller.cancel("unmount");
     });
 
     it.each(ALL_REASONS)("cancel(%s) fully resets state and cancels the frame", (reason) => {
@@ -335,6 +543,7 @@ describe("reflow pointer scroll controller", () => {
         expect(() => controller.move({ x: 0, y: 50 })).not.toThrow();
         expect(() => controller.end()).not.toThrow();
         expect(scrollHost.scrollTop).toBe(50);
+        expect(controller.hasMomentum()).toBe(false);
         expect(() => controller.cancel("layout")).not.toThrow();
         expect(() => controller.cancel("layout")).not.toThrow();
 

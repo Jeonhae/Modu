@@ -1,6 +1,7 @@
 export interface ReflowScrollPoint {
     x: number;
     y: number;
+    timeStamp?: number;
 }
 
 export type ReflowScrollCancelReason =
@@ -19,9 +20,11 @@ export interface ReflowScrollControllerHost {
     onProgress: (position: { top: number; left: number; deltaY: number }) => void;
 }
 
-function isFiniteNumber(value: number): boolean {
+function isFiniteNumber(value: unknown): value is number {
     return typeof value === "number" && Number.isFinite(value);
 }
+
+const MAX_FRAME_DT = 50;
 
 /**
  * Pointer-driven scroll panning and momentum for the reflow scroll host.
@@ -35,11 +38,13 @@ export class ReflowScrollController {
     private active = false;
     private momentum = false;
     private lastPoint: ReflowScrollPoint | null = null;
+    private lastPointAt: number | null = null;
     private velocity = 0;
     private rafId: number | null = null;
     private frameToken = 0;
     private lastFrameAt = 0;
     private pendingProgress: { top: number; left: number; deltaY: number } | null = null;
+    private lastProgrammaticScroll: { top: number; left: number } | null = null;
 
     constructor(private readonly callbacks: ReflowScrollControllerHost) {}
 
@@ -47,6 +52,9 @@ export class ReflowScrollController {
         if (this.host === host) return;
         this.cancel("layout");
         this.host = host;
+        // Positions from the previous host cannot identify scroll events on the
+        // next host.
+        this.lastProgrammaticScroll = null;
     }
 
     isActive(): boolean {
@@ -62,6 +70,7 @@ export class ReflowScrollController {
         if (!this.host || !isFiniteNumber(point?.x) || !isFiniteNumber(point?.y)) return;
         this.active = true;
         this.lastPoint = { x: point.x, y: point.y };
+        this.lastPointAt = isFiniteNumber(point.timeStamp) ? point.timeStamp! : null;
         this.velocity = 0;
     }
 
@@ -70,9 +79,25 @@ export class ReflowScrollController {
         if (!isFiniteNumber(point?.x) || !isFiniteNumber(point?.y)) return;
         const dx = this.lastPoint.x - point.x;
         const dy = this.lastPoint.y - point.y;
+        let velocity = dy;
+        if (isFiniteNumber(point.timeStamp)) {
+            if (this.lastPointAt !== null) {
+                const rawDt = point.timeStamp! - this.lastPointAt;
+                if (isFiniteNumber(rawDt) && rawDt > 0) {
+                    const dt = Math.min(MAX_FRAME_DT, Math.max(1, rawDt));
+                    velocity = dy * (16 / dt);
+                }
+            }
+            this.lastPointAt = point.timeStamp!;
+        } else {
+            this.lastPointAt = null;
+        }
         this.lastPoint = { x: point.x, y: point.y };
-        this.velocity = dy;
+        this.velocity = velocity;
         this.applyScroll(dx, dy, true);
+        if (!this.scheduleFrame()) {
+            this.abandonFrame();
+        }
     }
 
     end(): void {
@@ -83,8 +108,7 @@ export class ReflowScrollController {
             const now = performance.now();
             this.lastFrameAt = isFiniteNumber(now) ? now : 0;
             if (!this.scheduleFrame()) {
-                this.momentum = false;
-                this.velocity = 0;
+                this.abandonFrame();
             }
             return;
         }
@@ -95,6 +119,7 @@ export class ReflowScrollController {
         this.active = false;
         this.momentum = false;
         this.lastPoint = null;
+        this.lastPointAt = null;
         this.velocity = 0;
         this.pendingProgress = null;
         this.frameToken += 1;
@@ -111,29 +136,56 @@ export class ReflowScrollController {
         }
     }
 
-    onExternalScroll(): void {
+    /**
+     * Handles a scroll event from the scroll host. Events caused by our own
+     * programmatic scroll write are ignored (and clear the matching marker).
+     * Returns true when the event was treated as an external scroll and any
+     * active pan/momentum was cancelled.
+     */
+    onExternalScroll(): boolean {
+        const marker = this.lastProgrammaticScroll;
+        this.lastProgrammaticScroll = null;
+        const host = this.host;
+        if (
+            marker
+            && host
+            && isFiniteNumber(host.scrollTop)
+            && isFiniteNumber(host.scrollLeft)
+            && host.scrollTop === marker.top
+            && host.scrollLeft === marker.left
+        ) {
+            return false;
+        }
         this.cancel("external-scroll");
+        return true;
     }
 
-    private applyScroll(dx: number, dy: number, queueProgress: boolean): void {
+    private abandonFrame(): void {
+        this.momentum = false;
+        this.velocity = 0;
+        this.pendingProgress = null;
+    }
+
+    private applyScroll(dx: number, dy: number, queueProgress: boolean): number {
         const host = this.host;
-        if (!host) return;
-        if (!isFiniteNumber(dx) || !isFiniteNumber(dy)) return;
+        if (!host) return 0;
+        if (!isFiniteNumber(dx) || !isFiniteNumber(dy)) return 0;
         const beforeTop = isFiniteNumber(host.scrollTop) ? host.scrollTop : 0;
         const beforeLeft = isFiniteNumber(host.scrollLeft) ? host.scrollLeft : 0;
         host.scrollLeft = beforeLeft + dx;
         host.scrollTop = beforeTop + dy;
         const afterTop = isFiniteNumber(host.scrollTop) ? host.scrollTop : beforeTop;
         const afterLeft = isFiniteNumber(host.scrollLeft) ? host.scrollLeft : beforeLeft;
-        const appliedDelta = afterTop - beforeTop;
+        const appliedDeltaY = afterTop - beforeTop;
+        this.lastProgrammaticScroll = { top: afterTop, left: afterLeft };
         if (queueProgress) {
             this.pendingProgress = {
                 top: afterTop,
                 left: afterLeft,
-                deltaY: appliedDelta,
+                deltaY: appliedDeltaY,
             };
-            this.scheduleFrame();
         }
+        return appliedDeltaY;
     }
 
     private scheduleFrame(): boolean {
@@ -169,12 +221,12 @@ export class ReflowScrollController {
         }
         if (!this.momentum || !this.host) return;
         if (!isFiniteNumber(this.velocity)) {
-            this.momentum = false;
+            this.abandonFrame();
             return;
         }
         let dt = 16;
         if (isFiniteNumber(time)) {
-            dt = Math.max(1, time - this.lastFrameAt);
+            dt = Math.min(MAX_FRAME_DT, Math.max(1, time - this.lastFrameAt));
             this.lastFrameAt = time;
         }
         if (!isFiniteNumber(dt) || dt <= 0) dt = 16;
@@ -184,7 +236,17 @@ export class ReflowScrollController {
             this.velocity = 0;
             return;
         }
-        this.applyScroll(0, this.velocity * (dt / 16), true);
-        this.scheduleFrame();
+        const applied = this.applyScroll(0, this.velocity * (dt / 16), true);
+        if (applied === 0) {
+            // The scroll host is already at its boundary; stop instead of
+            // burning frames on a zero-delta scroll.
+            this.momentum = false;
+            this.velocity = 0;
+            this.pendingProgress = null;
+            return;
+        }
+        if (!this.scheduleFrame()) {
+            this.abandonFrame();
+        }
     }
 }
