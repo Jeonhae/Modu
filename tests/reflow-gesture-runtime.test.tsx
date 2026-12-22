@@ -2159,3 +2159,15 @@ describe("foliate engine and viewport gesture integration", () => {
         }
     });
 });
+
+describe("reflow content layer hooks", () => {
+    it("returns no content layer before a section is loaded and exposes the scroll host", () => {
+        const paginator = createOpenPaginator([]);
+        try {
+            expect(paginator.getContentLayer()).toBeNull();
+            expect(paginator.getScrollHost()).toBeInstanceOf(HTMLElement);
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+});

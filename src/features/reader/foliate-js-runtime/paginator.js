@@ -329,6 +329,9 @@ class View {
     get document() {
         return this.#iframe.contentDocument
     }
+    get frame() {
+        return this.#iframe
+    }
     get contentSize() {
         return this.#contentSize
     }
@@ -2820,6 +2823,22 @@ export class Paginator extends HTMLElement {
         const index = this.sections.findLastIndex(section => section.linear !== 'no')
         return this.goTo({ index })
     }
+    getContentLayer() {
+        const view = this.#view
+        if (!view) return null
+        return {
+            mount: view.element,
+            frame: view.frame ?? null,
+            doc: view.document ?? null,
+            overlayer: view.overlayer ?? null,
+            index: this.#index,
+        }
+    }
+
+    getScrollHost() {
+        return this.#container ?? null
+    }
+
     getContents() {
         if (this.#view) return [{
             index: this.#index,
