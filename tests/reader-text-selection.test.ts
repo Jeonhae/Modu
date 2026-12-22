@@ -107,7 +107,10 @@ describe("reflow drawing-mode selection styles", () => {
     });
 });
 
-function makeSelectionControllerHarness(options: { failRangeAnchor?: boolean } = {}) {
+function makeSelectionControllerHarness(options: {
+    failRangeAnchor?: boolean;
+    setSelectionNavLockUntil?: (until: number) => void;
+} = {}) {
     const doc = document.implementation.createHTMLDocument("section");
     const listeners = new Map<string, Array<(event: any) => void>>();
     const winListeners = new Map<string, Array<(event: any) => void>>();
@@ -182,7 +185,7 @@ function makeSelectionControllerHarness(options: { failRangeAnchor?: boolean } =
         getViewScale: () => 2,
         getCFIFromRange: () => "epubcfi(/6/2!/4/2,/1:0,/1:5)",
         pendingTimeouts: new Set(),
-        setSelectionNavLockUntil: () => {},
+        setSelectionNavLockUntil: options.setSelectionNavLockUntil ?? (() => {}),
         getLastAnnotationActivatedAt: () => 0,
         onSelectionCleared,
         onSelectionInteractionStart,
@@ -2902,6 +2905,181 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         vi.advanceTimersByTime(100);
         expect(docBlur.selections()).toHaveLength(0);
         docBlur.controller.destroy();
+        vi.useRealTimers();
+    });
+
+    it("owns an external reflow selection and commits once at end without iframe auto-capture", () => {
+        const navLock = vi.fn();
+        const h = makeSelectionControllerHarness({ setSelectionNavLockUntil: navLock });
+        const p = h.doc.createElement("p");
+        p.textContent = "hello world";
+        h.doc.body.append(p);
+        const text = p.firstChild as Text;
+        (h.doc as any).caretRangeFromPoint = vi.fn((x: number) => {
+            const range = h.doc.createRange();
+            range.setStart(text, x < 50 ? 0 : 5);
+            range.collapse(true);
+            return range;
+        });
+        const selection = h.doc.getSelection() as any;
+        let selectedText = "";
+        selection.setBaseAndExtent = vi.fn((baseNode: Node, baseOffset: number, _extentNode: Node, extentOffset: number) => {
+            const start = Math.min(baseOffset, extentOffset);
+            const end = Math.max(baseOffset, extentOffset);
+            selectedText = (baseNode as Text).data.slice(start, end);
+            selection.isCollapsed = start === end;
+            selection.rangeCount = start === end ? 0 : 1;
+            selection.toString = () => selectedText;
+        });
+        h.controller.setupIframeSelectionListener(h.callback);
+
+        expect(h.controller.beginExternalSelection({ pointerId: 1, doc: h.doc, sectionIndex: 0, x: 10, y: 10 })).toBe(true);
+        expect((h.doc as any).__modu_external_selection_active).toBe(true);
+        expect(h.onSelectionInteractionStart).toHaveBeenCalledTimes(1);
+        expect(h.controller.updateExternalSelection({ doc: h.doc, x: 100, y: 10 })).toBe(true);
+        expect(selection.setBaseAndExtent).toHaveBeenCalledWith(text, 0, text, 5);
+
+        // An iframe selectionchange during the external gesture must not schedule auto-capture.
+        h.setSelection("hello");
+        vi.advanceTimersByTime(500);
+        expect(h.callback).not.toHaveBeenCalled();
+        expect(h.controller.updateExternalSelection({
+            doc: document.implementation.createHTMLDocument("other"),
+            x: 100,
+            y: 10,
+        })).toBe(false);
+
+        const commitAt = Date.now();
+        h.controller.endExternalSelection({ doc: h.doc, x: 100, y: 10 });
+        expect((h.doc as any).__modu_external_selection_active).toBe(false);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        expect(h.callback.mock.calls[0][0]).toMatchObject({
+            sectionIndex: 0,
+            cfi: "epubcfi(/6/2!/4/2,/1:0,/1:5)",
+            text: "hello",
+            viewScale: 2,
+        });
+        expect(navLock).toHaveBeenCalledWith(commitAt + 2000);
+
+        // A second end without begin does not commit again.
+        h.controller.endExternalSelection({ doc: h.doc, x: 100, y: 10 });
+        expect(h.callback).toHaveBeenCalledTimes(1);
+
+        // A fresh external gesture recommits the same selection identity.
+        expect(h.controller.beginExternalSelection({ pointerId: 2, doc: h.doc, sectionIndex: 0, x: 10, y: 10 })).toBe(true);
+        h.setSelectionValue("hello");
+        h.controller.endExternalSelection({ doc: h.doc, x: 100, y: 10 });
+        expect(h.callback).toHaveBeenCalledTimes(2);
+        h.controller.destroy();
+    });
+
+    it("rejects non-text external starts, cancels without commit, and validates doc and callback", () => {
+        const h = makeSelectionControllerHarness();
+        const p = h.doc.createElement("p");
+        p.textContent = "hello world";
+        h.doc.body.append(p);
+        const text = p.firstChild as Text;
+        const makeCaretRange = (node: Node, offset: number) => {
+            const range = h.doc.createRange();
+            range.setStart(node, offset);
+            range.collapse(true);
+            return range;
+        };
+        (h.doc as any).caretRangeFromPoint = vi.fn((x: number) => x < 50 ? makeCaretRange(text, 2) : makeCaretRange(p, 0));
+        h.controller.setupIframeSelectionListener(h.callback);
+
+        expect(h.controller.beginExternalSelection({ pointerId: 1, doc: h.doc, sectionIndex: 0, x: 100, y: 10 })).toBe(false);
+        expect((h.doc as any).__modu_external_selection_active).toBeFalsy();
+        expect(h.onSelectionInteractionStart).not.toHaveBeenCalled();
+
+        (h.doc as any).caretRangeFromPoint = vi.fn(() => makeCaretRange(text, 2));
+        expect(h.controller.beginExternalSelection({ pointerId: 1, doc: h.doc, sectionIndex: 0, x: 10, y: 10 })).toBe(true);
+        expect((h.doc as any).__modu_external_selection_active).toBe(true);
+        h.setSelectionValue("hello");
+        h.controller.cancelExternalSelection();
+        expect((h.doc as any).__modu_external_selection_active).toBe(false);
+        h.controller.endExternalSelection({ doc: h.doc, x: 10, y: 10 });
+        vi.advanceTimersByTime(500);
+        expect(h.callback).not.toHaveBeenCalled();
+
+        expect(h.controller.beginExternalSelection({ pointerId: 2, doc: h.doc, sectionIndex: 0, x: 10, y: 10 })).toBe(true);
+        const other = document.implementation.createHTMLDocument("other");
+        h.controller.endExternalSelection({ doc: other, x: 10, y: 10 });
+        expect(h.callback).not.toHaveBeenCalled();
+        expect((h.doc as any).__modu_external_selection_active).toBe(false);
+
+        expect(h.controller.beginExternalSelection({ pointerId: 3, doc: h.doc, sectionIndex: 0, x: 10, y: 10 })).toBe(true);
+        h.setSelection("hello");
+        const override = vi.fn();
+        h.controller.endExternalSelection({ doc: h.doc, x: 10, y: 10, callback: override });
+        expect(override).toHaveBeenCalledTimes(1);
+        expect(h.callback).not.toHaveBeenCalled();
+        h.controller.destroy();
+    });
+
+    it("clears external gesture state and suppression flags on destroy", () => {
+        const h = makeSelectionControllerHarness();
+        const p = h.doc.createElement("p");
+        p.textContent = "hello";
+        h.doc.body.append(p);
+        const text = p.firstChild as Text;
+        (h.doc as any).caretRangeFromPoint = vi.fn(() => {
+            const range = h.doc.createRange();
+            range.setStart(text, 0);
+            range.collapse(true);
+            return range;
+        });
+        h.controller.setupIframeSelectionListener(h.callback);
+        expect(h.controller.beginExternalSelection({ pointerId: 1, doc: h.doc, sectionIndex: 0, x: 10, y: 10 })).toBe(true);
+        expect((h.doc as any).__modu_external_selection_active).toBe(true);
+        h.setSelectionValue("hello");
+
+        h.controller.destroy();
+        expect("__modu_external_selection_active" in h.doc).toBe(false);
+        expect((h.controller as any).externalGestureActive).toBe(false);
+        expect((h.controller as any).externalGestureAnchor).toBeNull();
+        expect((h.controller as any).externalGestureKeys.size).toBe(0);
+        h.controller.endExternalSelection({ doc: h.doc, x: 10, y: 10 });
+        vi.advanceTimersByTime(500);
+        expect(h.callback).not.toHaveBeenCalled();
+    });
+
+    it("suppresses injected fallback auto-capture while external selection owns the document", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
+        const doc = document.implementation.createHTMLDocument("fallback-external-owner");
+        const node = {};
+        const range = {
+            startContainer: node,
+            startOffset: 0,
+            endContainer: node,
+            endOffset: 5,
+            getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+        };
+        const { controller, postMessage } = runFallbackSelectionScript(doc, () => ({
+            isCollapsed: false,
+            rangeCount: 1,
+            toString: () => "hello",
+            getRangeAt: () => range,
+        }));
+        const selections = () => postMessage.mock.calls
+            .map(([data]: any[]) => data)
+            .filter((data) => data?.type === "foliate-selection");
+
+        doc.dispatchEvent(new Event("selectionchange"));
+        (doc as any).__modu_external_selection_active = true;
+        vi.advanceTimersByTime(100);
+        expect(selections()).toHaveLength(0);
+
+        doc.dispatchEvent(new Event("selectionchange"));
+        vi.advanceTimersByTime(100);
+        expect(selections()).toHaveLength(0);
+
+        (doc as any).__modu_external_selection_active = false;
+        doc.dispatchEvent(new Event("selectionchange"));
+        vi.advanceTimersByTime(20);
+        expect(selections()).toHaveLength(1);
+        controller.destroy();
         vi.useRealTimers();
     });
 });
