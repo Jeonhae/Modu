@@ -124,6 +124,53 @@ function makeRendererHarness(options: { resolveNavigation?: (target: string) => 
     return { renderer, view, doc, paragraph, mock, contents, resolveNavigation };
 }
 
+function makeInteractionHarness(options: { capture?: boolean; tool?: "pen" | "eraser" } = {}) {
+    const { doc, paragraph } = makeSectionDoc();
+    const mock = makeOverlayerMock();
+    const contents = [{ index: 0, doc, overlayer: mock.overlayer }];
+    const setPointerCapture = vi.fn();
+    const releasePointerCapture = vi.fn();
+    if (options.capture) {
+        for (const element of [doc.documentElement, doc.body, paragraph]) {
+            Object.defineProperty(element, "setPointerCapture", { configurable: true, value: setPointerCapture });
+            Object.defineProperty(element, "releasePointerCapture", { configurable: true, value: releasePointerCapture });
+        }
+    }
+    const renderer = {
+        getContents: () => contents,
+        findContent: (sectionIndex: number, targetDoc?: Document | null) =>
+            contents.find((content) => content.index === sectionIndex && (!targetDoc || content.doc === targetDoc)),
+        getAnchorCache: () => ({ generation: 0, clear: vi.fn() }),
+        getV2MeasurementCache: () => new ReflowV2MeasurementCache(),
+        addLocalStroke: vi.fn(),
+        removeLocalStroke: vi.fn(),
+        getAnnotations: () => [],
+        resolvePointsForAnnotation: vi.fn(() => []),
+    };
+    const view = {
+        renderer: { getContents: () => contents },
+        getCFI: vi.fn(() => "block-cfi"),
+        resolveNavigation: vi.fn(),
+    };
+    const interaction = new FoliateInkInteractionController({
+        getView: () => view,
+        getRenderScale: () => 1,
+        isFixedLayout: () => false,
+    }, renderer as never);
+    interaction.configure({ tool: options.tool ?? "pen", bookId: "book-1" });
+    return {
+        interaction,
+        renderer,
+        doc,
+        paragraph,
+        mock,
+        contents,
+        view,
+        setPointerCapture,
+        releasePointerCapture,
+    };
+}
+
 function dispatchPointer(
     target: EventTarget,
     type: string,
@@ -531,6 +578,77 @@ describe("FoliateInkInteractionController extracted state", () => {
         dispatchPointer(doc, "pointerup", { clientX: 50, clientY: 400, pointerId: 4, button: 0 });
         expect(interaction.hasActiveGesture()).toBe(false);
         interaction.destroy();
+    });
+
+    it("keeps captured pen and eraser gestures alive across transient pointerleave and pointerout", () => {
+        for (const tool of ["pen", "eraser"] as const) {
+            const harness = makeInteractionHarness({ capture: true, tool });
+            dispatchPointer(harness.doc, "pointerdown", { clientX: 10, clientY: 20, pointerId: 6 });
+            expect(harness.interaction.hasActiveGesture(), `${tool} down`).toBe(true);
+            expect(harness.setPointerCapture).toHaveBeenCalledWith(6);
+
+            dispatchPointer(harness.doc.documentElement, "pointerleave", { pointerId: 6 });
+            expect(harness.interaction.hasActiveGesture(), `${tool} leave`).toBe(true);
+            dispatchPointer(harness.doc, "pointerout", { pointerId: 6 });
+            expect(harness.interaction.hasActiveGesture(), `${tool} out`).toBe(true);
+
+            dispatchPointer(harness.doc, "pointermove", { clientX: 40, clientY: 20, pointerId: 6 });
+            dispatchPointer(harness.doc, "pointerup", { clientX: 40, clientY: 20, pointerId: 6, button: 0 });
+            expect(harness.interaction.hasActiveGesture(), `${tool} up`).toBe(false);
+            if (tool === "pen") {
+                expect(harness.renderer.addLocalStroke).toHaveBeenCalledTimes(1);
+            }
+            expect(harness.releasePointerCapture).toHaveBeenCalledWith(6);
+            harness.interaction.destroy();
+        }
+    });
+
+    it("cancels uncaptured pens on leave/out and discards captured strokes on cancel, lost capture, or a second pointer", () => {
+        const uncapturedLeave = makeInteractionHarness({ capture: false });
+        dispatchPointer(uncapturedLeave.doc, "pointerdown", { clientX: 10, clientY: 20, pointerId: 1 });
+        expect(uncapturedLeave.interaction.hasActiveGesture()).toBe(true);
+        dispatchPointer(uncapturedLeave.doc.documentElement, "pointerleave", { pointerId: 1 });
+        expect(uncapturedLeave.interaction.hasActiveGesture()).toBe(false);
+        expect(uncapturedLeave.renderer.addLocalStroke).not.toHaveBeenCalled();
+        uncapturedLeave.interaction.destroy();
+
+        const uncapturedOut = makeInteractionHarness({ capture: false });
+        dispatchPointer(uncapturedOut.doc, "pointerdown", { clientX: 10, clientY: 20, pointerId: 1 });
+        expect(uncapturedOut.interaction.hasActiveGesture()).toBe(true);
+        dispatchPointer(uncapturedOut.doc, "pointerout", { pointerId: 1 });
+        expect(uncapturedOut.interaction.hasActiveGesture()).toBe(false);
+        expect(uncapturedOut.renderer.addLocalStroke).not.toHaveBeenCalled();
+        uncapturedOut.interaction.destroy();
+
+        const cancelled = makeInteractionHarness({ capture: true });
+        dispatchPointer(cancelled.doc, "pointerdown", { clientX: 10, clientY: 20, pointerId: 2 });
+        dispatchPointer(cancelled.doc, "pointermove", { clientX: 30, clientY: 20, pointerId: 2 });
+        const cancelEvent = dispatchPointer(cancelled.doc, "pointercancel", { pointerId: 2 });
+        expect(cancelEvent.defaultPrevented).toBe(true);
+        expect(cancelled.interaction.hasActiveGesture()).toBe(false);
+        expect(cancelled.renderer.addLocalStroke).not.toHaveBeenCalled();
+        cancelled.interaction.destroy();
+
+        const lostCapture = makeInteractionHarness({ capture: true });
+        dispatchPointer(lostCapture.doc, "pointerdown", { clientX: 10, clientY: 20, pointerId: 3 });
+        dispatchPointer(lostCapture.doc, "pointermove", { clientX: 30, clientY: 20, pointerId: 3 });
+        dispatchPointer(lostCapture.doc, "lostpointercapture", { pointerId: 3 });
+        expect(lostCapture.interaction.hasActiveGesture()).toBe(false);
+        expect(lostCapture.renderer.addLocalStroke).not.toHaveBeenCalled();
+        lostCapture.interaction.destroy();
+
+        const secondPointer = makeInteractionHarness({ capture: true });
+        dispatchPointer(secondPointer.doc, "pointerdown", { clientX: 10, clientY: 20, pointerId: 4 });
+        expect(secondPointer.interaction.hasActiveGesture()).toBe(true);
+        const secondEvent = dispatchPointer(secondPointer.doc, "pointerdown", {
+            clientX: 20,
+            clientY: 20,
+            pointerId: 5,
+        });
+        expect(secondEvent.defaultPrevented).toBe(false);
+        expect(secondPointer.interaction.hasActiveGesture()).toBe(false);
+        expect(secondPointer.renderer.addLocalStroke).not.toHaveBeenCalled();
+        secondPointer.interaction.destroy();
     });
 
     it("divides reflow eraser hit tolerance by view scale while keeping base stroke width", () => {

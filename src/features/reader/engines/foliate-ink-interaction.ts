@@ -41,6 +41,20 @@ import { resolveEraserTolerance } from "../lib/reader-view-scale";
 
 export type FoliateInkTool = "none" | "pen" | "eraser";
 
+export interface ReflowInkPointerInput {
+    phase: "down" | "move" | "up" | "cancel";
+    pointerId: number;
+    pointerType: string;
+    button?: number;
+    isPrimary?: boolean;
+    clientX: number;
+    clientY: number;
+    pressure?: number;
+    coalesced?: Array<{ x: number; y: number }>;
+    doc: Document;
+    sectionIndex: number;
+}
+
 export interface FoliateInkDrawingOptions {
     tool?: FoliateInkTool;
     color?: HighlightColor;
@@ -129,6 +143,28 @@ interface ComicEraserGesture {
 
 type InkGesture = InkPenGesture | InkEraserGesture | ComicPenGesture | ComicEraserGesture;
 
+function createReflowInkEvent(input: ReflowInkPointerInput): Event & Record<string, any> {
+    const event = new Event(`external-${input.phase}`, { cancelable: true }) as any;
+    Object.assign(event, {
+        clientX: input.clientX,
+        clientY: input.clientY,
+        pointerId: input.pointerId,
+        pointerType: input.pointerType,
+        button: input.button ?? 0,
+        isPrimary: input.isPrimary !== false,
+        preventDefault: () => {},
+        stopPropagation: () => {},
+        stopImmediatePropagation: () => {},
+    });
+    if (input.coalesced?.length) {
+        event.getCoalescedEvents = () => input.coalesced!.map((point) => ({
+            clientX: point.x,
+            clientY: point.y,
+        }));
+    }
+    return event;
+}
+
 /**
  * Reflowable ink pointer interaction: drawing/erasing mode configuration,
  * per-section document listeners and style suppression, gesture lifecycle and
@@ -213,6 +249,37 @@ export class FoliateInkInteractionController {
 
     hasActiveGesture(): boolean {
         return this.gesture !== null;
+    }
+
+    handleReflowPointer(input: ReflowInkPointerInput): boolean {
+        if (!this.isDrawingSupported() || this.host.isComic?.() === true || this.host.isFixedLayout()) {
+            return false;
+        }
+        const session = this.ensureReflowExternalSession(input.doc, input.sectionIndex);
+        const event = createReflowInkEvent(input);
+        if (input.phase === "down") {
+            this.handlePointerDown(session, event, { capture: false, stop: false });
+        } else if (input.phase === "move") {
+            this.handlePointerMove(session, event);
+        } else if (input.phase === "up") {
+            this.handlePointerUp(session, event);
+        } else {
+            this.handlePointerCancel(session, event);
+        }
+        return true;
+    }
+
+    private ensureReflowExternalSession(doc: Document, sectionIndex: number): InkDocSession {
+        const existing = this.docSessions.get(doc);
+        if (existing && existing.sectionIndex === sectionIndex) return existing;
+        return {
+            scopeTarget: doc,
+            doc,
+            win: doc.defaultView ?? null,
+            sectionIndex,
+            styles: new Map(),
+            cleanup: () => {},
+        };
     }
 
     cancelActiveGesture(): void {
@@ -978,7 +1045,11 @@ export class FoliateInkInteractionController {
         this.updateComicPreview(gesture);
     }
 
-    private handlePointerDown(session: InkDocSession, event: Event): void {
+    private handlePointerDown(
+        session: InkDocSession,
+        event: Event,
+        options: { capture?: boolean; stop?: boolean } = {},
+    ): void {
         if (!this.isDrawingSupported()) return;
         const pointerId = this.readPointerId(event);
         const isPrimary = (event as { isPrimary?: unknown }).isPrimary;
@@ -992,15 +1063,15 @@ export class FoliateInkInteractionController {
         }
         const button = this.readPointerButton(event);
         if (button !== undefined && button !== 0) {
-            this.stopEvent(event);
+            if (options.stop !== false) this.stopEvent(event);
             return;
         }
         if (isPrimary === false) {
-            this.stopEvent(event);
+            if (options.stop !== false) this.stopEvent(event);
             return;
         }
 
-        this.stopEvent(event);
+        if (options.stop !== false) this.stopEvent(event);
 
         const point = this.readPointerPoint(event);
         if (!point) return;
@@ -1013,8 +1084,9 @@ export class FoliateInkInteractionController {
         const resolved = this.resolveContentForSession(session);
         if (!resolved || !session.doc) return;
         const doc = session.doc;
-        const captureTarget = this.resolveCaptureTarget(event, doc);
-        const captured = this.capturePointer(captureTarget, pointerId);
+        const shouldCapture = options.capture !== false;
+        const captureTarget = shouldCapture ? this.resolveCaptureTarget(event, doc) : null;
+        const captured = shouldCapture ? this.capturePointer(captureTarget, pointerId) : false;
 
         if (this.tool === "eraser") {
             const gesture: InkEraserGesture = {
@@ -1044,10 +1116,6 @@ export class FoliateInkInteractionController {
             bookId: this.bookId,
         };
         this.gesture = gesture;
-    }
-
-    private isPenGesture(gesture: InkGesture): boolean {
-        return gesture.kind === "pen" || gesture.kind === "comic-pen";
     }
 
     private handlePointerMove(session: InkDocSession, event: Event): void {
@@ -1160,7 +1228,7 @@ export class FoliateInkInteractionController {
         if (!gesture || !this.gestureMatchesSession(gesture, session)) return;
         const rawId = (event as { pointerId?: unknown }).pointerId;
         if (typeof rawId === "number" && Number.isFinite(rawId) && rawId !== gesture.pointerId) return;
-        if (this.isPenGesture(gesture) || !gesture.captured) {
+        if (!gesture.captured) {
             this.cancelActiveGesture();
         }
     }
@@ -1205,7 +1273,7 @@ export class FoliateInkInteractionController {
         if (typeof rawId === "number" && Number.isFinite(rawId) && rawId !== gesture.pointerId) return;
         const related = (event as { relatedTarget?: unknown }).relatedTarget;
         if (this.isRelatedTargetInsideSession(session, related)) return;
-        if (this.isPenGesture(gesture) || !gesture.captured) {
+        if (!gesture.captured) {
             this.cancelActiveGesture();
         }
     }

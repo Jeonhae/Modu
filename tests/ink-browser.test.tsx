@@ -383,26 +383,39 @@ describe("reflowable pen drawing", () => {
         expect(mock.strokes.has(INK_PREVIEW_KEY)).toBe(false);
     });
 
-    it("discards an unfinished pen stroke on pointercancel, leave, out, lost capture and blur", () => {
+    it("keeps a captured pen stroke alive across transient pointerleave and pointerout", () => {
+        const onAdd = vi.fn();
+        const { engine, section, mock } = makeHarness();
+        const capture = vi.fn();
+        const release = vi.fn();
+        Object.assign(section.doc.documentElement, { setPointerCapture: capture, releasePointerCapture: release });
+        engine.setInkDrawing({ tool: "pen", bookId: "book-1", onAdd });
+
+        dispatchPointer(section.doc, "pointerdown", { clientX: 10, clientY: 10, pointerId: 5, buttons: 1 });
+        dispatchPointer(section.doc, "pointermove", { clientX: 30, clientY: 10, pointerId: 5, buttons: 1 });
+        expect(capture).toHaveBeenCalledWith(5);
+        expect(mock.strokes.has(INK_PREVIEW_KEY)).toBe(true);
+
+        const leave = new Event("pointerleave", { cancelable: true });
+        Object.defineProperty(leave, "pointerId", { value: 5 });
+        section.doc.documentElement.dispatchEvent(leave);
+        expect(mock.strokes.has(INK_PREVIEW_KEY)).toBe(true);
+
+        dispatchPointer(section.doc, "pointerout", { pointerId: 5, relatedTarget: document.body });
+        expect(mock.strokes.has(INK_PREVIEW_KEY)).toBe(true);
+
+        dispatchPointer(section.doc, "pointermove", { clientX: 50, clientY: 10, pointerId: 5, buttons: 1 });
+        dispatchPointer(section.doc, "pointerup", { clientX: 50, clientY: 10, pointerId: 5, buttons: 0 });
+        expect(onAdd).toHaveBeenCalledTimes(1);
+        expect(release).toHaveBeenCalledWith(5);
+        engine.setInkDrawing({ tool: "none" });
+    });
+
+    it("discards an unfinished pen stroke on pointercancel, lost capture and blur", () => {
         const cases: Array<{ name: string; cancel: (target: EventTarget, doc: Document) => void }> = [
             {
                 name: "pointercancel",
                 cancel: (target) => dispatchPointer(target, "pointercancel", { pointerId: 5, clientX: 30, clientY: 30 }),
-            },
-            {
-                name: "pointerleave",
-                cancel: (_target, doc) => {
-                    const event = new Event("pointerleave", { cancelable: true });
-                    Object.defineProperty(event, "pointerId", { value: 5 });
-                    doc.documentElement.dispatchEvent(event);
-                },
-            },
-            {
-                name: "pointerout-leaving",
-                cancel: (target) => dispatchPointer(target, "pointerout", {
-                    pointerId: 5,
-                    relatedTarget: document.body,
-                }),
             },
             {
                 name: "lostpointercapture",
