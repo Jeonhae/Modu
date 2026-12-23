@@ -4,6 +4,7 @@ import { useEffect, useRef, useCallback, forwardRef, useImperativeHandle, useSta
 import { useDocumentReader } from '../hooks/useDocumentReader';
 import { FootnotePopover } from './FootnotePopover';
 import type { FootnoteData, MediaOverlayPlayer } from '../engines/foliate-engine';
+import type { ReflowScrollCancelReason } from '../engines/reflow-scroll-controller';
 import { cn } from "../../../core/lib/utils";
 import { PageLoader } from "../../../ui";
 import { isFixedLayout, type DocLocation, type DocMetadata, type TocItem, type HighlightColor, type Annotation, type BookFormat, type InkWidthLevel, type ReaderSettings } from "../../../core/types";
@@ -49,6 +50,7 @@ export interface ReaderViewportHandle {
     loadAnnotations: (annotations: Annotation[]) => Promise<void>;
     getSelectionFromDocument: (sectionIndex?: number) => { text: string; cfi: string; sectionIndex: number } | null;
     clearSelection: () => void;
+    cancelReflowInteractions: (reason?: ReflowScrollCancelReason) => void;
     
     getSectionFractions: () => number[];
     
@@ -236,6 +238,9 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         loadAnnotations: (annotations: Annotation[]) => loadAnnotations(annotations),
         getSelectionFromDocument: (sectionIndex?: number) => getSelection(sectionIndex),
         clearSelection: () => clearSelection(),
+        cancelReflowInteractions: (reason) => {
+            getEngine()?.cancelReflowInteractions?.(reason);
+        },
         getVisibleTextForTts: () => getVisibleTextForTts(),
         getAllSectionsForAudio: () => getAllSectionsForAudio(),
         getNextPageTextForTts: () => getNextPageTextForTts(),

@@ -2516,6 +2516,8 @@ export class FoliateSelectionController {
         x: number;
         y: number;
         pointerType?: ExternalSelectionPointerType;
+        /** Explicit focus caret (word/paragraph expansion) instead of hit-testing x/y. */
+        focusCaret?: ReflowCaret;
     }): boolean {
         const state = this.externalGestureAnchor;
         if (!state || !input?.doc || state.doc !== input.doc) return false;
@@ -2533,7 +2535,13 @@ export class FoliateSelectionController {
                 this.host.onSelectionDragConfirmed?.();
             }
         }
-        const focus = resolveCaretFromPoint(input.doc, input.x, input.y);
+        const explicitFocus = input.focusCaret;
+        const focus = explicitFocus
+            && explicitFocus.node
+            && typeof explicitFocus.offset === "number"
+            && Number.isFinite(explicitFocus.offset)
+            ? explicitFocus
+            : resolveCaretFromPoint(input.doc, input.x, input.y);
         if (!focus) return false;
         const applied = setSelectionFromCaret(input.doc, state.anchor, focus);
         if (applied) {
@@ -2548,6 +2556,8 @@ export class FoliateSelectionController {
         y: number;
         pointerType: ExternalSelectionPointerType;
         callback?: (selection: ReaderTextSelection) => void;
+        /** Explicit focus caret (word/paragraph expansion) instead of x/y hit-testing. */
+        focusCaret?: ReflowCaret;
     }): void {
         const state = this.externalGestureAnchor;
         if (!state) return;
@@ -2578,7 +2588,16 @@ export class FoliateSelectionController {
             state.dragConfirmed = true;
             this.host.onSelectionDragConfirmed?.();
         }
-        if (hasEndPoint) {
+        const explicitFocus = input.focusCaret;
+        const explicitFocusValid = Boolean(
+            explicitFocus
+            && explicitFocus.node
+            && typeof explicitFocus.offset === "number"
+            && Number.isFinite(explicitFocus.offset),
+        );
+        if (explicitFocus && explicitFocusValid) {
+            setSelectionFromCaret(targetDoc, state.anchor, explicitFocus);
+        } else if (hasEndPoint) {
             const focus = resolveCaretFromPoint(targetDoc, input.x, input.y);
             if (focus) {
                 setSelectionFromCaret(targetDoc, state.anchor, focus);

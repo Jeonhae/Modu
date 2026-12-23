@@ -172,6 +172,7 @@ function makeEngineHarness(options: {
         getContentLayer: () => layer,
         getScrollHost: () => scrollHost,
         setAttribute: vi.fn(),
+        removeAttribute: vi.fn(),
         setZoomFocalPoint: vi.fn(),
         clearZoomFocalPoint: vi.fn(),
         scrollStageBy: vi.fn(),
@@ -707,7 +708,7 @@ describe("runtime reflow input engine integration", () => {
         }
     });
 
-    it("pans scroll flow by pinch midpoint delta with negative natural direction", () => {
+    it("pans scroll flow by pinch midpoint delta and applies pinch scale and focal zoom", () => {
         const h = makeEngineHarness({ flow: "scroll" });
         try {
             const surface = h.surface()!;
@@ -721,12 +722,43 @@ describe("runtime reflow input engine integration", () => {
                 pointerType: "touch", pointerId: 2, clientX: 240, clientY: 100,
             });
             expect(h.renderer.scrollBy).toHaveBeenCalledWith(-20, 0);
+            expect(h.renderer.setZoomFocalPoint).toHaveBeenLastCalledWith(150, 90, 1.4, true);
             dispatchPointer(surface, "pointerup", {
                 pointerType: "touch", pointerId: 1, clientX: 100, clientY: 100,
             });
+            expect(h.engine.getZoomLevel()).toBeCloseTo(1.4);
+            expect(h.onZoomGestureChange).toHaveBeenLastCalledWith(140, { x: 150, y: 90 });
             dispatchPointer(surface, "pointerup", {
                 pointerType: "touch", pointerId: 2, clientX: 240, clientY: 100,
             });
+        } finally {
+            h.cleanup();
+        }
+    });
+
+    it("pans the stage for paged zoomed single-finger touch drags with natural direction", () => {
+        const h = makeEngineHarness({ flow: "paged" });
+        try {
+            h.engine.setZoomLevel(1.5);
+            h.renderer.scrollStageBy.mockClear();
+            const surface = h.surface()!;
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "touch", pointerId: 1, clientX: 200, clientY: 100,
+            });
+            dispatchPointer(surface, "pointermove", {
+                pointerType: "touch", pointerId: 1, clientX: 160, clientY: 100,
+            });
+            expect(h.renderer.scrollStageBy).toHaveBeenLastCalledWith(40, 0, false);
+            dispatchPointer(surface, "pointermove", {
+                pointerType: "touch", pointerId: 1, clientX: 180, clientY: 100,
+            });
+            expect(h.renderer.scrollStageBy).toHaveBeenLastCalledWith(-20, 0, false);
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "touch", pointerId: 1, clientX: 180, clientY: 100,
+            });
+            expect(h.view.next).not.toHaveBeenCalled();
+            expect(h.view.prev).not.toHaveBeenCalled();
+            expect(h.onViewportTap).not.toHaveBeenCalled();
         } finally {
             h.cleanup();
         }
@@ -798,6 +830,257 @@ describe("runtime reflow input engine integration", () => {
             expect(layerMount.querySelectorAll("button")).toHaveLength(0);
         } finally {
             h.cleanup();
+        }
+    });
+
+    it("auto-hides and restores the surface cursor after 1000ms inactivity when autohide-cursor is set", () => {
+        vi.useFakeTimers();
+        const h = makeEngineHarness();
+        try {
+            let autohide = false;
+            (h.view as any).hasAttribute = vi.fn((name: string) => name === "autohide-cursor" && autohide);
+            const surface = h.surface()!;
+            const hoverText = () => dispatchPointer(surface, "pointermove", {
+                pointerType: "mouse", pointerId: 1, clientX: 30, clientY: 30,
+            });
+
+            // Without the view attribute the cursor never hides.
+            hoverText();
+            expect(surface.style.cursor).toBe("text");
+            vi.advanceTimersByTime(5000);
+            expect(surface.style.cursor).toBe("text");
+            expect((h.engine as any).reflowCursorIdleTimer).toBeNull();
+
+            autohide = true;
+            hoverText();
+            expect(surface.style.cursor).toBe("text");
+            vi.advanceTimersByTime(999);
+            expect(surface.style.cursor).toBe("text");
+            vi.advanceTimersByTime(1);
+            expect(surface.style.cursor).toBe("none");
+
+            // Pointer movement restores the correct hover cursor and restarts the timer.
+            hoverText();
+            expect(surface.style.cursor).toBe("text");
+            vi.advanceTimersByTime(1000);
+            expect(surface.style.cursor).toBe("none");
+
+            // Tool/flow changes show the tool cursor and clear any idle timer.
+            h.engine.setReflowActiveTool("pen");
+            expect(surface.style.cursor).toBe("crosshair");
+            vi.advanceTimersByTime(2000);
+            expect(surface.style.cursor).toBe("crosshair");
+            hoverText();
+            vi.advanceTimersByTime(1000);
+            expect(surface.style.cursor).toBe("none");
+            h.engine.setFlow("scroll");
+            expect(surface.style.cursor).toBe("crosshair");
+
+            // Loading/error disable resets and shows the cursor, then hides timer cleanly.
+            hoverText();
+            vi.advanceTimersByTime(1000);
+            expect(surface.style.cursor).toBe("none");
+            h.engine.setReflowInputEnabled(false);
+            expect(surface.style.cursor).toBe("crosshair");
+            h.engine.setReflowInputEnabled(true);
+            expect(surface.style.cursor).toBe("crosshair");
+
+            // Blur and visibility deactivation reset the cursor and clear the timer.
+            hoverText();
+            vi.advanceTimersByTime(1000);
+            expect(surface.style.cursor).toBe("none");
+            window.dispatchEvent(new Event("blur"));
+            expect(surface.style.cursor).toBe("crosshair");
+            hoverText();
+            vi.advanceTimersByTime(1000);
+            expect(surface.style.cursor).toBe("none");
+            Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+            document.dispatchEvent(new Event("visibilitychange"));
+            expect(surface.style.cursor).toBe("crosshair");
+            Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+
+            // Section replacement resets cursor/timeout and has no stale hidden state.
+            hoverText();
+            vi.advanceTimersByTime(1000);
+            expect(surface.style.cursor).toBe("none");
+            const secondMount = document.createElement("div");
+            document.body.appendChild(secondMount);
+            mockRect(secondMount, 0, 0, 400, 800);
+            const secondFrame = document.createElement("iframe");
+            secondMount.appendChild(secondFrame);
+            mockRect(secondFrame, 20, 10, 400, 800);
+            defineSize(secondFrame, 400, 800);
+            const secondDoc = document.implementation.createHTMLDocument("second-cursor");
+            secondDoc.body.innerHTML = "<p>Second</p>";
+            const secondText = secondDoc.querySelector("p")!.firstChild as Text;
+            makeSelectionMock(secondDoc, secondText);
+            Object.defineProperty(secondDoc, "defaultView", { configurable: true, value: h.win });
+            h.setLayer({ mount: secondMount, frame: secondFrame, doc: secondDoc, overlayer: h.overlayer });
+            h.engine.syncReflowInputSurface();
+            expect(surface.style.cursor).toBe("crosshair");
+
+            // Destroy clears the idle timer.
+            dispatchPointer(surface, "pointermove", {
+                pointerType: "mouse", pointerId: 1, clientX: 50, clientY: 30,
+            });
+            expect((h.engine as any).reflowCursorIdleTimer).not.toBeNull();
+            h.engine.destroy();
+            expect((h.engine as any).reflowCursorIdleTimer).toBeNull();
+        } finally {
+            h.cleanup();
+        }
+    });
+
+    it("hands focus from toolbar/panel buttons to content without cancelling the gesture", () => {
+        const h = makeEngineHarness();
+        const toolbarButton = document.createElement("button");
+        document.body.appendChild(toolbarButton);
+        try {
+            toolbarButton.focus();
+            expect(document.activeElement).toBe(toolbarButton);
+            const surface = h.surface()!;
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "pen", pointerId: 1, clientX: 30, clientY: 30,
+            });
+            expect(h.win.focus).toHaveBeenCalledTimes(1);
+            expect((h.engine as any).reflowSelectionPointer).not.toBeNull();
+            const controller = (h.engine as any).selectionController;
+            expect(controller.updateExternalSelection({
+                doc: h.doc, x: 60, y: 20, pointerType: "pen",
+            })).toBe(true);
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "pen", pointerId: 1, clientX: 60, clientY: 30,
+            });
+
+            const link = h.doc.createElement("a");
+            link.href = "#target";
+            link.textContent = "link";
+            link.addEventListener("click", (event) => event.preventDefault());
+            const linkFocus = vi.spyOn(link, "focus");
+            h.doc.body.appendChild(link);
+            (h.doc as any).elementFromPoint = vi.fn(() => link);
+            toolbarButton.focus();
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "mouse", pointerId: 2, clientX: 30, clientY: 30,
+            });
+            expect(linkFocus).toHaveBeenCalledWith({ preventScroll: true });
+            expect((h.engine as any).pendingActivationTarget?.kind).toBe("interactive");
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "mouse", pointerId: 2, clientX: 30, clientY: 30,
+            });
+            expect(document.activeElement).toBe(toolbarButton);
+        } finally {
+            toolbarButton.remove();
+            h.cleanup();
+        }
+    });
+
+    it("selects a word on double-click and a paragraph on triple-click and commits once", () => {
+        vi.useFakeTimers();
+        const h = makeEngineHarness();
+        try {
+            const surface = h.surface()!;
+            const click = () => {
+                dispatchPointer(surface, "pointerdown", {
+                    pointerType: "mouse", pointerId: 1, clientX: 30, clientY: 30,
+                });
+                dispatchPointer(surface, "pointerup", {
+                    pointerType: "mouse", pointerId: 1, clientX: 30, clientY: 30,
+                });
+            };
+
+            click();
+            click();
+            vi.advanceTimersByTime(410);
+            expect(h.onTextSelected).toHaveBeenCalledTimes(1);
+            expect(h.onTextSelected.mock.calls[0][0]).toMatchObject({
+                sectionIndex: 0,
+                text: "Hello",
+            });
+
+            h.onTextSelected.mockClear();
+            click();
+            click();
+            click();
+            vi.advanceTimersByTime(410);
+            expect(h.onTextSelected).toHaveBeenCalledTimes(1);
+            expect(h.onTextSelected.mock.calls[0][0]).toMatchObject({
+                sectionIndex: 0,
+                text: "Hello world",
+            });
+        } finally {
+            h.cleanup();
+        }
+    });
+
+    it("toggles zoom around the tap focal point on touch double-tap without toggling chrome twice", () => {
+        vi.useFakeTimers();
+        const h = makeEngineHarness();
+        try {
+            const surface = h.surface()!;
+            const tap = () => {
+                dispatchPointer(surface, "pointerdown", {
+                    pointerType: "touch", pointerId: 1, clientX: 130, clientY: 70,
+                });
+                dispatchPointer(surface, "pointerup", {
+                    pointerType: "touch", pointerId: 1, clientX: 130, clientY: 70,
+                });
+            };
+
+            tap();
+            expect(h.onViewportTap).toHaveBeenCalledTimes(1);
+            expect(h.renderer.setZoomFocalPoint).not.toHaveBeenCalled();
+
+            tap();
+            expect(h.renderer.setZoomFocalPoint).toHaveBeenLastCalledWith(110, 60, 1.3, true);
+            expect(h.engine.getZoomLevel()).toBeCloseTo(1.3);
+            expect(h.onZoomGestureChange).toHaveBeenLastCalledWith(130, { x: 110, y: 60 });
+            expect(h.onViewportTap).toHaveBeenCalledTimes(1);
+            expect(h.onTextSelected).not.toHaveBeenCalled();
+
+            h.renderer.setZoomFocalPoint.mockClear();
+            h.onZoomGestureChange.mockClear();
+            tap();
+            tap();
+            expect(h.renderer.setZoomFocalPoint).toHaveBeenLastCalledWith(110, 60, 1, true);
+            expect(h.engine.getZoomLevel()).toBe(1);
+            expect(h.onZoomGestureChange).toHaveBeenLastCalledWith(100, { x: 110, y: 60 });
+            expect(h.onViewportTap).toHaveBeenCalledTimes(2);
+        } finally {
+            h.cleanup();
+        }
+    });
+
+    it("derives handle drag pointerType from pen and mouse handle events", () => {
+        for (const pointerType of ["pen", "mouse"] as const) {
+            vi.useFakeTimers();
+            const h = makeEngineHarness();
+            try {
+                h.setSelection("Hello");
+                h.doc.dispatchEvent(new Event("selectionchange"));
+                const handle = h.layerMount.querySelector<HTMLButtonElement>('[data-role="start"]')!;
+                const controller = (h.engine as any).selectionController;
+                const beginSpy = vi.spyOn(controller, "beginExternalSelection");
+                const updateSpy = vi.spyOn(controller, "updateExternalSelection");
+                const endSpy = vi.spyOn(controller, "endExternalSelection");
+                dispatchPointer(handle, "pointerdown", {
+                    pointerType, pointerId: 12, clientX: 30, clientY: 40,
+                });
+                expect(beginSpy).toHaveBeenCalledWith(expect.objectContaining({ pointerType }));
+                dispatchPointer(handle, "pointermove", {
+                    pointerType, pointerId: 12, clientX: 60, clientY: 40,
+                });
+                expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({ pointerType }));
+                dispatchPointer(handle, "pointerup", {
+                    pointerType, pointerId: 12, clientX: 60, clientY: 40,
+                });
+                expect(endSpy).toHaveBeenCalledWith(expect.objectContaining({ pointerType }));
+                vi.advanceTimersByTime(SELECTION_CAPTURE_DELAY + 5);
+                expect(h.onTextSelected).toHaveBeenCalledTimes(1);
+            } finally {
+                h.cleanup();
+                vi.useRealTimers();
+            }
         }
     });
 

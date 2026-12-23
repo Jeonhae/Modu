@@ -783,6 +783,149 @@ export function resolveCaretFromPoint(doc: Document, x: number, y: number): Refl
     return { node: candidate.node, offset };
 }
 
+export interface ReflowSelectionRange {
+    anchor: ReflowCaret;
+    focus: ReflowCaret;
+}
+
+export type ReflowSelectionGranularity = "word" | "paragraph";
+
+function isWordCharacter(char: string): boolean {
+    return Boolean(char) && /[\p{L}\p{N}_]/u.test(char);
+}
+
+interface WordSegmentBounds {
+    index: number;
+    end: number;
+}
+
+function collectWordSegments(text: string): WordSegmentBounds[] | null {
+    const Segmenter = (Intl as unknown as { Segmenter?: new (
+        locales?: string | string[],
+        options?: { granularity?: string },
+    ) => { segment: (value: string) => Iterable<{ segment: string; index: number }> } }).Segmenter;
+    if (typeof Segmenter !== "function") return null;
+    try {
+        const segmenter = new Segmenter(undefined, { granularity: "word" });
+        const result: WordSegmentBounds[] = [];
+        for (const part of segmenter.segment(text)) {
+            if (!part || typeof part.segment !== "string" || typeof part.index !== "number") continue;
+            if (part.segment.length <= 0) continue;
+            result.push({ index: part.index, end: part.index + part.segment.length });
+        }
+        return result.length > 0 ? result : null;
+    } catch {
+        return null;
+    }
+}
+
+function wordRangeForTextNode(node: Text, offset: number): ReflowSelectionRange | null {
+    const text = node.data;
+    const length = text.length;
+    if (length <= 0) return null;
+    const clamped = Math.max(0, Math.min(length, Math.round(Number.isFinite(offset) ? offset : 0)));
+    let reference = Math.min(clamped, length - 1);
+    if (reference > 0 && !isWordCharacter(text[reference] ?? "")
+        && isWordCharacter(text[reference - 1] ?? "")) {
+        reference -= 1;
+    }
+
+    const segments = collectWordSegments(text);
+    if (segments) {
+        const chosen = segments.find((segment) => reference >= segment.index && reference < segment.end)
+            ?? segments[segments.length - 1];
+        if (!chosen || chosen.end <= chosen.index) return null;
+        return {
+            anchor: { node, offset: chosen.index },
+            focus: { node, offset: chosen.end },
+        };
+    }
+
+    let start = reference;
+    let end = reference + 1;
+    if (isWordCharacter(text[reference] ?? "")) {
+        while (start > 0 && isWordCharacter(text[start - 1] ?? "")) start -= 1;
+        while (end < length && isWordCharacter(text[end] ?? "")) end += 1;
+    } else {
+        while (start > 0 && !/\s/.test(text[start - 1] ?? "") && !isWordCharacter(text[start - 1] ?? "")) {
+            start -= 1;
+        }
+        while (end < length && !/\s/.test(text[end] ?? "") && !isWordCharacter(text[end] ?? "")) {
+            end += 1;
+        }
+    }
+    if (end <= start) return null;
+    return {
+        anchor: { node, offset: start },
+        focus: { node, offset: end },
+    };
+}
+
+function nearestBlockForParagraph(doc: Document, caret: ReflowCaret): Element | null {
+    const node = caret.node;
+    let element: Element | null = isElementNode(node)
+        ? node
+        : node && isElementNode(node.parentElement) ? node.parentElement : null;
+    while (element) {
+        const tag = tagNameOf(element);
+        if (tag === "BODY" || tag === "HTML") break;
+        if (BLOCK_TAGS.has(tag)) return element;
+        element = isElementNode(element.parentElement) ? element.parentElement : null;
+    }
+    return isElementNode(doc.body) ? doc.body : isElementNode(doc.documentElement) ? doc.documentElement : null;
+}
+
+function paragraphRangeForCaret(doc: Document, caret: ReflowCaret): ReflowSelectionRange | null {
+    const block = nearestBlockForParagraph(doc, caret);
+    if (!block) return null;
+    const texts: Text[] = [];
+    const visit = (node: Node): void => {
+        if (isTextNode(node)) {
+            if (node.data.length > 0) texts.push(node);
+            return;
+        }
+        if (isElementNode(node)) {
+            const tag = tagNameOf(node);
+            if (NON_CONTENT_TAGS.has(tag)) return;
+            if (node !== block && isHiddenOrNonContentElement(node, doc)) return;
+        } else if (node.nodeType !== 9 && node.nodeType !== 11) {
+            return;
+        }
+        for (let child = node.firstChild; child; child = child.nextSibling) {
+            visit(child);
+        }
+    };
+    visit(block);
+    if (texts.length === 0) return null;
+    const first = texts[0];
+    const last = texts[texts.length - 1];
+    return {
+        anchor: { node: first, offset: 0 },
+        focus: { node: last, offset: last.data.length },
+    };
+}
+
+/**
+ * Expands a caret into a word or paragraph/block selection range. Word
+ * boundaries use `Intl.Segmenter` when available (including CJK text) and fall
+ * back to Unicode letter/number scanning; paragraph expansion selects all text
+ * inside the nearest block ancestor, across text-node boundaries.
+ */
+export function expandSelectionAtCaret(
+    doc: Document,
+    caret: ReflowCaret,
+    granularity: ReflowSelectionGranularity,
+): ReflowSelectionRange | null {
+    if (!doc || !caret || !caret.node) return null;
+    if (typeof caret.offset !== "number" || !Number.isFinite(caret.offset)) return null;
+    const node = caret.node;
+    if (granularity === "paragraph") {
+        return paragraphRangeForCaret(doc, caret);
+    }
+    if (!isTextNode(node)) return null;
+    return wordRangeForTextNode(node, caret.offset);
+}
+
 export function setSelectionFromCaret(
     doc: Document,
     anchor: ReflowCaret,

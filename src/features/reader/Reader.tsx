@@ -118,6 +118,7 @@ import {
 import { useReaderBookLoader } from "./hooks/useReaderBookLoader";
 import { useReaderAudioAndTts } from "./hooks/useReaderAudioAndTts";
 import { useReaderAnnotationsAndDictionary } from "./hooks/useReaderAnnotationsAndDictionary";
+import { useReflowPanelCancellation } from "./hooks/useReflowPanelCancellation";
 
 export { resolvePdfTargetPage };
 
@@ -1633,6 +1634,14 @@ const BookReaderPage = memo(function BookReaderPage() {
     useEffect(() => {
         if (activePanel) clearReflowSelection();
     }, [activePanel, clearReflowSelection]);
+
+    useReflowPanelCancellation(readerRef, {
+        activePanel,
+        annotationPanelOpen: annotationController.panelOpen,
+        showColorPicker,
+        showNoteEditor,
+        selectionBubble: Boolean(reflowSelection || pdfSelection),
+    });
 
     const [canGoBackState, setCanGoBackState] = useState(false);
     const [canGoForwardState, setCanGoForwardState] = useState(false);

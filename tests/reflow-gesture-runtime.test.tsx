@@ -15,8 +15,10 @@ vi.mock("../src/features/reader/hooks/useDocumentReader", () => ({
     default: hookMocks.useDocumentReader,
 }));
 
-import { ReaderViewport } from "../src/features/reader/components/ReaderViewport";
+import { ReaderViewport, type ReaderViewportHandle } from "../src/features/reader/components/ReaderViewport";
 import { useSettingsStore } from "../src/core/store";
+import { useReflowPanelCancellation } from "../src/features/reader/hooks/useReflowPanelCancellation";
+import { SelectionBubble } from "../src/features/reader/components/SelectionBubble";
 
 const iframeSrcDescriptor = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src");
 
@@ -2283,6 +2285,142 @@ describe("foliate engine and viewport gesture integration", () => {
             act(() => root?.unmount());
             root = null;
             expect(engine.cancelReflowInteractions).toHaveBeenCalledWith("unmount");
+        } finally {
+            if (root) act(() => root?.unmount());
+            host?.remove();
+        }
+    });
+
+    it("cancels reflow interactions through the viewport handle when annotation panel or selection bubble opens", () => {
+        let root: Root | null = null;
+        let host: HTMLDivElement | null = null;
+        try {
+            (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+            host = document.createElement("div");
+            document.body.append(host);
+            root = createRoot(host);
+            const readerRef = React.createRef<ReaderViewportHandle>();
+            const engine = {
+                isReflowInputSurfaceActive: vi.fn(() => false),
+                cancelReflowInteractions: vi.fn(),
+                setReflowInputEnabled: vi.fn(),
+                setReflowActiveTool: vi.fn(),
+                setInkDrawing: vi.fn(),
+                getSectionFractions: vi.fn(() => []),
+                getMediaOverlay: vi.fn(() => null),
+                startMediaOverlay: vi.fn(async () => undefined),
+            };
+            const hookResult = {
+                containerRef: { current: null },
+                isLoading: false,
+                isInitialized: false,
+                error: null,
+                open: vi.fn(async () => undefined),
+                close: vi.fn(),
+                next: vi.fn(async () => undefined),
+                prev: vi.fn(async () => undefined),
+                goTo: vi.fn(async () => undefined),
+                goToAnnotation: vi.fn(async () => undefined),
+                goToInkAnnotation: vi.fn(async () => undefined),
+                goToFraction: vi.fn(),
+                goBack: vi.fn(),
+                goForward: vi.fn(),
+                panBy: vi.fn(),
+                canGoBack: false,
+                canGoForward: false,
+                search: vi.fn(),
+                clearSearch: vi.fn(),
+                getEngine: () => engine,
+                setLayout: vi.fn(),
+                setFlow: vi.fn(),
+                setZoom: vi.fn(),
+                setMargins: vi.fn(),
+                applyTheme: vi.fn(),
+                addHighlight: vi.fn(),
+                addAnnotation: vi.fn(),
+                removeHighlight: vi.fn(),
+                addInkAnnotation: vi.fn(async () => undefined),
+                removeInkAnnotation: vi.fn(async () => undefined),
+                updateInkAnnotation: vi.fn(async () => undefined),
+                loadAnnotations: vi.fn(async () => undefined),
+                clearSelection: vi.fn(),
+                getSelection: vi.fn(() => null),
+                getVisibleTextForTts: vi.fn(() => null),
+                getAllSectionsForAudio: vi.fn(async () => []),
+                getNextPageTextForTts: vi.fn(() => null),
+            };
+            hookMocks.useDocumentReader.mockReset();
+            hookMocks.useDocumentReader.mockImplementation(() => hookResult);
+            const settings = useSettingsStore.getState().settings.readerSettings;
+            let openPanel: () => void = () => {};
+            let closePanel: () => void = () => {};
+            let openBubble: () => void = () => {};
+            let bump: () => void = () => {};
+            function OverlayHarness() {
+                const [panelOpen, setPanelOpen] = React.useState(false);
+                const [bubble, setBubble] = React.useState(false);
+                const [tick, setTick] = React.useState(0);
+                openPanel = () => setPanelOpen(true);
+                closePanel = () => setPanelOpen(false);
+                openBubble = () => setBubble(true);
+                bump = () => setTick((value) => value + 1);
+                useReflowPanelCancellation(readerRef, {
+                    activePanel: null,
+                    annotationPanelOpen: panelOpen,
+                    showColorPicker: false,
+                    showNoteEditor: false,
+                    selectionBubble: bubble,
+                });
+                return (
+                    <div>
+                        <span data-testid="overlay-tick">{tick}</span>
+                        {bubble && (
+                            <SelectionBubble
+                                selection={{
+                                    cfi: "cfi-selection",
+                                    sectionIndex: 0,
+                                    text: "Hello",
+                                    position: { x: 100, y: 100, height: 20 },
+                                    frameOrigin: { left: 0, top: 0 },
+                                    viewScale: 1,
+                                }}
+                                onDefine={() => {}}
+                                onCopy={() => {}}
+                            />
+                        )}
+                    </div>
+                );
+            }
+            act(() => {
+                root?.render(
+                    <>
+                        <ReaderViewport ref={readerRef} file={null} settings={settings} />
+                        <OverlayHarness />
+                    </>,
+                );
+            });
+            expect(readerRef.current?.cancelReflowInteractions).toBeTypeOf("function");
+            expect(engine.cancelReflowInteractions).not.toHaveBeenCalled();
+
+            act(() => { openPanel(); });
+            expect(engine.cancelReflowInteractions).toHaveBeenCalledTimes(1);
+            expect(engine.cancelReflowInteractions).toHaveBeenLastCalledWith("panel");
+
+            // Re-rendering while the panel remains open must not repeat cancellation.
+            act(() => { bump(); });
+            expect(engine.cancelReflowInteractions).toHaveBeenCalledTimes(1);
+
+            // Opening the selection bubble is a fresh overlay transition.
+            act(() => { openBubble(); });
+            expect(engine.cancelReflowInteractions).toHaveBeenCalledTimes(2);
+            expect(engine.cancelReflowInteractions).toHaveBeenLastCalledWith("panel");
+            expect(host!.querySelector('[aria-label="Selection actions"]')).not.toBeNull();
+
+            // Closing and reopening the panel triggers cancellation again.
+            act(() => { closePanel(); });
+            expect(engine.cancelReflowInteractions).toHaveBeenCalledTimes(2);
+            act(() => { openPanel(); });
+            expect(engine.cancelReflowInteractions).toHaveBeenCalledTimes(3);
         } finally {
             if (root) act(() => root?.unmount());
             host?.remove();

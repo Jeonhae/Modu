@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { resolveCaretFromPoint, setSelectionFromCaret } from "../src/features/reader/engines/reflow-selection-adapter";
+import {
+    expandSelectionAtCaret,
+    resolveCaretFromPoint,
+    setSelectionFromCaret,
+} from "../src/features/reader/engines/reflow-selection-adapter";
 
 function appendParagraph(doc: Document, text: string): { p: HTMLParagraphElement; text: Text } {
     const p = doc.createElement("p");
@@ -418,6 +422,72 @@ describe("reflow selection adapter", () => {
             throw new Error("detached document");
         });
         expect(resolveCaretFromPoint(empty, 10, 10)).toBeNull();
+    });
+
+    it("expands words at ASCII and CJK carets with Intl.Segmenter boundaries", () => {
+        const ascii = document.implementation.createHTMLDocument("ascii");
+        const { text: asciiText } = appendParagraph(ascii, "Hello, world!");
+        expect(expandSelectionAtCaret(ascii, { node: asciiText, offset: 2 }, "word")).toEqual({
+            anchor: { node: asciiText, offset: 0 },
+            focus: { node: asciiText, offset: 5 },
+        });
+        expect(expandSelectionAtCaret(ascii, { node: asciiText, offset: 8 }, "word")).toEqual({
+            anchor: { node: asciiText, offset: 7 },
+            focus: { node: asciiText, offset: 12 },
+        });
+        // A caret at the end of a word resolves to that word rather than the following delimiter.
+        expect(expandSelectionAtCaret(ascii, { node: asciiText, offset: 5 }, "word")).toEqual({
+            anchor: { node: asciiText, offset: 0 },
+            focus: { node: asciiText, offset: 5 },
+        });
+
+        const cjk = document.implementation.createHTMLDocument("cjk");
+        const { text: cjkText } = appendParagraph(cjk, "你好世界");
+        const first = expandSelectionAtCaret(cjk, { node: cjkText, offset: 0 }, "word");
+        const second = expandSelectionAtCaret(cjk, { node: cjkText, offset: 2 }, "word");
+        expect(first).not.toBeNull();
+        expect(second).not.toBeNull();
+        expect(cjkText.data.slice(first!.anchor.offset, first!.focus.offset)).toBe("你好");
+        expect(cjkText.data.slice(second!.anchor.offset, second!.focus.offset)).toBe("世界");
+    });
+
+    it("expands paragraphs across nested text nodes and block ancestors", () => {
+        const doc = document.implementation.createHTMLDocument("paragraph");
+        const p = doc.createElement("p");
+        const firstSpan = doc.createElement("span");
+        firstSpan.textContent = "Hello";
+        const middle = doc.createTextNode(" ");
+        const secondSpan = doc.createElement("span");
+        secondSpan.textContent = "world";
+        p.append(firstSpan, middle, secondSpan);
+        const wrapper = doc.createElement("div");
+        wrapper.append(p);
+        doc.body.append(wrapper);
+        const firstText = firstSpan.firstChild as Text;
+        const lastText = secondSpan.firstChild as Text;
+
+        const range = expandSelectionAtCaret(doc, { node: firstText, offset: 2 }, "paragraph");
+        expect(range).toEqual({
+            anchor: { node: firstText, offset: 0 },
+            focus: { node: lastText, offset: 5 },
+        });
+        const nativeRange = doc.createRange();
+        nativeRange.setStart(range!.anchor.node, range!.anchor.offset);
+        nativeRange.setEnd(range!.focus.node, range!.focus.offset);
+        expect(nativeRange.toString()).toBe("Hello world");
+    });
+
+    it("rejects invalid multi-click expansion inputs and empty blocks", () => {
+        const doc = document.implementation.createHTMLDocument("empty");
+        const { text } = appendParagraph(doc, "word");
+        expect(expandSelectionAtCaret(doc, { node: text, offset: Number.NaN }, "word")).toBeNull();
+        expect(expandSelectionAtCaret(doc, { node: doc.body, offset: 0 }, "word")).toBeNull();
+        expect(expandSelectionAtCaret(null as never, { node: text, offset: 0 }, "word")).toBeNull();
+
+        const emptyBlock = document.implementation.createHTMLDocument("empty-block");
+        const p = emptyBlock.createElement("p");
+        emptyBlock.body.append(p);
+        expect(expandSelectionAtCaret(emptyBlock, { node: p, offset: 0 }, "paragraph")).toBeNull();
     });
 
     it("returns false when the selection is unavailable or selection updates throw", () => {
