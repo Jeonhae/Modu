@@ -3436,4 +3436,120 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         controller.destroy();
         vi.useRealTimers();
     });
+
+    it("gates attached iframe pointer and touch handlers in external reflow input mode while keeping keyboard selection", () => {
+        vi.useFakeTimers();
+        const h = makeSelectionControllerHarness();
+        h.controller.setExternalReflowInput(true);
+        expect((h.doc as any).__modu_reflow_external_input).toBe(true);
+
+        h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
+        h.setSelectionValue("external pointer");
+        h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20 });
+        vi.advanceTimersByTime(500);
+        expect(h.onSelectionInteractionStart).not.toHaveBeenCalled();
+        expect(h.callback).not.toHaveBeenCalled();
+
+        h.fireWin("touchstart", { changedTouches: [{ clientX: 10, clientY: 20 }] });
+        h.fireWin("touchend", { changedTouches: [{ clientX: 10, clientY: 20 }] });
+        vi.advanceTimersByTime(500);
+        expect(h.callback).not.toHaveBeenCalled();
+
+        // Keyboard selection remains functional in external input mode.
+        h.fireDoc("keydown", { key: "Shift", shiftKey: true });
+        h.fireDoc("keydown", { key: "ArrowRight", shiftKey: true });
+        h.setSelection("keyboard selection");
+        h.fireDoc("keyup", { key: "ArrowRight", shiftKey: true });
+        h.fireDoc("keyup", { key: "Shift", shiftKey: false });
+        vi.advanceTimersByTime(SELECTION_KEYBOARD_SETTLE_DELAY + 5);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        expect(h.callback.mock.calls[0][0]).toMatchObject({ text: "keyboard selection" });
+
+        // Default iframe pointer behavior returns when external mode is disabled.
+        h.callback.mockClear();
+        h.controller.setExternalReflowInput(false);
+        expect((h.doc as any).__modu_reflow_external_input).toBeUndefined();
+        h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 2, clientX: 10, clientY: 20 });
+        h.setSelection("default pointer");
+        h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 2, clientX: 40, clientY: 20 });
+        vi.advanceTimersByTime(SELECTION_CAPTURE_DELAY + 5);
+        expect(h.callback).toHaveBeenCalledTimes(1);
+        expect(h.callback.mock.calls[0][0]).toMatchObject({ text: "default pointer" });
+
+        h.controller.destroy();
+        expect((h.doc as any).__modu_reflow_external_input).toBeUndefined();
+        vi.useRealTimers();
+    });
+
+    it("gates injected fallback pointer handling in external reflow input mode while keeping keyboard selection", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
+        const doc = document.implementation.createHTMLDocument("fallback-external-reflow-input");
+        const node = {};
+        let selectedText = "hello";
+        const range = {
+            startContainer: node,
+            startOffset: 0,
+            endContainer: node,
+            endOffset: 5,
+            cloneRange: () => range,
+            getClientRects: () => [new DOMRect(10, 20, 30, 10)],
+            getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+        };
+        const { controller, postMessage, fireWin } = runFallbackSelectionScript(doc, () => (
+            selectedText
+                ? {
+                    isCollapsed: false,
+                    rangeCount: 1,
+                    toString: () => selectedText,
+                    getRangeAt: () => range,
+                }
+                : {
+                    isCollapsed: true,
+                    rangeCount: 0,
+                    toString: () => "",
+                    getRangeAt: () => range,
+                }
+        ));
+        const messages = () => postMessage.mock.calls.map(([data]: any[]) => data);
+        const selections = () => messages().filter((data) => data?.type === "foliate-selection");
+
+        controller.setExternalReflowInput(true);
+        expect((doc as any).__modu_reflow_external_input).toBe(true);
+        dispatchFallbackPointer(doc, "pointerdown", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
+        });
+        dispatchFallbackPointer(doc, "pointerup", {
+            isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 40, clientY: 20,
+        });
+        dispatchFallbackTouch(doc, "touchstart", { clientX: 10, clientY: 20 });
+        dispatchFallbackTouch(doc, "touchend", { clientX: 10, clientY: 20 });
+        vi.advanceTimersByTime(500);
+        expect(messages().some((data) => data?.type === "foliate-selection-interaction-start")).toBe(false);
+        expect(messages().some((data) => data?.type === "foliate-tap")).toBe(false);
+        expect(selections()).toHaveLength(0);
+
+        // Keyboard selection and its non-gesture selectionchange commit still work.
+        selectedText = "keyboard fallback";
+        dispatchFallbackKey(doc, "keydown", "Shift", { shiftKey: true });
+        dispatchFallbackKey(doc, "keydown", "ArrowRight", { shiftKey: true });
+        doc.dispatchEvent(new Event("selectionchange"));
+        dispatchFallbackKey(doc, "keyup", "ArrowRight", { shiftKey: true });
+        dispatchFallbackKey(doc, "keyup", "Shift", { shiftKey: false });
+        vi.advanceTimersByTime(200);
+        expect(selections()).toHaveLength(1);
+        expect(selections()[0]).toMatchObject({ type: "foliate-selection", text: "keyboard fallback" });
+
+        // Disabling restores fallback pointer/touch handling.
+        postMessage.mockClear();
+        vi.advanceTimersByTime(500);
+        controller.setExternalReflowInput(false);
+        dispatchFallbackTouch(doc, "touchstart", { clientX: 10, clientY: 20 });
+        dispatchFallbackTouch(doc, "touchend", { clientX: 10, clientY: 20 });
+        expect(messages().some((data) => data?.type === "foliate-tap")).toBe(true);
+        controller.destroy();
+        expect((doc as any).__modu_reflow_external_input).toBeUndefined();
+        void fireWin;
+        vi.useRealTimers();
+    });
 });

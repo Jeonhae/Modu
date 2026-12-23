@@ -2158,6 +2158,136 @@ describe("foliate engine and viewport gesture integration", () => {
             host?.remove();
         }
     });
+
+    it("gates duplicate reflow touch listeners while the runtime input surface is active and cancels interactions on stage/panel/blur/unmount", () => {
+        let root: Root | null = null;
+        let host: HTMLDivElement | null = null;
+        try {
+            (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+            host = document.createElement("div");
+            document.body.append(host);
+            root = createRoot(host);
+            let surfaceActive = true;
+            const engine = {
+                isReflowInputSurfaceActive: vi.fn(() => surfaceActive),
+                cancelReflowInteractions: vi.fn(),
+                setReflowInputEnabled: vi.fn(),
+                setReflowActiveTool: vi.fn(),
+                setZoomFocalPoint: vi.fn(),
+                clearZoomFocalPoint: vi.fn(),
+                setInkDrawing: vi.fn(),
+                getSectionFractions: vi.fn(() => []),
+                getMediaOverlay: vi.fn(() => null),
+                startMediaOverlay: vi.fn(async () => undefined),
+            };
+            const hookResult = {
+                containerRef: { current: null },
+                isLoading: false,
+                isInitialized: false,
+                error: null,
+                open: vi.fn(async () => undefined),
+                close: vi.fn(),
+                next: vi.fn(async () => undefined),
+                prev: vi.fn(async () => undefined),
+                goTo: vi.fn(async () => undefined),
+                goToAnnotation: vi.fn(async () => undefined),
+                goToInkAnnotation: vi.fn(async () => undefined),
+                goToFraction: vi.fn(),
+                goBack: vi.fn(),
+                goForward: vi.fn(),
+                panBy: vi.fn(),
+                canGoBack: false,
+                canGoForward: false,
+                search: vi.fn(),
+                clearSearch: vi.fn(),
+                getEngine: () => engine,
+                setLayout: vi.fn(),
+                setFlow: vi.fn(),
+                setZoom: vi.fn(),
+                setMargins: vi.fn(),
+                applyTheme: vi.fn(),
+                addHighlight: vi.fn(),
+                addAnnotation: vi.fn(),
+                removeHighlight: vi.fn(),
+                addInkAnnotation: vi.fn(async () => undefined),
+                removeInkAnnotation: vi.fn(async () => undefined),
+                updateInkAnnotation: vi.fn(async () => undefined),
+                loadAnnotations: vi.fn(async () => undefined),
+                clearSelection: vi.fn(),
+                getSelection: vi.fn(() => null),
+                getVisibleTextForTts: vi.fn(() => null),
+                getAllSectionsForAudio: vi.fn(async () => []),
+                getNextPageTextForTts: vi.fn(() => null),
+            };
+            hookMocks.useDocumentReader.mockReset();
+            hookMocks.useDocumentReader.mockImplementation(() => hookResult);
+            const onZoomGestureChange = vi.fn();
+            const settings = {
+                ...useSettingsStore.getState().settings.readerSettings,
+                flow: "paged" as const,
+                zoom: 100,
+            };
+            act(() => {
+                root?.render(
+                    <ReaderViewport
+                        file={null}
+                        settings={settings}
+                        onZoomGestureChange={onZoomGestureChange}
+                    />,
+                );
+            });
+            const container = host!.querySelector(".reader-viewport") as HTMLElement;
+            expect(container).not.toBeNull();
+            expect(engine.setReflowInputEnabled).toHaveBeenLastCalledWith(true);
+            expect(engine.setReflowActiveTool).toHaveBeenLastCalledWith("none");
+
+            const frames = installFrameQueue();
+            act(() => {
+                dispatchTouch(container, "touchstart", [touch(100, 100), touch(200, 100)]);
+                dispatchTouch(container, "touchmove", [touch(50, 100), touch(250, 100)]);
+            });
+            expect(engine.isReflowInputSurfaceActive).toHaveBeenCalled();
+            expect(frames.pending()).toBe(0);
+            expect(onZoomGestureChange).not.toHaveBeenCalled();
+
+            act(() => {
+                const start = touch(200, 100);
+                const end = touch(120, 100);
+                dispatchTouch(container, "touchstart", [start]);
+                dispatchTouch(container, "touchend", [], [end]);
+            });
+            expect(hookResult.next).not.toHaveBeenCalled();
+            expect(hookResult.prev).not.toHaveBeenCalled();
+
+            // With no surface, the legacy reflow touch gestures work unchanged.
+            surfaceActive = false;
+            act(() => {
+                dispatchTouch(container, "touchstart", [touch(100, 100), touch(200, 100)]);
+                dispatchTouch(container, "touchmove", [touch(50, 100), touch(250, 100)]);
+            });
+            expect(frames.pending()).toBe(1);
+            act(() => { frames.step(); });
+            expect(onZoomGestureChange).toHaveBeenCalledTimes(1);
+            act(() => { dispatchTouch(container, "touchend", [], []); });
+
+            // Panel/stage transform, blur, visibility, and unmount cancel reflow interactions.
+            act(() => {
+                window.dispatchEvent(new CustomEvent("modu-reader-stage-transform"));
+            });
+            expect(engine.cancelReflowInteractions).toHaveBeenCalledWith("panel");
+            act(() => {
+                window.dispatchEvent(new Event("blur"));
+            });
+            expect(engine.cancelReflowInteractions).toHaveBeenCalledWith("deactivation");
+            engine.cancelReflowInteractions.mockClear();
+            act(() => root?.unmount());
+            root = null;
+            expect(engine.cancelReflowInteractions).toHaveBeenCalledWith("unmount");
+        } finally {
+            if (root) act(() => root?.unmount());
+            host?.remove();
+        }
+    });
 });
 
 describe("reflow content layer hooks", () => {

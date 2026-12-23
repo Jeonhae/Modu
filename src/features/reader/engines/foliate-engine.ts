@@ -68,7 +68,28 @@ import {
     SELECTION_FILL,
     SELECTION_OVERLAY_CLASS,
 } from './foliate-styles';
-import { FoliateSelectionController } from './foliate-selection';
+import { FoliateSelectionController, type ExternalSelectionPointerType } from './foliate-selection';
+import {
+    ReflowInputBridge,
+    type ReflowActiveTool,
+    type ReflowContentLayer,
+    type ReflowPoint,
+    type ReflowPointTarget,
+} from './reflow-input-bridge';
+import { ReflowInputSurface } from './reflow-input-surface';
+import {
+    ReflowPointerRouter,
+    type ReflowPointerInput,
+    type ReflowPointerPhase,
+} from './reflow-pointer-router';
+import {
+    ReflowScrollController,
+    type ReflowScrollCancelReason,
+} from './reflow-scroll-controller';
+import {
+    ReflowSelectionHandleLayer,
+    type ReflowSelectionHandleRole,
+} from './reflow-selection-handles';
 import {
     createReaderTextSelection,
     type ReaderTextSelection,
@@ -181,6 +202,7 @@ export interface FoliateEngineOptions {
     onSelectionDragConfirmed?: () => void;
     onHighlightActivated?: (selection: ReaderTextSelection) => void;
     onViewportTap?: () => void;
+    onZoomGestureChange?: (zoomPercent: number, focal?: { x: number; y: number }) => void;
     shouldForceViewportTap?: () => boolean;
     onFootnote?: (data: FootnoteData) => void;
     /** Ink undo/redo shortcut forwarded from a focused section iframe. */
@@ -252,6 +274,168 @@ export class FoliateEngine {
 
     private pendingTimeouts: Set<number> = new Set();
     private readonly selectionController: FoliateSelectionController;
+    private readonly reflowInputBridge: ReflowInputBridge;
+    private readonly reflowInputSurface: ReflowInputSurface;
+    private readonly reflowPointerRouter: ReflowPointerRouter;
+    private readonly reflowScrollController: ReflowScrollController;
+    private readonly reflowSelectionHandles: ReflowSelectionHandleLayer;
+    private reflowSurfaceMount: HTMLElement | null = null;
+    private reflowSurfaceLayerVersion = -1;
+    private reflowBoundLayerDoc: Document | null = null;
+    private reflowScrollHost: HTMLElement | null = null;
+    private reflowInputEnabled = true;
+    private reflowActiveTool: ReflowActiveTool = 'none';
+    private pendingActivationTarget: ReflowPointTarget | null = null;
+    private pendingActivationPointerId: number | null = null;
+    private pendingActivationClient: { x: number; y: number } | null = null;
+    private pendingActivationAt = 0;
+    private reflowTouchGesture: {
+        pointerId: number;
+        startClientX: number;
+        startClientY: number;
+        startPoint: ReflowPoint;
+        startTime: number;
+        moved: boolean;
+        selecting: boolean;
+        scrolling: boolean;
+        activationOnly: boolean;
+        timer: ReturnType<typeof setTimeout> | null;
+    } | null = null;
+    private reflowPinch: {
+        startDistance: number;
+        startScale: number;
+        lastMidX: number;
+        lastMidY: number;
+        targetScale: number;
+        lastFocal: { x: number; y: number } | null;
+    } | null = null;
+    private reflowHandleDragPoint: ReflowPoint | null = null;
+    private reflowHandleDragDoc: Document | null = null;
+    private reflowSuppressHandleCancel = false;
+    private reflowSelectionPointer: {
+        pointerId: number;
+        pointerType: ExternalSelectionPointerType;
+        doc: Document;
+        sectionIndex: number;
+        startClientX: number;
+        startClientY: number;
+        startTime: number;
+        moved: boolean;
+        targetKind: ReflowPointTarget['kind'];
+        hadSelection: boolean;
+    } | null = null;
+
+    private readonly handleReflowWheel = (event: WheelEvent): void => {
+        if (!this.isReflowSurfaceSupported()) return;
+        this.reflowScrollController.cancel('wheel');
+        if (event.ctrlKey || event.metaKey) return;
+        const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 800 : 1;
+        const dx = (Number.isFinite(event.deltaX) ? event.deltaX : 0) * unit;
+        const dy = (Number.isFinite(event.deltaY) ? event.deltaY : 0) * unit;
+        if (!dx && !dy) return;
+        let handled = false;
+        const renderer = this.view?.renderer as any;
+        if (renderer && typeof renderer.scrollStageBy === 'function') {
+            if (this.flow === 'scroll') {
+                renderer.scrollStageBy(dx, dy, false);
+                handled = true;
+            } else if (this.getViewScale() > 1) {
+                renderer.scrollStageBy(dx, dy, false);
+                handled = true;
+            }
+        }
+        if (!handled && this.flow === 'scroll') {
+            handled = this.reflowInputBridge.scrollBy(dx, dy);
+        }
+        if (handled) {
+            try {
+                event.preventDefault();
+                event.stopPropagation();
+            } catch {
+                // Synthetic wheel events may not support preventDefault.
+            }
+        }
+        this.refreshReflowSelectionHandles();
+    };
+
+    private readonly handleReflowSurfaceTouch = (event: TouchEvent): void => {
+        if (!this.isReflowSurfaceSupported()) return;
+        // The pointer router owns reflow touch gestures; keep native touch
+        // events from also reaching legacy host/paginator touch listeners.
+        event.stopPropagation();
+    };
+
+    private readonly suppressReflowSurfaceEvent = (event: Event): void => {
+        if (!this.isReflowSurfaceSupported()) return;
+        event.preventDefault();
+        event.stopPropagation();
+    };
+
+    private readonly handleReflowSurfaceHover = (event: PointerEvent): void => {
+        if (!this.isReflowSurfaceSupported()) return;
+        this.syncReflowInputSurface();
+        const mapped = this.mapReflowClientPoint(event.clientX, event.clientY);
+        if (!mapped) {
+            this.reflowInputSurface.setToolCursor(this.reflowActiveTool);
+            return;
+        }
+        const target = this.reflowInputBridge.resolvePointTarget(mapped.point);
+        this.applyReflowCursor(target);
+    };
+
+    private readonly handleReflowHostScroll = (): void => {
+        const external = this.reflowScrollController.onExternalScroll();
+        if (external) this.refreshReflowSelectionHandles();
+    };
+
+    private readonly handleReflowWindowKeyDown = (event: KeyboardEvent): void => {
+        if (!this.reflowScrollController.isActive()) return;
+        if (isInkShortcutEditableTarget(event.target)) return;
+        switch (event.key) {
+            case 'ArrowLeft':
+            case 'ArrowRight':
+            case 'ArrowUp':
+            case 'ArrowDown':
+            case 'PageUp':
+            case 'PageDown':
+            case ' ':
+            case 'Home':
+            case 'End':
+                this.reflowScrollController.cancel('keyboard');
+                break;
+        }
+    };
+
+    private readonly handleReflowDeactivation = (): void => {
+        this.cancelReflowInteractions('deactivation');
+    };
+
+    private readonly handleReflowWindowBlur = (): void => {
+        // Focus handoff into the section iframe can surface as a parent-window
+        // blur without being a true application deactivation.
+        if (this.isReflowContentFocused()) return;
+        this.cancelReflowInteractions('deactivation');
+    };
+
+    /** True while keyboard focus is inside the active reflow section document. */
+    public isReflowContentFocused(): boolean {
+        try {
+            const doc = this.reflowInputBridge.getLayer()?.doc;
+            return Boolean(doc && typeof doc.hasFocus === 'function' && doc.hasFocus());
+        } catch {
+            return false;
+        }
+    }
+
+    private readonly handleReflowVisibilityChange = (): void => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+            this.cancelReflowInteractions('deactivation');
+        }
+    };
+
+    private readonly handleReflowSelectionChange = (): void => {
+        this.refreshReflowSelectionHandles();
+    };
 
     constructor(options: FoliateEngineOptions = {}) {
         this.options = options;
@@ -286,6 +470,931 @@ export class FoliateEngine {
             onSelectionInteractionStart: () => this.options.onSelectionInteractionStart?.(),
             onSelectionDragConfirmed: () => this.options.onSelectionDragConfirmed?.(),
         });
+        this.reflowInputBridge = new ReflowInputBridge({
+            getRenderer: () => this.view?.renderer,
+            getViewScale: () => this.getViewScale(),
+        });
+        this.reflowInputSurface = new ReflowInputSurface();
+        this.reflowScrollController = new ReflowScrollController({
+            onProgress: (position) => {
+                try {
+                    const renderer = this.view?.renderer;
+                    if (renderer && typeof renderer.dispatchEvent === 'function') {
+                        renderer.dispatchEvent(
+                            new CustomEvent("reflow-scroll-progress", { detail: position }),
+                        );
+                    }
+                } catch {
+                    // Scroll progress notifications are best-effort.
+                }
+                this.refreshReflowSelectionHandles();
+            },
+        });
+        this.reflowPointerRouter = new ReflowPointerRouter({
+            onPointer: (phase, input) => this.handleReflowPointer(phase, input),
+            onMultiTouch: (phase, pointers) => this.handleReflowMultiTouch(phase, pointers),
+            onLostCapture: () => {
+                this.cancelReflowInteractions('deactivation');
+            },
+        });
+        this.reflowSelectionHandles = new ReflowSelectionHandleLayer({
+            onDragStart: (role, event) => this.handleReflowHandleDragStart(role, event),
+            onDragMove: (_role, event) => this.handleReflowHandleDrag(_role, event),
+            onDragEnd: (_role, event) => this.finishReflowHandleDrag(event),
+            onDragCancel: () => this.cancelReflowHandleDrag(),
+        });
+        if (typeof window !== 'undefined') {
+            window.addEventListener('keydown', this.handleReflowWindowKeyDown, true);
+            window.addEventListener('blur', this.handleReflowWindowBlur);
+            window.addEventListener('pagehide', this.handleReflowDeactivation);
+        }
+        if (typeof document !== 'undefined') {
+            document.addEventListener('visibilitychange', this.handleReflowVisibilityChange);
+        }
+        this.reflowInputSurface.element.addEventListener('wheel', this.handleReflowWheel, { passive: false });
+        this.reflowInputSurface.element.addEventListener('pointermove', this.handleReflowSurfaceHover);
+        this.reflowInputSurface.element.addEventListener('touchstart', this.handleReflowSurfaceTouch, { passive: true });
+        this.reflowInputSurface.element.addEventListener('touchmove', this.handleReflowSurfaceTouch, { passive: true });
+        this.reflowInputSurface.element.addEventListener('touchend', this.handleReflowSurfaceTouch, { passive: true });
+        this.reflowInputSurface.element.addEventListener('touchcancel', this.handleReflowSurfaceTouch, { passive: true });
+        this.reflowInputSurface.element.addEventListener('contextmenu', this.suppressReflowSurfaceEvent);
+        this.reflowInputSurface.element.addEventListener('dblclick', this.suppressReflowSurfaceEvent);
+    }
+
+    public isReflowInputSurfaceActive(): boolean {
+        return Boolean(this.reflowSurfaceMount)
+            && this.reflowInputEnabled
+            && this.isReflowSurfaceSupported();
+    }
+
+    private isReflowSurfaceSupported(): boolean {
+        return !this.isFixedLayoutFormat
+            && !isComicFormat(this.format)
+            && !this.isComicInkContext();
+    }
+
+    /** Enable/disable the runtime reflow input surface (loading/error states). */
+    public setReflowInputEnabled(enabled: boolean): void {
+        const next = Boolean(enabled);
+        if (this.reflowInputEnabled === next) return;
+        this.reflowInputEnabled = next;
+        if (!next) this.cancelReflowInteractions('deactivation');
+        this.syncReflowInputSurface();
+    }
+
+    /** Select the active reflow pointer tool (pen/eraser/highlighter/none). */
+    public setReflowActiveTool(tool: ReflowActiveTool): void {
+        const next: ReflowActiveTool = tool === 'pen' || tool === 'eraser' || tool === 'highlighter'
+            ? tool
+            : 'none';
+        if (this.reflowActiveTool === next) return;
+        this.cancelReflowGesture('deactivation');
+        this.reflowActiveTool = next;
+        this.reflowInputSurface.setToolCursor(next);
+        this.syncReflowInputSurface();
+    }
+
+    /** Cancel every active reflow interaction (pointer, selection, ink, scroll, handles). */
+    public cancelReflowInteractions(reason: ReflowScrollCancelReason = 'deactivation'): void {
+        this.cancelReflowGesture(reason);
+        this.reflowPointerRouter.reset();
+    }
+
+    public syncReflowInputSurface(): void {
+        const layerChanged = this.reflowInputBridge.sync();
+        const layer: ReflowContentLayer | null = this.reflowInputBridge.getLayer();
+        const layerVersion = this.reflowInputBridge.getLayerVersion();
+        const supported = this.isReflowSurfaceSupported();
+        const mount = supported ? (layer?.mount ?? null) : null;
+        const hadPreviousLayer = this.reflowSurfaceLayerVersion >= 0;
+        const versionChanged = layerVersion !== this.reflowSurfaceLayerVersion;
+        if (hadPreviousLayer && (layerChanged || versionChanged)) {
+            this.cancelReflowGesture('navigation');
+        }
+        this.reflowSurfaceLayerVersion = layerVersion;
+
+        const doc = layer?.doc ?? null;
+        this.bindReflowLayerDoc(doc);
+
+        const previousMount = this.reflowSurfaceMount;
+        if (mount) {
+            this.reflowInputSurface.mount(mount);
+            this.reflowSelectionHandles.mount(mount);
+            this.reflowInputSurface.setTouchAction('none');
+            this.reflowInputSurface.setEnabled(this.reflowInputEnabled);
+            if (previousMount !== mount) {
+                this.reflowInputSurface.setToolCursor(this.reflowActiveTool);
+            }
+            this.reflowPointerRouter.attach(this.reflowInputSurface.element);
+            this.reflowSurfaceMount = mount;
+        } else {
+            this.reflowPointerRouter.detach();
+            this.reflowInputSurface.setEnabled(false);
+            this.reflowInputSurface.unmount();
+            this.reflowSelectionHandles.unmount();
+            this.reflowSurfaceMount = null;
+        }
+
+        const host = supported && mount ? this.reflowInputBridge.getScrollHost() : null;
+        this.setReflowScrollHost(host);
+
+        const external = supported && Boolean(mount);
+        this.selectionController.setExternalReflowInput(external);
+        this.inkInteraction.setExternalReflowInput(external);
+
+        if (!supported || !mount) {
+            this.reflowSelectionHandles.hide();
+        } else if (previousMount !== mount || layerChanged || versionChanged) {
+            this.refreshReflowSelectionHandles();
+        }
+    }
+
+    private bindReflowLayerDoc(doc: Document | null): void {
+        if (this.reflowBoundLayerDoc === doc) return;
+        const previous = this.reflowBoundLayerDoc;
+        if (previous && typeof previous.removeEventListener === 'function') {
+            try {
+                previous.removeEventListener('selectionchange', this.handleReflowSelectionChange);
+            } catch {
+                // Detached documents ignore listener removal.
+            }
+        }
+        this.reflowBoundLayerDoc = doc;
+        if (doc && typeof doc.addEventListener === 'function') {
+            try {
+                doc.addEventListener('selectionchange', this.handleReflowSelectionChange);
+            } catch {
+                // Minimal fake documents may not support listeners.
+            }
+        }
+    }
+
+    private setReflowScrollHost(host: HTMLElement | null): void {
+        if (this.reflowScrollHost === host) {
+            this.reflowScrollController.setScrollHost(host);
+            return;
+        }
+        const previous = this.reflowScrollHost;
+        if (previous && typeof previous.removeEventListener === 'function') {
+            try {
+                previous.removeEventListener('scroll', this.handleReflowHostScroll);
+            } catch {
+                // Detached hosts ignore listener removal.
+            }
+        }
+        this.reflowScrollHost = host;
+        this.reflowScrollController.setScrollHost(host);
+        if (host && typeof host.addEventListener === 'function') {
+            host.addEventListener('scroll', this.handleReflowHostScroll, { passive: true });
+        }
+    }
+
+    private mapReflowClientPoint(
+        clientX: number,
+        clientY: number,
+        allowOutside = false,
+    ): { layer: ReflowContentLayer; point: ReflowPoint } | null {
+        const mapped = this.reflowInputBridge.mapClientPoint(clientX, clientY);
+        if (mapped) return mapped;
+        if (!allowOutside) return null;
+        const geometry = this.reflowInputBridge.getGeometry();
+        const layer = this.reflowInputBridge.getLayer();
+        if (!geometry || !layer || !(geometry.scale > 0)) return null;
+        if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
+        const x = (clientX - geometry.left) / geometry.scale;
+        const y = (clientY - geometry.top) / geometry.scale;
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+        return { layer, point: { x, y } };
+    }
+
+    private mapReflowCoalescedPoints(
+        coalesced: Array<{ x: number; y: number }> | undefined,
+    ): Array<{ x: number; y: number }> | undefined {
+        if (!coalesced || coalesced.length === 0) return undefined;
+        const geometry = this.reflowInputBridge.getGeometry();
+        if (!geometry || !(geometry.scale > 0)) return undefined;
+        const result: Array<{ x: number; y: number }> = [];
+        for (const point of coalesced) {
+            if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) continue;
+            const x = (point.x - geometry.left) / geometry.scale;
+            const y = (point.y - geometry.top) / geometry.scale;
+            if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+            result.push({ x, y });
+        }
+        return result.length > 0 ? result : undefined;
+    }
+
+    private applyReflowCursor(target: ReflowPointTarget | null): void {
+        if (!target) {
+            this.reflowInputSurface.setToolCursor(this.reflowActiveTool);
+            return;
+        }
+        this.reflowInputSurface.setCursor(
+            this.reflowInputBridge.getCursorForTarget(target, this.reflowActiveTool),
+        );
+    }
+
+    private normalizeSelectionPointerType(pointerType: string): ExternalSelectionPointerType {
+        if (pointerType === 'touch') return 'touch';
+        if (pointerType === 'pen') return 'pen';
+        return 'mouse';
+    }
+
+    private handoffReflowFocus(layer: ReflowContentLayer, target: ReflowPointTarget): void {
+        if (target.kind !== 'text' && target.kind !== 'interactive') return;
+        try {
+            const ownerDoc = this.container?.ownerDocument
+                ?? (typeof document !== 'undefined' ? document : null);
+            const active = ownerDoc?.activeElement as HTMLElement | null;
+            const mount = layer.mount;
+            const activeOutsideContent = Boolean(
+                active
+                && active !== ownerDoc?.body
+                && active !== ownerDoc?.documentElement
+                && !(mount && typeof mount.contains === 'function' && mount.contains(active)),
+            );
+            if (active && activeOutsideContent && typeof active.closest === 'function') {
+                if (active.closest('[role="dialog"], [data-reader-panel], input, textarea, select, button, [contenteditable="true"]')) {
+                    return;
+                }
+            }
+            if (target.kind === 'interactive') {
+                const element = target.element as HTMLElement | null;
+                if (element && typeof element.focus === 'function') {
+                    element.focus({ preventScroll: true });
+                    return;
+                }
+            }
+            const win = layer.doc?.defaultView as (Window & { focus?: () => void }) | null;
+            if (win && typeof win.focus === 'function') win.focus();
+        } catch {
+            // Focus transfer is best-effort and must never cancel the gesture.
+        }
+    }
+
+    private setPendingReflowActivation(
+        target: ReflowPointTarget,
+        input: ReflowPointerInput,
+    ): void {
+        this.pendingActivationTarget = target;
+        this.pendingActivationPointerId = input.pointerId;
+        this.pendingActivationClient = { x: input.clientX, y: input.clientY };
+        this.pendingActivationAt = Number.isFinite(input.timeStamp) ? input.timeStamp! : Date.now();
+    }
+
+    private clearPendingReflowActivation(): void {
+        this.pendingActivationTarget = null;
+        this.pendingActivationPointerId = null;
+        this.pendingActivationClient = null;
+        this.pendingActivationAt = 0;
+    }
+
+    private activatePendingReflowTarget(
+        layer: ReflowContentLayer,
+        input: ReflowPointerInput,
+        point: ReflowPoint,
+    ): boolean {
+        const target = this.pendingActivationTarget;
+        if (!target) return false;
+        this.clearPendingReflowActivation();
+        if (target.kind === 'highlight' && target.highlight) {
+            this.activateReflowOverlay(target.highlight[0], target.highlight[1], layer.index ?? 0);
+            return true;
+        }
+        if (target.kind === 'interactive') {
+            this.reflowInputBridge.activateTarget(target, point, {
+                clientX: input.clientX,
+                clientY: input.clientY,
+            });
+            return true;
+        }
+        return false;
+    }
+
+    private handleReflowPointer(phase: ReflowPointerPhase, input: ReflowPointerInput): void {
+        this.syncReflowInputSurface();
+        if (!this.isReflowSurfaceSupported()) return;
+        if (phase === 'cancel') {
+            this.cancelReflowGesture('deactivation');
+            return;
+        }
+        const allowOutside = phase !== 'down';
+        const mapped = this.mapReflowClientPoint(input.clientX, input.clientY, allowOutside);
+        if (!mapped) {
+            if (phase === 'up') this.cancelReflowGesture('deactivation');
+            return;
+        }
+        const layer = mapped.layer;
+        const point = mapped.point;
+        const doc = layer.doc;
+        const target = this.reflowInputBridge.resolvePointTarget(point);
+        this.applyReflowCursor(target);
+
+        const inkToolActive = this.reflowActiveTool === 'pen' || this.reflowActiveTool === 'eraser';
+        if (input.pointerType === 'touch' && !inkToolActive) {
+            this.handleReflowTouchPointer(phase, input, layer, point, target);
+            return;
+        }
+
+        if (inkToolActive) {
+            if (!doc) return;
+            if (phase === 'down') {
+                this.reflowScrollController.cancel('new-input');
+                this.clearPendingReflowActivation();
+                this.selectionController.cancelExternalSelection();
+                this.reflowSelectionPointer = null;
+            }
+            const sectionIndex = typeof layer.index === 'number' ? layer.index : 0;
+            const coalesced = phase === 'move'
+                ? this.mapReflowCoalescedPoints(input.coalesced)
+                : undefined;
+            this.inkInteraction.handleReflowPointer({
+                phase,
+                pointerId: input.pointerId,
+                pointerType: input.pointerType,
+                button: input.button,
+                isPrimary: input.isPrimary,
+                clientX: point.x,
+                clientY: point.y,
+                pressure: input.pressure,
+                ...(coalesced ? { coalesced } : {}),
+                doc,
+                sectionIndex,
+            });
+            return;
+        }
+
+        const pointerType = this.normalizeSelectionPointerType(input.pointerType);
+
+        if (phase === 'down') {
+            this.reflowScrollController.cancel('new-input');
+            this.clearPendingReflowActivation();
+            this.reflowTouchGesture = null;
+            if (!doc) return;
+            this.handoffReflowFocus(layer, target);
+            if (target.kind === 'interactive' || target.kind === 'highlight') {
+                this.setPendingReflowActivation(target, input);
+                return;
+            }
+            const hadSelection = Boolean(
+                (() => {
+                    try {
+                        const selection = doc.getSelection?.();
+                        return selection && !selection.isCollapsed && selection.rangeCount > 0;
+                    } catch {
+                        return false;
+                    }
+                })(),
+            );
+            this.reflowSelectionPointer = {
+                pointerId: input.pointerId,
+                pointerType,
+                doc,
+                sectionIndex: typeof layer.index === 'number' ? layer.index : 0,
+                startClientX: input.clientX,
+                startClientY: input.clientY,
+                startTime: Date.now(),
+                moved: false,
+                targetKind: target.kind,
+                hadSelection,
+            };
+            this.selectionController.beginExternalSelection({
+                pointerId: input.pointerId,
+                pointerType,
+                doc,
+                sectionIndex: typeof layer.index === 'number' ? layer.index : 0,
+                x: point.x,
+                y: point.y,
+            });
+            this.refreshReflowSelectionHandles();
+            return;
+        }
+
+        if (phase === 'move') {
+            if (this.pendingActivationTarget) {
+                const client = this.pendingActivationClient;
+                if (client && Math.hypot(input.clientX - client.x, input.clientY - client.y) > 10) {
+                    this.clearPendingReflowActivation();
+                }
+                return;
+            }
+            const active = this.reflowSelectionPointer;
+            if (!active || active.pointerId !== input.pointerId) return;
+            if (active.doc !== doc) return;
+            if (Math.hypot(input.clientX - active.startClientX, input.clientY - active.startClientY) > 10) {
+                active.moved = true;
+            }
+            this.selectionController.updateExternalSelection({
+                doc,
+                x: point.x,
+                y: point.y,
+                pointerType,
+            });
+            this.refreshReflowSelectionHandles();
+            return;
+        }
+
+        if (phase === 'up') {
+            if (this.pendingActivationTarget) {
+                if (this.pendingActivationPointerId === input.pointerId) {
+                    this.activatePendingReflowTarget(layer, input, point);
+                } else {
+                    this.clearPendingReflowActivation();
+                }
+                return;
+            }
+            const active = this.reflowSelectionPointer;
+            this.reflowSelectionPointer = null;
+            if (!active || active.pointerId !== input.pointerId) {
+                this.refreshReflowSelectionHandles();
+                return;
+            }
+            if (active.doc === doc) {
+                this.selectionController.endExternalSelection({
+                    doc,
+                    x: point.x,
+                    y: point.y,
+                    pointerType: active.pointerType,
+                    callback: this.options.onTextSelected,
+                });
+            }
+            const elapsed = Date.now() - active.startTime;
+            if (!active.moved
+                && elapsed <= 400
+                && active.targetKind !== 'interactive'
+                && active.targetKind !== 'highlight'
+                && Date.now() - this._lastAnnotationActivatedAt >= 420) {
+                this.options.onViewportTap?.();
+            }
+            this.refreshReflowSelectionHandles();
+        }
+    }
+
+    private handleReflowTouchPointer(
+        phase: ReflowPointerPhase,
+        input: ReflowPointerInput,
+        layer: ReflowContentLayer,
+        point: ReflowPoint,
+        target: ReflowPointTarget,
+    ): void {
+        const doc = layer.doc;
+        const sectionIndex = typeof layer.index === 'number' ? layer.index : 0;
+        if (phase === 'down') {
+            this.reflowScrollController.cancel('new-input');
+            this.clearPendingReflowActivation();
+            this.reflowSelectionPointer = null;
+            if (!doc) return;
+            this.handoffReflowFocus(layer, target);
+            const activationOnly = target.kind === 'interactive' || target.kind === 'highlight';
+            if (activationOnly) this.setPendingReflowActivation(target, input);
+            const gesture: NonNullable<FoliateEngine['reflowTouchGesture']> = {
+                pointerId: input.pointerId,
+                startClientX: input.clientX,
+                startClientY: input.clientY,
+                startPoint: point,
+                startTime: Date.now(),
+                moved: false,
+                selecting: false,
+                scrolling: false,
+                activationOnly,
+                timer: null,
+            };
+            if (!activationOnly) {
+                const timer = setTimeout(() => {
+                    gesture.timer = null;
+                    if (gesture.moved
+                        || this.reflowTouchGesture !== gesture
+                        || !doc
+                        || this.reflowInputBridge.getLayer()?.doc !== doc) {
+                        return;
+                    }
+                    const started = this.selectionController.beginExternalSelection({
+                        pointerId: input.pointerId,
+                        pointerType: 'touch',
+                        doc,
+                        sectionIndex,
+                        x: gesture.startPoint.x,
+                        y: gesture.startPoint.y,
+                    });
+                    if (started) {
+                        gesture.selecting = true;
+                        this.refreshReflowSelectionHandles();
+                    }
+                }, 200);
+                gesture.timer = timer;
+            }
+            this.reflowTouchGesture = gesture;
+            return;
+        }
+
+        const gesture = this.reflowTouchGesture;
+        if (!gesture || gesture.pointerId !== input.pointerId) return;
+        const distanceFromStart = Math.hypot(
+            input.clientX - gesture.startClientX,
+            input.clientY - gesture.startClientY,
+        );
+
+        if (phase === 'move') {
+            if (this.pendingActivationClient
+                && Math.hypot(
+                    input.clientX - this.pendingActivationClient.x,
+                    input.clientY - this.pendingActivationClient.y,
+                ) > 10) {
+                this.clearPendingReflowActivation();
+            }
+            if (gesture.timer && distanceFromStart > 10) {
+                clearTimeout(gesture.timer);
+                gesture.timer = null;
+                gesture.moved = true;
+            }
+            if (gesture.selecting && doc && this.reflowInputBridge.getLayer()?.doc === doc) {
+                this.selectionController.updateExternalSelection({
+                    doc,
+                    x: point.x,
+                    y: point.y,
+                    pointerType: 'touch',
+                });
+                this.refreshReflowSelectionHandles();
+                return;
+            }
+            if (this.flow === 'scroll' && distanceFromStart > 8) {
+                gesture.moved = true;
+                if (!gesture.scrolling) {
+                    gesture.scrolling = true;
+                    this.reflowScrollController.start({
+                        x: input.clientX,
+                        y: input.clientY,
+                        timeStamp: input.timeStamp,
+                    });
+                } else {
+                    this.reflowScrollController.move({
+                        x: input.clientX,
+                        y: input.clientY,
+                        timeStamp: input.timeStamp,
+                    });
+                }
+            }
+            return;
+        }
+
+        if (gesture.timer) {
+            clearTimeout(gesture.timer);
+            gesture.timer = null;
+        }
+        if (gesture.scrolling) {
+            this.reflowScrollController.end();
+            this.reflowTouchGesture = null;
+            this.clearPendingReflowActivation();
+            this.refreshReflowSelectionHandles();
+            return;
+        }
+        if (gesture.selecting && doc && this.reflowInputBridge.getLayer()?.doc === doc) {
+            this.selectionController.endExternalSelection({
+                doc,
+                x: point.x,
+                y: point.y,
+                pointerType: 'touch',
+                callback: this.options.onTextSelected,
+            });
+            this.reflowTouchGesture = null;
+            this.clearPendingReflowActivation();
+            this.refreshReflowSelectionHandles();
+            return;
+        }
+        this.reflowTouchGesture = null;
+
+        if (this.pendingActivationTarget) {
+            const elapsed = (Number.isFinite(input.timeStamp) ? input.timeStamp! : Date.now()) - this.pendingActivationAt;
+            if (this.pendingActivationPointerId === input.pointerId && distanceFromStart <= 10 && elapsed <= 500) {
+                this.activatePendingReflowTarget(layer, input, point);
+            } else {
+                this.clearPendingReflowActivation();
+            }
+            return;
+        }
+
+        const dx = input.clientX - gesture.startClientX;
+        const dy = input.clientY - gesture.startClientY;
+        if (this.flow !== 'scroll' && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
+            if (dx > 0) void this.prev();
+            else void this.next();
+            return;
+        }
+        if (!gesture.moved && distanceFromStart <= 10) {
+            if (target.kind === 'highlight' && target.highlight) {
+                this.activateReflowOverlay(target.highlight[0], target.highlight[1], sectionIndex);
+            } else if (target.kind === 'interactive') {
+                this.reflowInputBridge.activateTarget(target, point, {
+                    clientX: input.clientX,
+                    clientY: input.clientY,
+                });
+            } else if (Date.now() - this._lastAnnotationActivatedAt >= 420) {
+                this.options.onViewportTap?.();
+            }
+        }
+    }
+
+    private handleReflowMultiTouch(
+        phase: 'start' | 'move' | 'end',
+        pointers: ReflowPointerInput[],
+    ): void {
+        this.syncReflowInputSurface();
+        this.cancelSinglePointerReflowState();
+        if (phase === 'end' || pointers.length < 2) {
+            const pinch = this.reflowPinch;
+            this.reflowPinch = null;
+            if (pinch && this.flow !== 'scroll') {
+                this.setZoomLevel(pinch.targetScale);
+                this.options.onZoomGestureChange?.(
+                    Math.round(this.getZoomLevel() * 100),
+                    pinch.lastFocal ?? undefined,
+                );
+            }
+            return;
+        }
+        const [first, second] = pointers;
+        if (!first || !second) return;
+        const midX = (first.clientX + second.clientX) / 2;
+        const midY = (first.clientY + second.clientY) / 2;
+        const distance = Math.max(1, Math.hypot(
+            first.clientX - second.clientX,
+            first.clientY - second.clientY,
+        ));
+        if (phase === 'start' || !this.reflowPinch) {
+            const scale = this.getViewScale();
+            this.reflowPinch = {
+                startDistance: distance,
+                startScale: scale,
+                lastMidX: midX,
+                lastMidY: midY,
+                targetScale: scale,
+                lastFocal: null,
+            };
+            return;
+        }
+        const pinch = this.reflowPinch;
+        if (this.flow === 'scroll') {
+            const dx = midX - pinch.lastMidX;
+            const dy = midY - pinch.lastMidY;
+            if (dx || dy) {
+                this.reflowInputBridge.scrollBy(dx ? -dx : 0, dy ? -dy : 0);
+            }
+            pinch.lastMidX = midX;
+            pinch.lastMidY = midY;
+            return;
+        }
+        const geometry = this.reflowInputBridge.getGeometry();
+        if (!geometry) return;
+        const targetScale = pinch.startScale * (distance / pinch.startDistance);
+        pinch.targetScale = targetScale;
+        const focalX = midX - geometry.left;
+        const focalY = midY - geometry.top;
+        pinch.lastFocal = { x: focalX, y: focalY };
+        pinch.lastMidX = midX;
+        pinch.lastMidY = midY;
+        this.setZoomFocalPoint(focalX, focalY, targetScale, true);
+    }
+
+    private cancelSinglePointerReflowState(): void {
+        if (this.reflowTouchGesture?.timer) {
+            clearTimeout(this.reflowTouchGesture.timer);
+        }
+        this.reflowTouchGesture = null;
+        this.clearPendingReflowActivation();
+        this.reflowSelectionPointer = null;
+        this.reflowHandleDragPoint = null;
+        this.reflowHandleDragDoc = null;
+        this.inkInteraction.cancelActiveGesture();
+        this.selectionController.cancelExternalSelection();
+        this.reflowScrollController.cancel('new-input');
+        this.hideReflowSelectionHandlesSafely();
+    }
+
+    private hideReflowSelectionHandlesSafely(): void {
+        this.reflowSuppressHandleCancel = true;
+        try {
+            this.reflowSelectionHandles.hide();
+        } finally {
+            this.reflowSuppressHandleCancel = false;
+        }
+    }
+
+    private activateReflowOverlay(value: string, range: Range, sectionIndex: number): void {
+        this.handleShowAnnotation({ value, range, index: sectionIndex });
+    }
+
+    private handleReflowHandleDragStart(
+        role: ReflowSelectionHandleRole,
+        event: PointerEvent,
+    ): void {
+        this.reflowScrollController.cancel('new-input');
+        this.syncReflowInputSurface();
+        const layer = this.reflowInputBridge.getLayer();
+        const doc = layer?.doc ?? null;
+        if (!layer || !doc) return;
+        const mapped = this.mapReflowClientPoint(event.clientX, event.clientY, true);
+        if (!mapped) return;
+        let anchorCaret: { node: Node; offset: number } | null = null;
+        try {
+            const selection = doc.getSelection?.();
+            if (selection && selection.rangeCount > 0 && !selection.isCollapsed) {
+                const range = selection.getRangeAt(0);
+                anchorCaret = role === 'start'
+                    ? { node: range.endContainer, offset: range.endOffset }
+                    : { node: range.startContainer, offset: range.startOffset };
+            }
+        } catch {
+            anchorCaret = null;
+        }
+        if (!anchorCaret) {
+            this.reflowHandleDragPoint = null;
+            this.reflowHandleDragDoc = null;
+            return;
+        }
+        this.reflowHandleDragPoint = mapped.point;
+        this.reflowHandleDragDoc = doc;
+        this.selectionController.beginExternalSelection({
+            pointerId: event.pointerId,
+            pointerType: 'touch',
+            doc,
+            sectionIndex: typeof layer.index === 'number' ? layer.index : 0,
+            x: mapped.point.x,
+            y: mapped.point.y,
+            anchorCaret,
+            preserveSelection: true,
+        });
+    }
+
+    private handleReflowHandleDrag(
+        _role: ReflowSelectionHandleRole,
+        event: PointerEvent,
+    ): void {
+        this.syncReflowInputSurface();
+        const doc = this.reflowHandleDragDoc ?? this.reflowInputBridge.getLayer()?.doc ?? null;
+        if (!doc) return;
+        const mapped = this.mapReflowClientPoint(event.clientX, event.clientY, true);
+        if (!mapped) return;
+        this.reflowHandleDragPoint = mapped.point;
+        this.selectionController.updateExternalSelection({
+            doc,
+            x: mapped.point.x,
+            y: mapped.point.y,
+            pointerType: 'touch',
+        });
+        this.refreshReflowSelectionHandles();
+    }
+
+    private finishReflowHandleDrag(event: PointerEvent): void {
+        this.syncReflowInputSurface();
+        const doc = this.reflowHandleDragDoc ?? this.reflowInputBridge.getLayer()?.doc ?? null;
+        const mapped = this.mapReflowClientPoint(event.clientX, event.clientY, true);
+        const point = mapped?.point ?? this.reflowHandleDragPoint;
+        this.reflowHandleDragPoint = null;
+        this.reflowHandleDragDoc = null;
+        if (!doc || !point) {
+            this.refreshReflowSelectionHandles();
+            return;
+        }
+        this.selectionController.updateExternalSelection({
+            doc,
+            x: point.x,
+            y: point.y,
+            pointerType: 'touch',
+        });
+        this.selectionController.endExternalSelection({
+            doc,
+            x: point.x,
+            y: point.y,
+            pointerType: 'touch',
+            callback: this.options.onTextSelected,
+        });
+        this.refreshReflowSelectionHandles();
+    }
+
+    private cancelReflowHandleDrag(): void {
+        if (this.reflowSuppressHandleCancel) return;
+        this.reflowHandleDragPoint = null;
+        this.reflowHandleDragDoc = null;
+        const doc = this.reflowInputBridge.getLayer()?.doc ?? undefined;
+        this.selectionController.cancelExternalSelection(doc);
+        this.refreshReflowSelectionHandles();
+    }
+
+    private cancelReflowGesture(reason: ReflowScrollCancelReason = 'new-input'): void {
+        if (this.reflowTouchGesture?.timer) {
+            clearTimeout(this.reflowTouchGesture.timer);
+        }
+        this.reflowTouchGesture = null;
+        this.reflowPinch = null;
+        this.reflowHandleDragPoint = null;
+        this.reflowHandleDragDoc = null;
+        this.reflowSelectionPointer = null;
+        this.clearPendingReflowActivation();
+        this.inkInteraction.cancelActiveGesture();
+        this.selectionController.cancelExternalSelection();
+        this.reflowScrollController.cancel(reason);
+        this.hideReflowSelectionHandlesSafely();
+    }
+
+    private refreshReflowSelectionHandles(): void {
+        if (!this.isReflowSurfaceSupported()) {
+            this.hideReflowSelectionHandlesSafely();
+            return;
+        }
+        this.reflowInputBridge.sync();
+        const layer = this.reflowInputBridge.getLayer();
+        const geometry = this.reflowInputBridge.getGeometry();
+        const mount = this.reflowSurfaceMount;
+        if (!layer?.doc || !geometry || !mount) {
+            this.hideReflowSelectionHandlesSafely();
+            return;
+        }
+        let selection: Selection | null = null;
+        try {
+            selection = layer.doc.getSelection?.() ?? null;
+        } catch {
+            selection = null;
+        }
+        if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+            this.hideReflowSelectionHandlesSafely();
+            return;
+        }
+        let range: Range | null = null;
+        try {
+            range = selection.getRangeAt(0);
+        } catch {
+            range = null;
+        }
+        if (!range) {
+            this.hideReflowSelectionHandlesSafely();
+            return;
+        }
+        const rects: Array<{ left: number; top: number; right: number; bottom: number }> = [];
+        const addRect = (raw: any): void => {
+            if (!raw) return;
+            const left = Number(raw.left);
+            const top = Number(raw.top);
+            if (!Number.isFinite(left) || !Number.isFinite(top)) return;
+            let right = Number(raw.right);
+            let bottom = Number(raw.bottom);
+            const width = Number(raw.width);
+            const height = Number(raw.height);
+            if (!Number.isFinite(right)) right = left + (Number.isFinite(width) ? width : 0);
+            if (!Number.isFinite(bottom)) bottom = top + (Number.isFinite(height) ? height : 0);
+            if (right < left || bottom < top) return;
+            rects.push({ left, top, right, bottom });
+        };
+        try {
+            if (typeof range.getClientRects === 'function') {
+                const rawRects = range.getClientRects();
+                if (rawRects) {
+                    for (let index = 0; index < rawRects.length; index += 1) {
+                        addRect(rawRects[index]);
+                    }
+                }
+            }
+            if (rects.length === 0 && typeof range.getBoundingClientRect === 'function') {
+                addRect(range.getBoundingClientRect());
+            }
+        } catch {
+            // Selection geometry may be unavailable for detached documents.
+        }
+        if (rects.length === 0) {
+            this.hideReflowSelectionHandlesSafely();
+            return;
+        }
+        let mountLeft = 0;
+        let mountTop = 0;
+        try {
+            const mountRect = typeof mount.getBoundingClientRect === 'function'
+                ? mount.getBoundingClientRect()
+                : null;
+            if (mountRect) {
+                if (Number.isFinite(mountRect.left)) mountLeft = mountRect.left;
+                if (Number.isFinite(mountRect.top)) mountTop = mountRect.top;
+            }
+        } catch {
+            mountLeft = 0;
+            mountTop = 0;
+        }
+        const scale = geometry.scale > 0 ? geometry.scale : 1;
+        const baseX = geometry.left - mountLeft;
+        const baseY = geometry.top - mountTop;
+        const first = rects[0];
+        const last = rects[rects.length - 1];
+        const startX = baseX + first.left * scale;
+        const startY = baseY + first.bottom * scale;
+        const endX = baseX + last.right * scale;
+        const endY = baseY + last.bottom * scale;
+        if (!Number.isFinite(startX) || !Number.isFinite(startY)
+            || !Number.isFinite(endX) || !Number.isFinite(endY)) {
+            this.hideReflowSelectionHandlesSafely();
+            return;
+        }
+        this.reflowSelectionHandles.show([
+            { x: startX, y: startY, role: 'start' },
+            { x: endX, y: endY, role: 'end' },
+        ]);
     }
 
     private async withTimeout<T>(promise: Promise<T>, timeoutMs: number, operation: string): Promise<T> {
@@ -706,8 +1815,9 @@ export class FoliateEngine {
 
         this.view.addEventListener('load', (e: any) => {
             const detail = e.detail;
-            this.cancelActiveInkGesture();
+            this.cancelReflowGesture('navigation');
             this.invalidateInkLayout({ refreshNow: false, schedule: true });
+            this.syncReflowInputSurface();
             if (detail?.doc) {
                 this.inkInteraction.ensureDocSession(
                     detail.doc,
@@ -734,6 +1844,21 @@ export class FoliateEngine {
                     win.addEventListener('keydown', (ev: KeyboardEvent) => {
                         const editable = isInkShortcutEditableTarget(ev.target);
                         if (editable) return;
+                        if (this.reflowScrollController.isActive()) {
+                            switch (ev.key) {
+                                case 'ArrowLeft':
+                                case 'ArrowRight':
+                                case 'ArrowUp':
+                                case 'ArrowDown':
+                                case 'PageUp':
+                                case 'PageDown':
+                                case ' ':
+                                case 'Home':
+                                case 'End':
+                                    this.reflowScrollController.cancel('keyboard');
+                                    break;
+                            }
+                        }
                         const arrowKey = ev.key === 'ArrowLeft'
                             || ev.key === 'ArrowRight'
                             || ev.key === 'ArrowUp'
@@ -793,6 +1918,10 @@ export class FoliateEngine {
 
         this.view.addEventListener('relocate', (e: any) => {
             const detail = e.detail;
+            if (detail?.reason !== 'selection') {
+                this.cancelReflowGesture('navigation');
+            }
+            this.syncReflowInputSurface();
             if (this.inkInteraction.hasActiveGesture()) {
                 this.cancelActiveInkGesture();
             }
@@ -1004,6 +2133,7 @@ export class FoliateEngine {
             const detail = e.detail;
             
             requestAnimationFrame(() => {
+                this.syncReflowInputSurface();
                 if (this.options.onTextSelected) {
                     this.setupIframeSelectionListener(this.options.onTextSelected);
                 }
@@ -1038,75 +2168,79 @@ export class FoliateEngine {
         });
 
         this.view.addEventListener('show-annotation', (e: any) => {
-            const { value, range, index } = e.detail;
-            const sectionIndex = typeof index === "number" && index >= 0 ? index : 0;
-            
-            let annotation = this.annotationLocations.get(value);
-            if (!annotation) {
-                annotation = Array.from(this.annotations.values())
-                    .find(a => a.location === value);
-                if (annotation) {
-                    this.annotationLocations.set(value, annotation);
-                }
-            }
-            
-            if (!annotation && value) {
-                annotation = Array.from(this.annotations.values())
-                    .find(a => a.location && value.startsWith(a.location));
-            }
-            
-            if (!annotation || !this.options.onHighlightActivated) {
-                return;
-            }
-
-            const points = range && typeof range.getBoundingClientRect === 'function'
-                ? range
-                : (range && typeof range.cloneRange === 'function' ? range.cloneRange() : undefined);
-            let selection = points
-                ? createReaderTextSelection({
-                    cfi: annotation.location,
-                    sectionIndex,
-                    text: annotation.selectedText || '',
-                    anchor: points,
-                    annotationId: annotation.id,
-                    viewScale: this.getViewScale(),
-                })
-                : null;
-
-            if (!selection) {
-                const rect = range?.getBoundingClientRect?.();
-                const rangeDoc = range?.startContainer?.ownerDocument;
-                const frameElement = rangeDoc?.defaultView?.frameElement;
-                const frameRect = frameElement && typeof frameElement.getBoundingClientRect === 'function'
-                    ? frameElement.getBoundingClientRect()
-                    : null;
-                const visualRect = rect
-                    ? baseRectToVisualRect(
-                        { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
-                        { left: frameRect?.left ?? 0, top: frameRect?.top ?? 0 },
-                        this.getViewScale(),
-                    )
-                    : null;
-                const syntheticEvent = new MouseEvent('click', {
-                    clientX: visualRect ? visualRect.left + visualRect.width / 2 : window.innerWidth / 2,
-                    clientY: visualRect ? visualRect.top : window.innerHeight / 2,
-                    bubbles: true,
-                });
-                selection = createReaderTextSelection({
-                    cfi: annotation.location,
-                    sectionIndex,
-                    text: annotation.selectedText || '',
-                    anchor: syntheticEvent,
-                    annotationId: annotation.id,
-                    viewScale: this.getViewScale(),
-                });
-            }
-
-            if (selection) {
-                this._lastAnnotationActivatedAt = Date.now();
-                this.options.onHighlightActivated(selection);
-            }
+            this.handleShowAnnotation(e.detail);
         });
+    }
+
+    private handleShowAnnotation(detail: { value: string; range: Range; index?: number }): void {
+        const { value, range, index } = detail ?? ({} as { value: string; range: Range; index?: number });
+        const sectionIndex = typeof index === "number" && index >= 0 ? index : 0;
+
+        let annotation = this.annotationLocations.get(value);
+        if (!annotation) {
+            annotation = Array.from(this.annotations.values())
+                .find(a => a.location === value);
+            if (annotation) {
+                this.annotationLocations.set(value, annotation);
+            }
+        }
+
+        if (!annotation && value) {
+            annotation = Array.from(this.annotations.values())
+                .find(a => a.location && value.startsWith(a.location));
+        }
+
+        if (!annotation || !this.options.onHighlightActivated) {
+            return;
+        }
+
+        const points = range && typeof range.getBoundingClientRect === 'function'
+            ? range
+            : (range && typeof range.cloneRange === 'function' ? range.cloneRange() : undefined);
+        let selection = points
+            ? createReaderTextSelection({
+                cfi: annotation.location,
+                sectionIndex,
+                text: annotation.selectedText || '',
+                anchor: points,
+                annotationId: annotation.id,
+                viewScale: this.getViewScale(),
+            })
+            : null;
+
+        if (!selection) {
+            const rect = range?.getBoundingClientRect?.();
+            const rangeDoc = range?.startContainer?.ownerDocument;
+            const frameElement = rangeDoc?.defaultView?.frameElement;
+            const frameRect = frameElement && typeof frameElement.getBoundingClientRect === 'function'
+                ? frameElement.getBoundingClientRect()
+                : null;
+            const visualRect = rect
+                ? baseRectToVisualRect(
+                    { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+                    { left: frameRect?.left ?? 0, top: frameRect?.top ?? 0 },
+                    this.getViewScale(),
+                )
+                : null;
+            const syntheticEvent = new MouseEvent('click', {
+                clientX: visualRect ? visualRect.left + visualRect.width / 2 : window.innerWidth / 2,
+                clientY: visualRect ? visualRect.top : window.innerHeight / 2,
+                bubbles: true,
+            });
+            selection = createReaderTextSelection({
+                cfi: annotation.location,
+                sectionIndex,
+                text: annotation.selectedText || '',
+                anchor: syntheticEvent,
+                annotationId: annotation.id,
+                viewScale: this.getViewScale(),
+            });
+        }
+
+        if (selection) {
+            this._lastAnnotationActivatedAt = Date.now();
+            this.options.onHighlightActivated(selection);
+        }
     }
 
     private getHighlightColor(colorName: string): string {
@@ -1132,6 +2266,9 @@ export class FoliateEngine {
         const zoomChanged = this.zoom_level !== previousZoom;
         this._lastBaseStyleKey = nextBaseKey;
 
+        if (zoomChanged || baseChanged) {
+            this.cancelReflowGesture('layout');
+        }
         if (baseChanged || (zoomChanged && this.isFixedLayoutFormat)) {
             // Bust the CSS cache so applySettingsAsync always recomputes with new typography/theme.
             this._lastCssSettingsKey = '';
@@ -1152,6 +2289,7 @@ export class FoliateEngine {
             // The external update clamped/rejected a pending gesture zoom.
             this.clearZoomFocalPoint();
         }
+        this.syncReflowInputSurface();
     }
 
     private extractMetadata(): DocMetadata {
@@ -1248,11 +2386,12 @@ export class FoliateEngine {
 
     async goTo(target: string | number): Promise<void> {
         if (!this.view) return;
-        this.cancelActiveInkGesture();
+        this.cancelReflowGesture('navigation');
         this._navigationInProgress = true;
         try {
             await this.view.goTo(target);
             this.applyZoomSync();
+            this.syncReflowInputSurface();
             this.scheduleSettingsUpdate();
         } finally {
             this._navigationInProgress = false;
@@ -1261,12 +2400,13 @@ export class FoliateEngine {
 
     async goToFraction(fraction: number): Promise<void> {
         if (!this.view) return;
-        this.cancelActiveInkGesture();
+        this.cancelReflowGesture('navigation');
         this._navigationInProgress = true;
         try {
             const clampedFraction = Math.max(0, Math.min(1, fraction));
             await this.view.goToFraction(clampedFraction);
             this.applyZoomSync();
+            this.syncReflowInputSurface();
             this.scheduleSettingsUpdate();
         } finally {
             this._navigationInProgress = false;
@@ -1276,11 +2416,12 @@ export class FoliateEngine {
     async next(distance?: number): Promise<void> {
         if (!this.view?.renderer) return;
         if (Date.now() < this.selectionNavLockUntil) return;
-        this.cancelActiveInkGesture();
+        this.cancelReflowGesture('navigation');
         this._navigationInProgress = true;
         try {
             await this.view.next(distance);
             this.applyZoomSync();
+            this.syncReflowInputSurface();
             // scheduleSettingsUpdate() keeps font-size/theme in sync on
             // page turns (matches the same call in goTo / goToFraction).
             // The old 350ms *setTimeout* workaround has been removed — styles
@@ -1296,11 +2437,12 @@ export class FoliateEngine {
     async prev(distance?: number): Promise<void> {
         if (!this.view?.renderer) return;
         if (Date.now() < this.selectionNavLockUntil) return;
-        this.cancelActiveInkGesture();
+        this.cancelReflowGesture('navigation');
         this._navigationInProgress = true;
         try {
             await this.view.prev(distance);
             this.applyZoomSync();
+            this.syncReflowInputSurface();
             this.scheduleSettingsUpdate();
         } finally {
             this._navigationInProgress = false;
@@ -1309,13 +2451,14 @@ export class FoliateEngine {
 
     async scrollUp(distance?: number): Promise<void> {
         if (Date.now() < this.selectionNavLockUntil) return;
-        this.cancelActiveInkGesture();
+        this.cancelReflowGesture('navigation');
         if (this.flow === 'scroll') {
             this._navigationInProgress = true;
             try {
                 const scrollDistance = distance ?? this.getScrollDistance();
                 await this.view?.prev?.(scrollDistance);
                 this.applyZoomSync();
+                this.syncReflowInputSurface();
             } finally {
                 this._navigationInProgress = false;
             }
@@ -1326,13 +2469,14 @@ export class FoliateEngine {
 
     async scrollDown(distance?: number): Promise<void> {
         if (Date.now() < this.selectionNavLockUntil) return;
-        this.cancelActiveInkGesture();
+        this.cancelReflowGesture('navigation');
         if (this.flow === 'scroll') {
             this._navigationInProgress = true;
             try {
                 const scrollDistance = distance ?? this.getScrollDistance();
                 await this.view?.next?.(scrollDistance);
                 this.applyZoomSync();
+                this.syncReflowInputSurface();
             } finally {
                 this._navigationInProgress = false;
             }
@@ -1351,24 +2495,26 @@ export class FoliateEngine {
     async goLeft(): Promise<void> {
         if (!this.view?.renderer) return;
         if (Date.now() < this.selectionNavLockUntil) return;
-        this.cancelActiveInkGesture();
+        this.cancelReflowGesture('navigation');
         await this.view.goLeft();
+        this.syncReflowInputSurface();
     }
 
     async goRight(): Promise<void> {
         if (!this.view?.renderer) return;
         if (Date.now() < this.selectionNavLockUntil) return;
-        this.cancelActiveInkGesture();
+        this.cancelReflowGesture('navigation');
         await this.view.goRight();
+        this.syncReflowInputSurface();
     }
 
     goBack(): void {
-        this.cancelActiveInkGesture();
+        this.cancelReflowGesture('navigation');
         this.view?.history?.back();
     }
 
     goForward(): void {
-        this.cancelActiveInkGesture();
+        this.cancelReflowGesture('navigation');
         this.view?.history?.forward();
     }
 
@@ -1449,14 +2595,17 @@ export class FoliateEngine {
 
     setLayout(layout: PageLayout): void {
         if (this.layout === layout) return;
+        this.cancelReflowGesture('layout');
         this.layout = layout;
         this.syncBaseStyleKey();
         this.scheduleSettingsUpdate();
         this.invalidateInkLayout({ refreshNow: false });
+        this.syncReflowInputSurface();
     }
 
     setFlow(flow: ReadingFlow): void {
         if (this.flow === flow) return;
+        this.cancelReflowGesture('layout');
         this.flow = flow;
         this.syncBaseStyleKey();
         const clampedZoom = this.clampZoomLevel(this.zoom_level);
@@ -1478,6 +2627,7 @@ export class FoliateEngine {
         }
         this.scheduleSettingsUpdate();
         this.invalidateInkLayout({ refreshNow: false });
+        this.syncReflowInputSurface();
     }
 
     zoomIn(): void {
@@ -1495,18 +2645,21 @@ export class FoliateEngine {
     setZoomLevel(level: number): void {
         const newLevel = this.clampZoomLevel(level);
         if (this.zoom_level === newLevel) return;
-        
+
+        this.cancelReflowGesture('layout');
         this.zoom_level = newLevel;
         if (this.isFixedLayoutFormat) {
             this._lastCssSettingsKey = '';
             this.applySettingsSync();
             this.applySettingsAsync().catch(() => undefined);
             this.invalidateInkLayout();
+            this.syncReflowInputSurface();
             return;
         }
-        this.cancelActiveInkGesture();
         this.applyRendererViewScale();
         this.applyZoomSync();
+        this.syncReflowInputSurface();
+        this.refreshReflowSelectionHandles();
     }
 
     setZoom(zoom: number): void {
@@ -1619,6 +2772,9 @@ export class FoliateEngine {
         if (settings.zoom) this.zoom_level = this.clampZoomLevel(settings.zoom / 100);
 
         const baseChanged = this.flow !== previousFlow || this.layout !== previousLayout;
+        if (baseChanged || Boolean(settings.zoom)) {
+            this.cancelReflowGesture('layout');
+        }
         const fixedLayoutZoom = this.isFixedLayoutFormat && Boolean(settings.zoom);
         if (fixedLayoutZoom) {
             this._lastCssSettingsKey = '';
@@ -1638,6 +2794,7 @@ export class FoliateEngine {
                 this.invalidateInkLayout({ refreshNow: false });
             }
         }
+        this.syncReflowInputSurface();
     }
 
     setTheme(theme: ReaderTheme): void {
@@ -2136,7 +3293,19 @@ export class FoliateEngine {
      */
     public setInkDrawing(options: FoliateInkDrawingOptions = {}): void {
         this.ensureGlobalInkListeners();
+        const previousTool = this.reflowActiveTool;
+        if (options.tool === "pen" || options.tool === "eraser") {
+            this.reflowActiveTool = options.tool;
+        } else if (options.tool === "none") {
+            this.reflowActiveTool = "none";
+        }
+        this.syncReflowInputSurface();
         this.inkInteraction.configure(options);
+        if (this.reflowActiveTool !== previousTool) {
+            this.cancelReflowGesture('deactivation');
+            this.reflowInputSurface.setToolCursor(this.reflowActiveTool);
+        }
+        this.syncReflowInputSurface();
     }
 
     /** Force a layout-generation bump and redraw of loaded ink overlayers. */
@@ -2738,6 +3907,7 @@ export class FoliateEngine {
 
     clearSelection(): void {
         this.selectionController.clearSelection();
+        this.refreshReflowSelectionHandles();
     }
 
     getCurrentSectionIndex(): number {
@@ -2767,7 +3937,34 @@ export class FoliateEngine {
     }
 
     destroy(): void {
-        
+        this.cancelReflowInteractions('unmount');
+        if (typeof window !== 'undefined') {
+            window.removeEventListener('keydown', this.handleReflowWindowKeyDown, true);
+            window.removeEventListener('blur', this.handleReflowWindowBlur);
+            window.removeEventListener('pagehide', this.handleReflowDeactivation);
+        }
+        if (typeof document !== 'undefined') {
+            document.removeEventListener('visibilitychange', this.handleReflowVisibilityChange);
+        }
+        try {
+            this.reflowInputSurface.element.removeEventListener('wheel', this.handleReflowWheel);
+            this.reflowInputSurface.element.removeEventListener('pointermove', this.handleReflowSurfaceHover);
+            this.reflowInputSurface.element.removeEventListener('touchstart', this.handleReflowSurfaceTouch);
+            this.reflowInputSurface.element.removeEventListener('touchmove', this.handleReflowSurfaceTouch);
+            this.reflowInputSurface.element.removeEventListener('touchend', this.handleReflowSurfaceTouch);
+            this.reflowInputSurface.element.removeEventListener('touchcancel', this.handleReflowSurfaceTouch);
+            this.reflowInputSurface.element.removeEventListener('contextmenu', this.suppressReflowSurfaceEvent);
+            this.reflowInputSurface.element.removeEventListener('dblclick', this.suppressReflowSurfaceEvent);
+        } catch {
+            // Detached surface elements ignore listener removal.
+        }
+        this.reflowPointerRouter.detach();
+        this.setReflowScrollHost(null);
+        this.bindReflowLayerDoc(null);
+        this.reflowInputSurface.destroy();
+        this.reflowSelectionHandles.destroy();
+        this.reflowInputBridge.destroy();
+
         if (this.pendingUpdateFrame) {
             cancelAnimationFrame(this.pendingUpdateFrame);
             this.pendingUpdateFrame = null;

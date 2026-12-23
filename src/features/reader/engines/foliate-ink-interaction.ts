@@ -536,6 +536,7 @@ export class FoliateInkInteractionController {
     }
 
     destroy(): void {
+        this.externalReflowInput = false;
         this.detachAllSessions();
     }
 

@@ -206,6 +206,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         onHighlightActivated,
         onLocationsSaved,
         onViewportTap,
+        onZoomGestureChange,
         shouldForceViewportTap,
         onFootnote: setFootnote,
         onInkShortcut,
@@ -275,14 +276,20 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
             onZoomGestureChangeRef.current?.(zoomPercent);
         };
         const handleStageTransformStart = () => {
+            getEngine()?.cancelReflowInteractions?.("layout");
             setFootnote(null);
             window.dispatchEvent(new CustomEvent("modu-reader-stage-transform"));
         };
+        const handleGlobalStageTransform = () => {
+            getEngine()?.cancelReflowInteractions?.("panel");
+        };
         container.addEventListener("view-zoom-request", handleViewZoomRequest);
         container.addEventListener("stage-transform-start", handleStageTransformStart);
+        window.addEventListener("modu-reader-stage-transform", handleGlobalStageTransform);
         return () => {
             container.removeEventListener("view-zoom-request", handleViewZoomRequest);
             container.removeEventListener("stage-transform-start", handleStageTransformStart);
+            window.removeEventListener("modu-reader-stage-transform", handleGlobalStageTransform);
         };
     }, [containerRef, getEngine]);
 
@@ -297,14 +304,50 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
             onAdd: (annotation) => onInkAnnotationAddRef.current?.(annotation),
             onRemove: (annotation) => onInkAnnotationRemoveRef.current?.(annotation),
         });
+        const reflowTool = inkTool === "pen" || inkTool === "eraser"
+            ? inkTool
+            : inkTool === "highlight"
+                ? "highlighter"
+                : "none";
+        engine.setReflowActiveTool?.(reflowTool);
     }, [activeDocId, getEngine, inkColor, inkTool, inkWidth, isInitialized]);
+
+    useEffect(() => {
+        const engine = getEngine();
+        engine?.setReflowInputEnabled?.(!isLoading && !error);
+    }, [error, getEngine, isInitialized, isLoading]);
 
     useEffect(() => {
         onHistoryChangeRef.current?.({ canGoBack, canGoForward });
     }, [canGoBack, canGoForward]);
 
     useEffect(() => {
+        if (!footnote) return;
+        getEngine()?.cancelReflowInteractions?.("panel");
+    }, [footnote, getEngine]);
+
+    useEffect(() => {
+        const handleBlur = () => {
+            const engine = getEngine();
+            if (engine?.isReflowContentFocused?.()) return;
+            engine?.cancelReflowInteractions?.("deactivation");
+        };
+        const handleVisibility = () => {
+            if (document.visibilityState === "hidden") {
+                getEngine()?.cancelReflowInteractions?.("deactivation");
+            }
+        };
+        window.addEventListener("blur", handleBlur);
+        document.addEventListener("visibilitychange", handleVisibility);
         return () => {
+            window.removeEventListener("blur", handleBlur);
+            document.removeEventListener("visibilitychange", handleVisibility);
+        };
+    }, [getEngine]);
+
+    useEffect(() => {
+        return () => {
+            getEngine()?.cancelReflowInteractions?.("unmount");
             close();
             if (navTimeoutRef.current) {
                 clearTimeout(navTimeoutRef.current);
@@ -486,6 +529,10 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
             if (!(target instanceof Element)) return false;
             return target.closest('foliate-view, foliate-paginator') !== null;
         };
+        const isReflowSurfaceActive = (): boolean => {
+            const engine = getEngine();
+            return Boolean(engine?.isReflowInputSurfaceActive?.());
+        };
         let pendingPinchFocal: { x: number; y: number } | null = null;
         let pinchGeneration = 0;
         let pinchStageNotified = false;
@@ -561,6 +608,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         };
 
         const handleTouchStart = (e: TouchEvent) => {
+            if (isReflowSurfaceActive()) return;
             if (isReaderHostTarget(e.target)) return;
             if (e.touches.length === 2) {
                 pinchActiveRef.current = true;
@@ -581,6 +629,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         };
 
         const handleTouchMove = (e: TouchEvent) => {
+            if (isReflowSurfaceActive()) return;
             if (isReaderHostTarget(e.target)) return;
             if (e.touches.length !== 2) {
                 return;
@@ -611,6 +660,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         };
 
         const handleTouchEnd = (e: TouchEvent) => {
+            if (isReflowSurfaceActive()) return;
             if (isReaderHostTarget(e.target)) return;
             if (pinchActiveRef.current) {
                 if (e.touches.length < 2) {
@@ -698,6 +748,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         };
 
         const handleTouchCancel = (e: TouchEvent) => {
+            if (isReflowSurfaceActive()) return;
             if (isReaderHostTarget(e.target)) return;
             pinchActiveRef.current = false;
             pinchStageNotified = false;

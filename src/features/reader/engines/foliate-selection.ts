@@ -89,6 +89,7 @@ export class FoliateSelectionController {
     private attachedCleanups = new Set<() => void>();
     private sectionCleanups = new Map<Document, Set<() => void>>();
     private lastTapNotifiedAt = 0;
+    private externalReflowInput = false;
     private externalGestureActive = false;
     private externalGestureDoc: Document | null = null;
     private externalGestureCallback: ((selection: ReaderTextSelection) => void) | null = null;
@@ -181,6 +182,46 @@ export class FoliateSelectionController {
 
     private shouldForceViewportTap(): boolean {
         return this.host.shouldForceViewportTap?.() ?? false;
+    }
+
+    /**
+     * Reflow input can be owned by the runtime-managed parent-document
+     * surface. In that mode iframe pointer/touch handlers (attached or
+     * injected fallback) must not start their own selection gestures, while
+     * keyboard selection and non-gesture selectionchange handling remain.
+     */
+    setExternalReflowInput(enabled: boolean): void {
+        if (this.externalReflowInput === enabled) return;
+        this.externalReflowInput = enabled;
+        try {
+            const contents = this.host.getView()?.renderer?.getContents?.() || [];
+            for (const content of contents) {
+                const doc = content?.doc as Document | undefined;
+                if (doc) this.applyExternalReflowFlag(doc, enabled);
+            }
+        } catch {
+            // Detached views have no documents to update.
+        }
+    }
+
+    private applyExternalReflowFlag(doc: Document | null, enabled: boolean): void {
+        if (!doc) return;
+        try {
+            if (enabled) (doc as any).__modu_reflow_external_input = true;
+            else delete (doc as any).__modu_reflow_external_input;
+        } catch {
+            // Ignore documents that reject expando flags.
+        }
+    }
+
+    private isExternalReflowInputFor(doc: Document | null): boolean {
+        if (this.externalReflowInput) return true;
+        if (!doc) return false;
+        try {
+            return Boolean((doc as any).__modu_reflow_external_input);
+        } catch {
+            return false;
+        }
     }
 
     setupIframeSelectionListener(
@@ -372,12 +413,15 @@ export class FoliateSelectionController {
                 return;
             }
             (doc as any).__modu_selection_attached = true;
+            this.applyExternalReflowFlag(doc, this.externalReflowInput);
 
-            if (doc.documentElement) {
-                doc.documentElement.style.touchAction = "manipulation";
-            }
-            if (doc.body) {
-                doc.body.style.touchAction = "manipulation";
+            if (!this.isExternalReflowInputFor(doc)) {
+                if (doc.documentElement) {
+                    doc.documentElement.style.touchAction = "manipulation";
+                }
+                if (doc.body) {
+                    doc.body.style.touchAction = "manipulation";
+                }
             }
 
             const sectionCleanups = new Set<() => void>();
@@ -758,6 +802,7 @@ export class FoliateSelectionController {
             trackedAdd(win, "dblclick", suppressDoubleTapZoom, true);
 
             trackedAdd(win, "pointerdown", (event: PointerEvent) => {
+                if (this.isExternalReflowInputFor(doc)) return;
                 if (!event.isPrimary || event.button !== 0) return;
                 if (isTouchLike(event)) {
                     cancelledGesture = false;
@@ -800,6 +845,7 @@ export class FoliateSelectionController {
             }, true);
 
             trackedAdd(win, "pointermove", (event: PointerEvent) => {
+                if (this.isExternalReflowInputFor(doc)) return;
                 if (isTouchLike(event) && pointer === null) return;
                 if (!pointer || pointer.id !== (typeof event.pointerId === "number" ? event.pointerId : pointer.id)) return;
                 const distance = selectionDistance(event.clientX - pointer.x, event.clientY - pointer.y);
@@ -813,6 +859,7 @@ export class FoliateSelectionController {
             }, true);
 
             const handleTouchStart = (event: TouchEvent) => {
+                if (this.isExternalReflowInputFor(doc)) return;
                 const touch = event.changedTouches?.[0] ?? event.touches?.[0];
                 touchStartAt = Date.now();
                 touchStartSelectionKey = currentSelectionKey();
@@ -866,10 +913,12 @@ export class FoliateSelectionController {
 
             trackedAdd(win, "touchstart", (event: TouchEvent) => handleTouchStart(event), { capture: true, passive: true });
             trackedAdd(win, "touchmove", (event: TouchEvent) => {
+                if (this.isExternalReflowInputFor(doc)) return;
                 markTouchMoved(event.changedTouches?.[0] ?? event.touches?.[0]);
             }, { capture: true, passive: true });
 
             trackedAdd(win, "pointercancel", (event: PointerEvent) => {
+                if (this.isExternalReflowInputFor(doc)) return;
                 if (isTouchLike(event)) {
                     lastTouchEndedAt = Date.now();
                     lastTouchSelectionEndedAt = lastTouchEndedAt;
@@ -894,6 +943,7 @@ export class FoliateSelectionController {
             }, true);
 
             trackedAdd(win, "touchend", (event: TouchEvent) => {
+                if (this.isExternalReflowInputFor(doc)) return;
                 lastTouchEndedAt = Date.now();
                 touchSequenceActive = false;
                 if (touchMoved) {
@@ -920,6 +970,7 @@ export class FoliateSelectionController {
             }, { capture: true, passive: true });
 
             trackedAdd(win, "touchcancel", (event: TouchEvent) => {
+                if (this.isExternalReflowInputFor(doc)) return;
                 lastTouchEndedAt = Date.now();
                 lastTouchSelectionEndedAt = lastTouchEndedAt;
                 touchSequenceActive = false;
@@ -1015,6 +1066,7 @@ export class FoliateSelectionController {
             }, true);
 
             trackedAdd(win, "mouseup", (event: MouseEvent) => {
+                if (this.isExternalReflowInputFor(doc)) return;
                 if (isCompatibilityMouse(event)) return;
                 if (cancelledGesture) {
                     pointer = null;
@@ -1036,6 +1088,7 @@ export class FoliateSelectionController {
             }, true);
 
             trackedAdd(win, "pointerup", (event: PointerEvent) => {
+                if (this.isExternalReflowInputFor(doc)) return;
                 if (isTouchLike(event)) return;
                 if (!event.isPrimary || event.button !== 0) {
                     pointer = null;
@@ -1151,6 +1204,7 @@ export class FoliateSelectionController {
             };
 
             const handleOwnerPointerUp = (event: PointerEvent) => {
+                if (this.isExternalReflowInputFor(doc)) return;
                 if (isTouchLike(event)) return;
                 if (event && typeof event.isPrimary === "boolean" && !event.isPrimary) return;
                 if (event && typeof event.button === "number" && event.button !== 0) {
@@ -1176,6 +1230,7 @@ export class FoliateSelectionController {
             };
 
             const handleOwnerPointerCancel = (event: PointerEvent) => {
+                if (this.isExternalReflowInputFor(doc)) return;
                 if (isTouchLike(event)) return;
                 if (pointer && typeof event?.pointerId === "number" && pointer.id !== event.pointerId) return;
                 if (!pointer) return;
@@ -1193,6 +1248,7 @@ export class FoliateSelectionController {
             };
 
             const handleOwnerMouseUp = (event: MouseEvent) => {
+                if (this.isExternalReflowInputFor(doc)) return;
                 if (isCompatibilityMouse(event)) return;
                 if (cancelledGesture) {
                     pointer = null;
@@ -1270,6 +1326,7 @@ export class FoliateSelectionController {
         // and released when the replaced section document is collected. The
         // marker prevents reinjecting the script into the same document.
         (doc as any).__modu_selection_attached_fallback = true;
+        this.applyExternalReflowFlag(doc, this.externalReflowInput);
         const script = doc.createElement("script");
         script.textContent = `
             (function() {
@@ -1314,6 +1371,10 @@ export class FoliateSelectionController {
                 const COMPAT_WINDOW = 1000;
                 const MOVEMENT_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
                 const SCROLL_KEYS = new Set([' ', 'PageUp', 'PageDown']);
+
+                function isExternalReflowInput() {
+                    return Boolean(document.__modu_reflow_external_input);
+                }
 
                 function isNodeObject(value) {
                     return Boolean(value) && (typeof value === 'object' || typeof value === 'function');
@@ -1606,6 +1667,7 @@ export class FoliateSelectionController {
                 }
 
                 function onTouchStart(e) {
+                    if (isExternalReflowInput()) return;
                     var t = (e.changedTouches && e.changedTouches[0])
                         || (e.touches && e.touches[0])
                         || null;
@@ -1634,6 +1696,7 @@ export class FoliateSelectionController {
                 }
 
                 function onTouchMove(e) {
+                    if (isExternalReflowInput()) return;
                     var t = (e.changedTouches && e.changedTouches[0])
                         || (e.touches && e.touches[0])
                         || null;
@@ -1873,14 +1936,17 @@ export class FoliateSelectionController {
                     }
                     if (!parentWindow || parentWindow === window) return;
                     addParentListener(parentWindow, 'pointerup', function(e) {
+                        if (isExternalReflowInput()) return;
                         if (e && e.pointerType === 'touch') return;
                         var point = toLocalPoint(e);
                         releasePointerAt(e, point.x, point.y);
                     }, true);
                     addParentListener(parentWindow, 'pointercancel', function(e) {
+                        if (isExternalReflowInput()) return;
                         handlePointerCancel(e);
                     }, true);
                     addParentListener(parentWindow, 'mouseup', function(e) {
+                        if (isExternalReflowInput()) return;
                         if (isCompatibilityMouse(e)) return;
                         if (cancelledGesture) {
                             pointer = null;
@@ -1904,14 +1970,17 @@ export class FoliateSelectionController {
                     if (!parentDoc) return;
                     addParentListener(parentDoc, 'blur', handleParentBlur, true);
                     addParentListener(parentDoc, 'pointerup', function(e) {
+                        if (isExternalReflowInput()) return;
                         if (e && e.pointerType === 'touch') return;
                         var point = toLocalPoint(e);
                         releasePointerAt(e, point.x, point.y);
                     }, true);
                     addParentListener(parentDoc, 'pointercancel', function(e) {
+                        if (isExternalReflowInput()) return;
                         handlePointerCancel(e);
                     }, true);
                     addParentListener(parentDoc, 'mouseup', function(e) {
+                        if (isExternalReflowInput()) return;
                         if (isCompatibilityMouse(e)) return;
                         if (cancelledGesture) {
                             pointer = null;
@@ -1944,6 +2013,7 @@ export class FoliateSelectionController {
                 }, true);
 
                 document.addEventListener('pointerdown', function(e) {
+                    if (isExternalReflowInput()) return;
                     if (!e.isPrimary || e.button !== 0) return;
                     if (e.pointerType === 'touch') {
                         cancelledGesture = false;
@@ -1987,6 +2057,7 @@ export class FoliateSelectionController {
                 }, true);
 
                 document.addEventListener('pointermove', function(e) {
+                    if (isExternalReflowInput()) return;
                     if (e.pointerType === 'touch' && pointer === null) return;
                     if (!pointer) return;
                     if (typeof e.pointerId === 'number' && e.pointerId !== pointer.id) return;
@@ -2003,9 +2074,13 @@ export class FoliateSelectionController {
                 document.addEventListener('touchstart', onTouchStart, { capture: true, passive: true });
                 document.addEventListener('touchmove', onTouchMove, { capture: true, passive: true });
 
-                document.addEventListener('pointercancel', handlePointerCancel, true);
+                document.addEventListener('pointercancel', function(e) {
+                    if (isExternalReflowInput()) return;
+                    handlePointerCancel(e);
+                }, true);
 
                 document.addEventListener('touchend', function(e) {
+                    if (isExternalReflowInput()) return;
                     lastTouchEndedAt = Date.now();
                     touchSequenceActive = false;
                     if (touchMoved) {
@@ -2037,6 +2112,7 @@ export class FoliateSelectionController {
                 }, { capture: true, passive: true });
 
                 document.addEventListener('touchcancel', function(e) {
+                    if (isExternalReflowInput()) return;
                     lastTouchEndedAt = Date.now();
                     lastTouchSelectionEndedAt = lastTouchEndedAt;
                     touchSequenceActive = false;
@@ -2051,10 +2127,12 @@ export class FoliateSelectionController {
                 }, { capture: true, passive: true });
 
                 document.addEventListener('mouseup', function(e) {
+                    if (isExternalReflowInput()) return;
                     releaseMouseAt(e, e.clientX, e.clientY);
                 }, true);
 
                 document.addEventListener('pointerup', function(e) {
+                    if (isExternalReflowInput()) return;
                     releasePointerAt(e, e.clientX, e.clientY);
                 }, true);
 
@@ -2373,6 +2451,10 @@ export class FoliateSelectionController {
         sectionIndex: number;
         x: number;
         y: number;
+        /** Optional fixed anchor caret (used when dragging a selection handle). */
+        anchorCaret?: ReflowCaret;
+        /** Preserve the live selection instead of collapsing it on begin. */
+        preserveSelection?: boolean;
     }): boolean {
         if (
             !input?.doc
@@ -2381,7 +2463,14 @@ export class FoliateSelectionController {
         ) {
             return false;
         }
-        const anchor = resolveCaretFromPoint(input.doc, input.x, input.y);
+        const usesAnchorCaret = Boolean(
+            input.anchorCaret
+            && input.anchorCaret.node
+            && typeof input.anchorCaret.offset === "number",
+        );
+        const anchor = usesAnchorCaret
+            ? input.anchorCaret!
+            : resolveCaretFromPoint(input.doc, input.x, input.y);
         if (!anchor) return false;
         this.clearExternalCommitTimer();
         this.clearExternalReleaseTimer();
@@ -2393,7 +2482,9 @@ export class FoliateSelectionController {
         this.selectionCommitKeys.delete(input.sectionIndex);
         const hadSelection = this.hasNonCollapsedSelection(input.doc);
         this.setExternalSelectionSuppressed(input.doc, true);
-        this.collapseExternalSelection(input.doc, anchor);
+        if (!input.preserveSelection) {
+            this.collapseExternalSelection(input.doc, anchor);
+        }
         const remaining = this.readSelectionSnapshot(input.sectionIndex, input.doc);
         let staleSelectionKey: string | null = null;
         if (remaining) {
@@ -2416,7 +2507,7 @@ export class FoliateSelectionController {
             staleSelectionKey,
         };
         this.host.onSelectionInteractionStart?.();
-        if (hadSelection) this.host.onSelectionCleared?.();
+        if (hadSelection && !input.preserveSelection) this.host.onSelectionCleared?.();
         return true;
     }
 
@@ -2621,10 +2712,12 @@ export class FoliateSelectionController {
             } catch {
                 this.suppressExternalDocument(doc, false);
             }
+            this.applyExternalReflowFlag(doc, false);
         }
         this.externalGestureAnchor = null;
         this.externalGestureActive = false;
         this.externalGestureDoc = null;
         this.externalGestureCallback = null;
+        this.externalReflowInput = false;
     }
 }

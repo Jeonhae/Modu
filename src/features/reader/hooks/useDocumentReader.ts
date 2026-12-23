@@ -30,6 +30,7 @@ export interface UseDocumentReaderOptions {
     onHighlightActivated?: (selection: ReaderTextSelection) => void;
     onLocationsSaved?: (locations: string) => void;
     onViewportTap?: () => void;
+    onZoomGestureChange?: (zoomPercent: number, focal?: { x: number; y: number }) => void;
     shouldForceViewportTap?: () => boolean;
     onFootnote?: (data: FootnoteData) => void;
     onInkShortcut?: (action: InkShortcutAction) => boolean;
@@ -195,6 +196,9 @@ export function useDocumentReader(options: UseDocumentReaderOptions = {}): UseDo
             onHighlightActivated: (selection) => callbacksRef.current.onHighlightActivated?.(selection),
             onViewportTap: () => {
                 callbacksRef.current.onViewportTap?.();
+            },
+            onZoomGestureChange: (zoomPercent, focal) => {
+                callbacksRef.current.onZoomGestureChange?.(zoomPercent, focal);
             },
             shouldForceViewportTap: () => callbacksRef.current.shouldForceViewportTap?.() ?? false,
             onFootnote: (data) => callbacksRef.current.onFootnote?.(data),
