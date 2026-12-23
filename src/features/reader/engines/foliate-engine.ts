@@ -340,6 +340,7 @@ export class FoliateEngine {
         scrolling: boolean;
         panned: boolean;
         activationOnly: boolean;
+        selectionFocusCaret: ReflowCaret | null;
         timer: ReturnType<typeof setTimeout> | null;
     } | null = null;
     private reflowPinch: {
@@ -1357,6 +1358,7 @@ export class FoliateEngine {
                 scrolling: false,
                 panned: false,
                 activationOnly,
+                selectionFocusCaret: null,
                 timer: null,
             };
             if (!activationOnly) {
@@ -1366,6 +1368,39 @@ export class FoliateEngine {
                         || this.reflowTouchGesture !== gesture
                         || !doc
                         || this.reflowInputBridge.getLayer()?.doc !== doc) {
+                        return;
+                    }
+                    const caret = resolveCaretFromPoint(
+                        doc,
+                        gesture.startPoint.x,
+                        gesture.startPoint.y,
+                    );
+                    const wordRange = caret
+                        ? expandSelectionAtCaret(doc, caret, "word")
+                        : null;
+                    if (wordRange) {
+                        const started = this.selectionController.beginExternalSelection({
+                            pointerId: input.pointerId,
+                            pointerType: 'touch',
+                            doc,
+                            sectionIndex,
+                            x: gesture.startPoint.x,
+                            y: gesture.startPoint.y,
+                            anchorCaret: wordRange.anchor,
+                            preserveSelection: true,
+                        });
+                        if (started) {
+                            this.selectionController.updateExternalSelection({
+                                doc,
+                                x: gesture.startPoint.x,
+                                y: gesture.startPoint.y,
+                                pointerType: 'touch',
+                                focusCaret: wordRange.focus,
+                            });
+                            gesture.selectionFocusCaret = wordRange.focus;
+                            gesture.selecting = true;
+                            this.refreshReflowSelectionHandles();
+                        }
                         return;
                     }
                     const started = this.selectionController.beginExternalSelection({
@@ -1408,6 +1443,7 @@ export class FoliateEngine {
                 gesture.moved = true;
             }
             if (gesture.selecting && doc && this.reflowInputBridge.getLayer()?.doc === doc) {
+                gesture.selectionFocusCaret = null;
                 this.selectionController.updateExternalSelection({
                     doc,
                     x: point.x,
@@ -1485,6 +1521,9 @@ export class FoliateEngine {
                 y: point.y,
                 pointerType: 'touch',
                 callback: this.options.onTextSelected,
+                ...(gesture.selectionFocusCaret
+                    ? { focusCaret: gesture.selectionFocusCaret }
+                    : {}),
             });
             this.reflowTouchGesture = null;
             this.clearPendingReflowActivation();

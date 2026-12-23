@@ -604,6 +604,36 @@ describe("runtime reflow input engine integration", () => {
         }
     });
 
+    it("selects a word immediately on touch long-press and commits once on release without dragging", () => {
+        vi.useFakeTimers();
+        const h = makeEngineHarness();
+        try {
+            const surface = h.surface()!;
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "touch", pointerId: 41, clientX: 30, clientY: 30,
+            });
+            vi.advanceTimersByTime(200);
+            const selection = h.doc.getSelection();
+            expect(selection).not.toBeNull();
+            expect(selection?.isCollapsed).toBe(false);
+            expect(selection?.rangeCount).toBeGreaterThan(0);
+            expect(selection?.toString()).toBe("Hello");
+            expect(h.onTextSelected).not.toHaveBeenCalled();
+
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "touch", pointerId: 41, clientX: 30, clientY: 30,
+            });
+            vi.advanceTimersByTime(300);
+            expect(h.onTextSelected).toHaveBeenCalledTimes(1);
+            expect(h.onTextSelected.mock.calls[0][0]).toMatchObject({
+                sectionIndex: 0,
+                text: "Hello",
+            });
+        } finally {
+            h.cleanup();
+        }
+    });
+
     it("activates highlights via the overlayer hook and viewport taps on release", () => {
         const h = makeEngineHarness();
         try {
