@@ -341,6 +341,7 @@ export class FoliateEngine {
         panned: boolean;
         activationOnly: boolean;
         selectionFocusCaret: ReflowCaret | null;
+        stageNotified: boolean;
         timer: ReturnType<typeof setTimeout> | null;
     } | null = null;
     private reflowPinch: {
@@ -350,7 +351,12 @@ export class FoliateEngine {
         lastMidY: number;
         targetScale: number;
         lastFocal: { x: number; y: number } | null;
+        stageNotified: boolean;
     } | null = null;
+    private reflowSelectionTouchSelection = false;
+    private readonly reflowExternalInputFlagRenderers = new WeakSet<object>();
+    private reflowWheelStageTimer: ReturnType<typeof setTimeout> | null = null;
+    private reflowWheelStageNotified = false;
     private reflowHandleDragPoint: ReflowPoint | null = null;
     private reflowHandleDragDoc: Document | null = null;
     private reflowHandleDragPointerType: ExternalSelectionPointerType | null = null;
@@ -361,6 +367,7 @@ export class FoliateEngine {
         pointerType: ExternalSelectionPointerType;
         doc: Document;
         sectionIndex: number;
+        startPoint: ReflowPoint;
         startClientX: number;
         startClientY: number;
         startTime: number;
@@ -369,6 +376,7 @@ export class FoliateEngine {
         hadSelection: boolean;
         multiClick: number;
         selectionFocusCaret: ReflowCaret | null;
+        selectionStarted: boolean;
     } | null = null;
 
     private readonly handleReflowWheel = (event: WheelEvent): void => {
@@ -383,14 +391,17 @@ export class FoliateEngine {
         const renderer = this.view?.renderer as any;
         if (renderer && typeof renderer.scrollStageBy === 'function') {
             if (this.flow === 'scroll') {
+                this.notifyReflowWheelStageStart();
                 renderer.scrollStageBy(dx, dy, false);
                 handled = true;
             } else if (this.getViewScale() > 1) {
+                this.notifyReflowWheelStageStart();
                 renderer.scrollStageBy(dx, dy, false);
                 handled = true;
             }
         }
-        if (!handled && this.flow === 'scroll') {
+        if (!handled && this.flow === 'scroll' && renderer && typeof renderer.scrollBy === 'function') {
+            this.notifyReflowWheelStageStart();
             handled = this.reflowInputBridge.scrollBy(dx, dy);
         }
         if (handled) {
@@ -551,8 +562,10 @@ export class FoliateEngine {
         this.reflowScrollController = new ReflowScrollController({
             onProgress: (position) => {
                 try {
-                    const renderer = this.view?.renderer;
-                    if (renderer && typeof renderer.dispatchEvent === 'function') {
+                    const renderer = this.view?.renderer as any;
+                    if (renderer && typeof renderer.applyExternalScrollProgress === 'function') {
+                        renderer.applyExternalScrollProgress(position);
+                    } else if (renderer && typeof renderer.dispatchEvent === 'function') {
                         renderer.dispatchEvent(
                             new CustomEvent("reflow-scroll-progress", { detail: position }),
                         );
@@ -561,6 +574,9 @@ export class FoliateEngine {
                     // Scroll progress notifications are best-effort.
                 }
                 this.refreshReflowSelectionHandles();
+            },
+            onBoundary: (intent) => {
+                this.handleReflowScrollBoundary(intent);
             },
         });
         this.reflowPointerRouter = new ReflowPointerRouter({
@@ -602,6 +618,7 @@ export class FoliateEngine {
         this.reflowInputSurface.element.addEventListener('contextmenu', this.suppressReflowSurfaceEvent);
         this.reflowInputSurface.element.addEventListener('dblclick', this.suppressReflowSurfaceEvent);
         this.ensureGlobalInkListeners();
+        this.syncReflowExternalInputRuntimeFlag(this.isReflowSurfaceSupported());
     }
 
     public isReflowInputSurfaceActive(): boolean {
@@ -680,11 +697,13 @@ export class FoliateEngine {
         const mount = supported ? (layer?.mount ?? null) : null;
         const hadPreviousLayer = this.reflowSurfaceLayerVersion >= 0;
         const versionChanged = layerVersion !== this.reflowSurfaceLayerVersion;
+        this.syncReflowExternalInputRuntimeFlag(supported);
         if (hadPreviousLayer && (layerChanged || versionChanged)) {
             this.cancelReflowGesture('navigation');
         } else if (!supported && (hadPreviousLayer || this.reflowSurfaceSupported)) {
             this.cancelReflowGesture('layout');
         }
+        if (!supported || !mount) this.endReflowExternalSelectionPointer();
         this.reflowSurfaceLayerVersion = layerVersion;
         this.reflowSurfaceSupported = supported;
 
@@ -970,6 +989,106 @@ export class FoliateEngine {
         return { x: clientX - left, y: clientY - top };
     }
 
+    private notifyReflowStageTransformStart(): void {
+        try {
+            if (this.container && typeof this.container.dispatchEvent === 'function') {
+                this.container.dispatchEvent(new CustomEvent('stage-transform-start', {
+                    bubbles: true,
+                    composed: true,
+                    detail: { reflowZoom: true },
+                }));
+            }
+        } catch {
+            // Stage-transform notification is best-effort.
+        }
+    }
+
+    private resetReflowWheelStageNotification(): void {
+        if (this.reflowWheelStageTimer !== null) {
+            clearTimeout(this.reflowWheelStageTimer);
+            this.reflowWheelStageTimer = null;
+        }
+        this.reflowWheelStageNotified = false;
+    }
+
+    private notifyReflowWheelStageStart(): void {
+        if (!this.reflowWheelStageNotified) {
+            this.reflowWheelStageNotified = true;
+            this.notifyReflowStageTransformStart();
+        }
+        if (this.reflowWheelStageTimer !== null) clearTimeout(this.reflowWheelStageTimer);
+        this.reflowWheelStageTimer = setTimeout(() => {
+            this.reflowWheelStageTimer = null;
+            this.reflowWheelStageNotified = false;
+        }, 200);
+    }
+
+    private syncReflowExternalInputRuntimeFlag(enabled: boolean): void {
+        try {
+            const renderer = this.view?.renderer as any;
+            if (!renderer) return;
+            const hasAttribute = typeof renderer.hasAttribute === 'function'
+                ? Boolean(renderer.hasAttribute('external-reflow-input'))
+                : false;
+            if (enabled) {
+                const marked = this.reflowExternalInputFlagRenderers.has(renderer);
+                if (marked || hasAttribute) {
+                    this.reflowExternalInputFlagRenderers.add(renderer);
+                    return;
+                }
+                if (typeof renderer.setAttribute === 'function') {
+                    renderer.setAttribute('external-reflow-input', '');
+                    this.reflowExternalInputFlagRenderers.add(renderer);
+                }
+                return;
+            }
+            if (this.reflowExternalInputFlagRenderers.has(renderer) || hasAttribute) {
+                if (typeof renderer.removeAttribute === 'function') {
+                    renderer.removeAttribute('external-reflow-input');
+                }
+                this.reflowExternalInputFlagRenderers.delete(renderer);
+            }
+        } catch {
+            // Detached or minimal renderers may not expose attributes.
+        }
+    }
+
+    private syncReflowExternalSelectionPointer(
+        clientX: number,
+        clientY: number,
+        pointerType: ExternalSelectionPointerType,
+    ): void {
+        try {
+            const renderer = this.view?.renderer as any;
+            if (renderer && typeof renderer.updateExternalSelectionPointer === 'function') {
+                renderer.updateExternalSelectionPointer(clientX, clientY, pointerType);
+            }
+        } catch {
+            // Auto-pan/page-turn hooks are best-effort.
+        }
+    }
+
+    private endReflowExternalSelectionPointer(): void {
+        try {
+            const renderer = this.view?.renderer as any;
+            if (renderer && typeof renderer.endExternalSelectionPointer === 'function') {
+                renderer.endExternalSelectionPointer();
+            }
+        } catch {
+            // Auto-pan/page-turn cleanup is best-effort.
+        }
+    }
+
+    private handleReflowScrollBoundary(intent: { dx: number; dy: number }): void {
+        if (this.flow !== 'scroll' || !this.view?.renderer) return;
+        if (Date.now() < this.selectionNavLockUntil) return;
+        const delta = Math.abs(intent.dy) >= Math.abs(intent.dx) ? intent.dy : intent.dx;
+        if (!Number.isFinite(delta) || Math.abs(delta) < 0.5) return;
+        this.reflowScrollController.cancel('navigation');
+        if (delta > 0) void this.next();
+        else void this.prev();
+    }
+
     private handoffReflowFocus(layer: ReflowContentLayer, target: ReflowPointTarget): void {
         if (target.kind !== 'text' && target.kind !== 'interactive') return;
         try {
@@ -1087,11 +1206,13 @@ export class FoliateEngine {
             pointerType,
             focusCaret: expanded.focus,
         });
+        this.reflowSelectionTouchSelection = false;
         this.reflowSelectionPointer = {
             pointerId: input.pointerId,
             pointerType,
             doc,
             sectionIndex,
+            startPoint: point,
             startClientX: input.clientX,
             startClientY: input.clientY,
             startTime: Date.now(),
@@ -1100,6 +1221,7 @@ export class FoliateEngine {
             hadSelection: false,
             multiClick: clickCount,
             selectionFocusCaret: expanded.focus,
+            selectionStarted: true,
         };
         this.refreshReflowSelectionHandles();
         return true;
@@ -1135,17 +1257,7 @@ export class FoliateEngine {
             ? this.reflowPreviousZoomPercent
             : 100;
         const targetScale = targetPercent / 100;
-        try {
-            if (this.container && typeof this.container.dispatchEvent === 'function') {
-                this.container.dispatchEvent(new CustomEvent('stage-transform-start', {
-                    bubbles: true,
-                    composed: true,
-                    detail: { reflowZoom: true },
-                }));
-            }
-        } catch {
-            // Stage-transform notification is best-effort.
-        }
+        this.notifyReflowStageTransformStart();
         this.setZoomFocalPoint(focalX, focalY, targetScale, true);
         this.setZoomLevel(targetScale);
         this.options.onZoomGestureChange?.(
@@ -1217,15 +1329,6 @@ export class FoliateEngine {
             this.reflowTouchGesture = null;
             if (!doc) return;
             this.handoffReflowFocus(layer, target);
-            if (target.kind === 'interactive' || target.kind === 'highlight') {
-                this.setPendingReflowActivation(target, input);
-                return;
-            }
-            const clickCount = this.nextReflowClickCount(input);
-            if (clickCount >= 2
-                && this.tryStartReflowMultiClickSelection(layer, input, point, target, pointerType, clickCount)) {
-                return;
-            }
             const hadSelection = Boolean(
                 (() => {
                     try {
@@ -1236,11 +1339,45 @@ export class FoliateEngine {
                     }
                 })(),
             );
+            const sectionIndex = typeof layer.index === 'number' ? layer.index : 0;
+            if (target.kind === 'interactive') {
+                this.setPendingReflowActivation(target, input);
+                return;
+            }
+            if (target.kind === 'highlight') {
+                this.setPendingReflowActivation(target, input);
+                this.reflowSelectionTouchSelection = false;
+                this.reflowSelectionPointer = {
+                    pointerId: input.pointerId,
+                    pointerType,
+                    doc,
+                    sectionIndex,
+                    startPoint: point,
+                    startClientX: input.clientX,
+                    startClientY: input.clientY,
+                    startTime: Date.now(),
+                    moved: false,
+                    targetKind: target.kind,
+                    hadSelection,
+                    multiClick: 0,
+                    selectionFocusCaret: null,
+                    selectionStarted: false,
+                };
+                this.refreshReflowSelectionHandles();
+                return;
+            }
+            const clickCount = this.nextReflowClickCount(input);
+            if (clickCount >= 2
+                && this.tryStartReflowMultiClickSelection(layer, input, point, target, pointerType, clickCount)) {
+                return;
+            }
+            this.reflowSelectionTouchSelection = false;
             this.reflowSelectionPointer = {
                 pointerId: input.pointerId,
                 pointerType,
                 doc,
-                sectionIndex: typeof layer.index === 'number' ? layer.index : 0,
+                sectionIndex,
+                startPoint: point,
                 startClientX: input.clientX,
                 startClientY: input.clientY,
                 startTime: Date.now(),
@@ -1249,15 +1386,19 @@ export class FoliateEngine {
                 hadSelection,
                 multiClick: clickCount >= 2 ? clickCount : 0,
                 selectionFocusCaret: null,
+                selectionStarted: true,
             };
-            this.selectionController.beginExternalSelection({
+            const started = this.selectionController.beginExternalSelection({
                 pointerId: input.pointerId,
                 pointerType,
                 doc,
-                sectionIndex: typeof layer.index === 'number' ? layer.index : 0,
+                sectionIndex,
                 x: point.x,
                 y: point.y,
             });
+            if (started) {
+                this.syncReflowExternalSelectionPointer(input.clientX, input.clientY, pointerType);
+            }
             this.refreshReflowSelectionHandles();
             return;
         }
@@ -1266,7 +1407,38 @@ export class FoliateEngine {
             if (this.pendingActivationTarget) {
                 const client = this.pendingActivationClient;
                 if (client && Math.hypot(input.clientX - client.x, input.clientY - client.y) > 10) {
+                    const active = this.reflowSelectionPointer;
                     this.clearPendingReflowActivation();
+                    if (active
+                        && active.pointerId === input.pointerId
+                        && active.doc === doc
+                        && active.targetKind === 'highlight'
+                        && !active.selectionStarted) {
+                        active.moved = true;
+                        active.selectionStarted = true;
+                        const started = this.selectionController.beginExternalSelection({
+                            pointerId: active.pointerId,
+                            pointerType: active.pointerType,
+                            doc: active.doc,
+                            sectionIndex: active.sectionIndex,
+                            x: active.startPoint.x,
+                            y: active.startPoint.y,
+                        });
+                        if (started) {
+                            this.selectionController.updateExternalSelection({
+                                doc: active.doc,
+                                x: point.x,
+                                y: point.y,
+                                pointerType: active.pointerType,
+                            });
+                            this.syncReflowExternalSelectionPointer(
+                                input.clientX,
+                                input.clientY,
+                                active.pointerType,
+                            );
+                            this.refreshReflowSelectionHandles();
+                        }
+                    }
                 }
                 return;
             }
@@ -1274,6 +1446,7 @@ export class FoliateEngine {
             if (!active || active.pointerId !== input.pointerId) return;
             if (active.doc !== doc) return;
             if (active.multiClick > 1) return;
+            if (!active.selectionStarted) return;
             if (Math.hypot(input.clientX - active.startClientX, input.clientY - active.startClientY) > 10) {
                 active.moved = true;
             }
@@ -1283,13 +1456,18 @@ export class FoliateEngine {
                 y: point.y,
                 pointerType,
             });
+            this.syncReflowExternalSelectionPointer(input.clientX, input.clientY, pointerType);
             this.refreshReflowSelectionHandles();
             return;
         }
 
         if (phase === 'up') {
+            this.endReflowExternalSelectionPointer();
             if (this.pendingActivationTarget) {
-                if (this.pendingActivationPointerId === input.pointerId) {
+                const pendingPointerId = this.pendingActivationPointerId;
+                const deferred = this.reflowSelectionPointer;
+                if (deferred && !deferred.selectionStarted) this.reflowSelectionPointer = null;
+                if (pendingPointerId === input.pointerId) {
                     this.activatePendingReflowTarget(layer, input, point);
                 } else {
                     this.clearPendingReflowActivation();
@@ -1302,7 +1480,7 @@ export class FoliateEngine {
                 this.refreshReflowSelectionHandles();
                 return;
             }
-            if (active.doc === doc) {
+            if (active.doc === doc && active.selectionStarted) {
                 this.selectionController.endExternalSelection({
                     doc,
                     x: point.x,
@@ -1343,8 +1521,10 @@ export class FoliateEngine {
             this.reflowClickState = null;
             if (!doc) return;
             this.handoffReflowFocus(layer, target);
-            const activationOnly = target.kind === 'interactive' || target.kind === 'highlight';
-            if (activationOnly) this.setPendingReflowActivation(target, input);
+            const activationOnly = target.kind === 'interactive';
+            if (activationOnly || target.kind === 'highlight') {
+                this.setPendingReflowActivation(target, input);
+            }
             const gesture: NonNullable<FoliateEngine['reflowTouchGesture']> = {
                 pointerId: input.pointerId,
                 startClientX: input.clientX,
@@ -1359,6 +1539,7 @@ export class FoliateEngine {
                 panned: false,
                 activationOnly,
                 selectionFocusCaret: null,
+                stageNotified: false,
                 timer: null,
             };
             if (!activationOnly) {
@@ -1370,6 +1551,8 @@ export class FoliateEngine {
                         || this.reflowInputBridge.getLayer()?.doc !== doc) {
                         return;
                     }
+                    this.clearPendingReflowActivation();
+                    this.reflowSelectionTouchSelection = true;
                     const caret = resolveCaretFromPoint(
                         doc,
                         gesture.startPoint.x,
@@ -1399,6 +1582,11 @@ export class FoliateEngine {
                             });
                             gesture.selectionFocusCaret = wordRange.focus;
                             gesture.selecting = true;
+                            this.syncReflowExternalSelectionPointer(
+                                input.clientX,
+                                input.clientY,
+                                'touch',
+                            );
                             this.refreshReflowSelectionHandles();
                         }
                         return;
@@ -1413,6 +1601,11 @@ export class FoliateEngine {
                     });
                     if (started) {
                         gesture.selecting = true;
+                        this.syncReflowExternalSelectionPointer(
+                            input.clientX,
+                            input.clientY,
+                            'touch',
+                        );
                         this.refreshReflowSelectionHandles();
                     }
                 }, 200);
@@ -1450,6 +1643,7 @@ export class FoliateEngine {
                     y: point.y,
                     pointerType: 'touch',
                 });
+                this.syncReflowExternalSelectionPointer(input.clientX, input.clientY, 'touch');
                 this.refreshReflowSelectionHandles();
                 return;
             }
@@ -1486,6 +1680,10 @@ export class FoliateEngine {
                 if (!gesture.panned) {
                     gesture.panned = true;
                 }
+                if (!gesture.stageNotified) {
+                    gesture.stageNotified = true;
+                    this.notifyReflowStageTransformStart();
+                }
                 const panDx = gesture.lastClientX - input.clientX;
                 const panDy = gesture.lastClientY - input.clientY;
                 if (panDx || panDy) {
@@ -1501,6 +1699,7 @@ export class FoliateEngine {
             clearTimeout(gesture.timer);
             gesture.timer = null;
         }
+        this.endReflowExternalSelectionPointer();
         if (gesture.scrolling) {
             this.reflowScrollController.end();
             this.reflowTouchGesture = null;
@@ -1572,11 +1771,26 @@ export class FoliateEngine {
 
         const dx = input.clientX - gesture.startClientX;
         const dy = input.clientY - gesture.startClientY;
-        if (this.flow !== 'scroll' && this.getViewScale() <= 1
-            && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
-            if (dx > 0) void this.prev();
-            else void this.next();
-            return;
+        if (this.flow !== 'scroll' && this.getViewScale() <= 1 && !isTap) {
+            const renderer = this.view?.renderer as any;
+            if (renderer && typeof renderer.handleExternalSwipe === 'function') {
+                let width = 0;
+                try {
+                    const rawWidth = this.container?.getBoundingClientRect?.().width;
+                    width = typeof rawWidth === 'number' && Number.isFinite(rawWidth)
+                        ? rawWidth
+                        : 0;
+                } catch {
+                    width = 0;
+                }
+                renderer.handleExternalSwipe({ dx, dy, elapsed, width });
+                return;
+            }
+            if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
+                if (dx > 0) void this.prev();
+                else void this.next();
+                return;
+            }
         }
         if (!gesture.moved && distanceFromStart <= 10) {
             if (target.kind === 'highlight' && target.highlight) {
@@ -1627,7 +1841,9 @@ export class FoliateEngine {
                 lastMidY: midY,
                 targetScale: scale,
                 lastFocal: null,
+                stageNotified: true,
             };
+            this.notifyReflowStageTransformStart();
             return;
         }
         const pinch = this.reflowPinch;
@@ -1670,6 +1886,7 @@ export class FoliateEngine {
         this.inkInteraction.cancelActiveGesture();
         this.selectionController.cancelExternalSelection();
         this.reflowScrollController.cancel('new-input');
+        this.endReflowExternalSelectionPointer();
         this.hideReflowSelectionHandlesSafely();
     }
 
@@ -1716,7 +1933,8 @@ export class FoliateEngine {
         this.reflowHandleDragPoint = mapped.point;
         this.reflowHandleDragDoc = doc;
         this.reflowHandleDragPointerType = pointerType;
-        this.selectionController.beginExternalSelection({
+        this.reflowSelectionTouchSelection = true;
+        const started = this.selectionController.beginExternalSelection({
             pointerId: event.pointerId,
             pointerType,
             doc,
@@ -1726,6 +1944,9 @@ export class FoliateEngine {
             anchorCaret,
             preserveSelection: true,
         });
+        if (started) {
+            this.syncReflowExternalSelectionPointer(event.clientX, event.clientY, pointerType);
+        }
     }
 
     private handleReflowHandleDrag(
@@ -1748,6 +1969,7 @@ export class FoliateEngine {
             y: mapped.point.y,
             pointerType,
         });
+        this.syncReflowExternalSelectionPointer(event.clientX, event.clientY, pointerType);
         this.refreshReflowSelectionHandles();
     }
 
@@ -1763,6 +1985,7 @@ export class FoliateEngine {
         this.reflowHandleDragDoc = null;
         this.reflowHandleDragPointerType = null;
         if (!doc || !point) {
+            this.endReflowExternalSelectionPointer();
             this.refreshReflowSelectionHandles();
             return;
         }
@@ -1779,6 +2002,7 @@ export class FoliateEngine {
             pointerType,
             callback: this.options.onTextSelected,
         });
+        this.endReflowExternalSelectionPointer();
         this.refreshReflowSelectionHandles();
     }
 
@@ -1789,6 +2013,7 @@ export class FoliateEngine {
         this.reflowHandleDragPointerType = null;
         const doc = this.reflowInputBridge.getLayer()?.doc ?? undefined;
         this.selectionController.cancelExternalSelection(doc);
+        this.endReflowExternalSelectionPointer();
         this.refreshReflowSelectionHandles();
     }
 
@@ -1810,6 +2035,8 @@ export class FoliateEngine {
         this.inkInteraction.cancelActiveGesture();
         this.selectionController.cancelExternalSelection();
         this.reflowScrollController.cancel(reason);
+        this.endReflowExternalSelectionPointer();
+        this.resetReflowWheelStageNotification();
         if (options.preserveSelectionHandles) {
             // Panel/popover opening stops scroll momentum and in-flight
             // gestures, but a committed selection and its handles stay usable.
@@ -1846,6 +2073,11 @@ export class FoliateEngine {
             selection = null;
         }
         if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+            this.reflowSelectionTouchSelection = false;
+            this.hideReflowSelectionHandlesSafely();
+            return;
+        }
+        if (!this.reflowSelectionTouchSelection) {
             this.hideReflowSelectionHandlesSafely();
             return;
         }
@@ -1856,6 +2088,7 @@ export class FoliateEngine {
             range = null;
         }
         if (!range) {
+            this.reflowSelectionTouchSelection = false;
             this.hideReflowSelectionHandlesSafely();
             return;
         }
@@ -1895,6 +2128,8 @@ export class FoliateEngine {
         }
         let mountLeft = 0;
         let mountTop = 0;
+        let mountRectWidth = 0;
+        let mountRectHeight = 0;
         try {
             const mountRect = typeof mount.getBoundingClientRect === 'function'
                 ? mount.getBoundingClientRect()
@@ -1902,10 +2137,14 @@ export class FoliateEngine {
             if (mountRect) {
                 if (Number.isFinite(mountRect.left)) mountLeft = mountRect.left;
                 if (Number.isFinite(mountRect.top)) mountTop = mountRect.top;
+                if (Number.isFinite(mountRect.width)) mountRectWidth = mountRect.width;
+                if (Number.isFinite(mountRect.height)) mountRectHeight = mountRect.height;
             }
         } catch {
             mountLeft = 0;
             mountTop = 0;
+            mountRectWidth = 0;
+            mountRectHeight = 0;
         }
         const scale = geometry.scale > 0 ? geometry.scale : 1;
         // Range rects are iframe-local CSS pixels; the handle layer is a child
@@ -1923,9 +2162,28 @@ export class FoliateEngine {
             this.hideReflowSelectionHandlesSafely();
             return;
         }
+        const handleSize = 16;
+        const mountWidth = mount.clientWidth > 0
+            ? mount.clientWidth
+            : mountRectWidth > 0
+                ? mountRectWidth / scale
+                : geometry.width / scale;
+        const mountHeight = mount.clientHeight > 0
+            ? mount.clientHeight
+            : mountRectHeight > 0
+                ? mountRectHeight / scale
+                : geometry.height / scale;
+        const clampX = (value: number) => Math.max(
+            0,
+            Math.min(Math.max(0, mountWidth - handleSize), value),
+        );
+        const clampY = (value: number) => Math.max(
+            0,
+            Math.min(Math.max(0, mountHeight - handleSize), value),
+        );
         this.reflowSelectionHandles.show([
-            { x: startX, y: startY, role: 'start' },
-            { x: endX, y: endY, role: 'end' },
+            { x: clampX(startX), y: clampY(startY), role: 'start' },
+            { x: clampX(endX), y: clampY(endY), role: 'end' },
         ]);
     }
 
@@ -2035,6 +2293,7 @@ export class FoliateEngine {
 
     async init(container: HTMLElement): Promise<void> {
         this.container = container;
+        this.syncReflowExternalInputRuntimeFlag(this.isReflowSurfaceSupported());
 
         this.ensureGlobalInkListeners();
         if (typeof ResizeObserver !== "undefined" && !this.inkContainerResizeObserver) {

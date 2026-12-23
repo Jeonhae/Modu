@@ -3440,8 +3440,13 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
     it("gates attached iframe pointer and touch handlers in external reflow input mode while keeping keyboard selection", () => {
         vi.useFakeTimers();
         const h = makeSelectionControllerHarness();
+        h.doc.documentElement.style.touchAction = "manipulation";
+        h.doc.body.style.touchAction = "manipulation";
         h.controller.setExternalReflowInput(true);
         expect((h.doc as any).__modu_reflow_external_input).toBe(true);
+        expect(h.doc.documentElement.getAttribute("data-modu-reflow-external-input")).toBe("true");
+        expect(h.doc.documentElement.style.getPropertyValue("touch-action")).toBe("");
+        expect(h.doc.body.style.getPropertyValue("touch-action")).toBe("");
 
         h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20 });
         h.setSelectionValue("external pointer");
@@ -3469,6 +3474,7 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         h.callback.mockClear();
         h.controller.setExternalReflowInput(false);
         expect((h.doc as any).__modu_reflow_external_input).toBeUndefined();
+        expect(h.doc.documentElement.hasAttribute("data-modu-reflow-external-input")).toBe(false);
         h.fireWin("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 2, clientX: 10, clientY: 20 });
         h.setSelection("default pointer");
         h.fireWin("pointerup", { isPrimary: true, button: 0, pointerType: "mouse", pointerId: 2, clientX: 40, clientY: 20 });
@@ -3478,6 +3484,7 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
 
         h.controller.destroy();
         expect((h.doc as any).__modu_reflow_external_input).toBeUndefined();
+        expect(h.doc.documentElement.hasAttribute("data-modu-reflow-external-input")).toBe(false);
         vi.useRealTimers();
     });
 
@@ -3516,6 +3523,7 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
 
         controller.setExternalReflowInput(true);
         expect((doc as any).__modu_reflow_external_input).toBe(true);
+        expect(doc.documentElement.getAttribute("data-modu-reflow-external-input")).toBe("true");
         dispatchFallbackPointer(doc, "pointerdown", {
             isPrimary: true, button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 20,
         });
@@ -3549,7 +3557,64 @@ describe("FoliateSelectionController one-shot lifecycle", () => {
         expect(messages().some((data) => data?.type === "foliate-tap")).toBe(true);
         controller.destroy();
         expect((doc as any).__modu_reflow_external_input).toBeUndefined();
+        expect(doc.documentElement.hasAttribute("data-modu-reflow-external-input")).toBe(false);
         void fireWin;
         vi.useRealTimers();
+    });
+
+    it("suppresses injected fallback auto-capture through the DOM attribute flag", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
+        const doc = document.implementation.createHTMLDocument("fallback-attr-external-owner");
+        const node = {};
+        const range = {
+            startContainer: node,
+            startOffset: 0,
+            endContainer: node,
+            endOffset: 5,
+            getBoundingClientRect: () => new DOMRect(10, 20, 30, 10),
+        };
+        const { controller, postMessage } = runFallbackSelectionScript(doc, () => ({
+            isCollapsed: false,
+            rangeCount: 1,
+            toString: () => "hello",
+            getRangeAt: () => range,
+        }));
+        const selections = () => postMessage.mock.calls
+            .map(([data]: any[]) => data)
+            .filter((data) => data?.type === "foliate-selection");
+
+        doc.documentElement.setAttribute("data-modu-external-selection-active", "true");
+        doc.dispatchEvent(new Event("selectionchange"));
+        vi.advanceTimersByTime(100);
+        expect(selections()).toHaveLength(0);
+
+        doc.documentElement.removeAttribute("data-modu-external-selection-active");
+        doc.dispatchEvent(new Event("selectionchange"));
+        vi.advanceTimersByTime(20);
+        expect(selections()).toHaveLength(1);
+        controller.destroy();
+        vi.useRealTimers();
+    });
+
+    it("tracks external suppression flags through DOM attributes across gestures and destroy", () => {
+        const h = makeSelectionControllerHarness();
+        const textNode = h.doc.createTextNode("hello");
+        h.doc.body.append(textNode);
+        h.doc.documentElement.setAttribute("data-modu-reflow-external-input", "true");
+        h.controller.setExternalReflowInput(true);
+        expect(h.controller.beginExternalSelection({
+            pointerId: 1,
+            pointerType: "touch",
+            doc: h.doc,
+            sectionIndex: 0,
+            x: 10,
+            y: 10,
+            anchorCaret: { node: textNode, offset: 0 },
+        })).toBe(true);
+        expect(h.doc.documentElement.getAttribute("data-modu-external-selection-active")).toBe("true");
+        h.controller.destroy();
+        expect(h.doc.documentElement.hasAttribute("data-modu-reflow-external-input")).toBe(false);
+        expect(h.doc.documentElement.hasAttribute("data-modu-external-selection-active")).toBe(false);
     });
 });

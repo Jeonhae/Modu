@@ -21,8 +21,8 @@ const ALL_REASONS: ReflowScrollCancelReason[] = [
 function createScrollHost(options: { scrollTop?: number; scrollLeft?: number } = {}): HTMLElement {
     const scrollHost = document.createElement("div");
     Object.defineProperties(scrollHost, {
-        scrollTop: { writable: true, value: options.scrollTop ?? 0 },
-        scrollLeft: { writable: true, value: options.scrollLeft ?? 0 },
+        scrollTop: { configurable: true, writable: true, value: options.scrollTop ?? 0 },
+        scrollLeft: { configurable: true, writable: true, value: options.scrollLeft ?? 0 },
         scrollHeight: { value: 2000 },
         clientHeight: { value: 600 },
         scrollWidth: { value: 1200 },
@@ -351,6 +351,67 @@ describe("reflow pointer scroll controller", () => {
         expect(scrollHost.scrollTop).toBe(100);
         expect(onProgress).toHaveBeenLastCalledWith({ top: 100, left: 0, deltaY: 0 });
         controller.cancel("unmount");
+    });
+
+    it("reports blocked drag and momentum deltas once through onBoundary", () => {
+        const clampedHost = () => {
+            const scrollHost = document.createElement("div");
+            let scrollTop = 100;
+            Object.defineProperty(scrollHost, "scrollTop", {
+                configurable: true,
+                get: () => scrollTop,
+                set: (value: number) => {
+                    scrollTop = Math.min(100, Math.max(0, value));
+                },
+            });
+            Object.defineProperty(scrollHost, "scrollLeft", { writable: true, value: 0 });
+            return scrollHost;
+        };
+
+        const frame = stubFrames();
+        const onProgress = vi.fn();
+        let controller!: ReflowScrollController;
+        const onBoundary = vi.fn(() => controller.cancel("navigation"));
+        controller = new ReflowScrollController({ onProgress, onBoundary });
+        controller.setScrollHost(clampedHost());
+        controller.start({ x: 0, y: 200 });
+        controller.move({ x: 0, y: 100 });
+        expect(onBoundary).toHaveBeenCalledTimes(1);
+        expect(onBoundary).toHaveBeenCalledWith({ dx: 0, dy: 100 });
+        expect(controller.isActive()).toBe(false);
+        expect(frame.pendingCount()).toBe(0);
+        expect(onProgress).not.toHaveBeenCalled();
+
+        // Momentum hitting the boundary reports the blocked delta and stops
+        // without scheduling another frame.
+        const momentumFrame = stubFrames();
+        vi.spyOn(performance, "now").mockReturnValue(1000);
+        const momentumBoundary = vi.fn();
+        const momentumProgress = vi.fn();
+        const momentumController = new ReflowScrollController({
+            onProgress: momentumProgress,
+            onBoundary: momentumBoundary,
+        });
+        const momentumHost = clampedHost();
+        momentumHost.scrollTop = 50;
+        momentumController.setScrollHost(momentumHost);
+        momentumController.start({ x: 0, y: 200 });
+        momentumController.move({ x: 0, y: 150 });
+        expect(momentumBoundary).not.toHaveBeenCalled();
+        momentumController.end();
+        expect(momentumController.hasMomentum()).toBe(true);
+        momentumFrame.flushNext(1016);
+        expect(momentumBoundary).toHaveBeenCalledTimes(1);
+        expect(momentumBoundary.mock.calls[0]![0]).toEqual({
+            dx: 0,
+            dy: expect.any(Number),
+        });
+        expect(momentumBoundary.mock.calls[0]![0].dy).toBeGreaterThan(40);
+        expect(momentumController.hasMomentum()).toBe(false);
+        expect(momentumController.isActive()).toBe(false);
+        expect(momentumFrame.pendingCount()).toBe(0);
+        expect(momentumProgress).toHaveBeenCalledTimes(1);
+        momentumController.cancel("unmount");
     });
 
     it("clamps long frame gaps when decaying momentum", () => {

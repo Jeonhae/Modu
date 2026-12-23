@@ -451,6 +451,45 @@ describe("reflow selection adapter", () => {
         expect(cjkText.data.slice(second!.anchor.offset, second!.focus.offset)).toBe("世界");
     });
 
+    it("skips whitespace and punctuation carets to select an adjacent word", () => {
+        const doc = document.implementation.createHTMLDocument("spacing");
+        const { text } = appendParagraph(doc, "  Hello, world!  ");
+        const selected = (offset: number) => {
+            const range = expandSelectionAtCaret(doc, { node: text, offset }, "word");
+            return range ? text.data.slice(range.anchor.offset, range.focus.offset) : null;
+        };
+        // Leading whitespace selects the next word; trailing/embedded
+        // separators resolve to the previous word at a word boundary.
+        expect(selected(0)).toBe("Hello");
+        expect(selected(1)).toBe("Hello");
+        expect(selected(7)).toBe("Hello");
+        expect(selected(8)).toBe("Hello");
+        expect(selected(14)).toBe("world");
+        expect(selected(15)).toBe("world");
+        expect(selected(16)).toBe("world");
+
+        const hyphenated = document.implementation.createHTMLDocument("hyphen");
+        const { text: hyphenText } = appendParagraph(hyphenated, "alpha-beta");
+        const hyphenRange = expandSelectionAtCaret(
+            hyphenated,
+            { node: hyphenText, offset: 5 },
+            "word",
+        );
+        expect(hyphenRange).not.toBeNull();
+        expect(hyphenText.data.slice(hyphenRange!.anchor.offset, hyphenRange!.focus.offset))
+            .toBe("alpha");
+
+        const originalSegmenter = (Intl as any).Segmenter;
+        try {
+            (Intl as any).Segmenter = undefined;
+            expect(selected(8)).toBe("Hello");
+            expect(selected(15)).toBe("world");
+            expect(selected(0)).toBe("Hello");
+        } finally {
+            (Intl as any).Segmenter = originalSegmenter;
+        }
+    });
+
     it("expands paragraphs across nested text nodes and block ancestors", () => {
         const doc = document.implementation.createHTMLDocument("paragraph");
         const p = doc.createElement("p");

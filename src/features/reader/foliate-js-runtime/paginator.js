@@ -530,6 +530,7 @@ export class Paginator extends HTMLElement {
     static observedAttributes = [
         'flow', 'gap', 'margin', 'view-scale', 'ink-tool',
         'max-inline-size', 'max-block-size', 'max-column-count',
+        'external-reflow-input',
     ]
     #root = this.attachShadow({ mode: 'closed' })
     #observer = new ResizeObserver(() => this.render())
@@ -669,6 +670,17 @@ export class Paginator extends HTMLElement {
     #rendering = false
 
     #selectionActiveUntil = 0
+    #hostTouchAttached = false
+    #externalScrollProgressBound = e => this.applyExternalScrollProgress(e?.detail)
+    #externalSelectionActive = false
+    #externalSelectionPointerType = 'mouse'
+    #externalSelectionPointer = null
+    #externalSelectionAutoPanFrame = null
+    #externalSelectionAutoPanNotified = false
+    #externalSelectionCheckPageTurn = debounce((range, sel) => {
+        if (!sel?.rangeCount) return
+        this.#checkExternalSelectionPageTurn(range, sel)
+    }, 600)
 
     #pageOffset = 0
     constructor() {
@@ -850,14 +862,11 @@ export class Paginator extends HTMLElement {
         this.#container.addEventListener('scroll', this.#scrollBound)
         this.#container.addEventListener('scroll', this.#scrollRelocateBound)
 
-        const opts = { passive: false }
-        this.addEventListener('touchstart', this.#touchStartBound, opts)
-        this.addEventListener('touchmove', this.#touchMoveBound, opts)
-        this.addEventListener('touchend', this.#touchEndBound)
-        this.addEventListener('touchcancel', this.#touchCancelBound)
+        this.#attachHostTouchListeners()
         this.addEventListener('load', this.#loadAttachBound)
         this.addEventListener('relocate', this.#relocateSelectionBound)
         this.addEventListener('load', this.#loadSelectionBound)
+        this.addEventListener('reflow-scroll-progress', this.#externalScrollProgressBound)
 
         this.#mediaQueryListener = () => {
             if (!this.#view) return
@@ -894,6 +903,54 @@ export class Paginator extends HTMLElement {
                 if (tool !== 'none') this.#lastTap = null
                 break
             }
+            case 'external-reflow-input': {
+                this.#applyExternalReflowMode(this.#hasExternalReflowInput())
+                break
+            }
+        }
+    }
+    #hasExternalReflowInput() {
+        if (this.hasAttribute('external-reflow-input')) return true
+        try {
+            return Boolean(this.#view?.document?.documentElement
+                ?.hasAttribute?.('data-modu-reflow-external-input'))
+        } catch {
+            return false
+        }
+    }
+    #attachHostTouchListeners() {
+        if (this.#hostTouchAttached || this.#hasExternalReflowInput()) return
+        const opts = { passive: false }
+        this.addEventListener('touchstart', this.#touchStartBound, opts)
+        this.addEventListener('touchmove', this.#touchMoveBound, opts)
+        this.addEventListener('touchend', this.#touchEndBound)
+        this.addEventListener('touchcancel', this.#touchCancelBound)
+        this.#hostTouchAttached = true
+    }
+    #detachHostTouchListeners() {
+        if (!this.#hostTouchAttached) return
+        this.removeEventListener('touchstart', this.#touchStartBound)
+        this.removeEventListener('touchmove', this.#touchMoveBound)
+        this.removeEventListener('touchend', this.#touchEndBound)
+        this.removeEventListener('touchcancel', this.#touchCancelBound)
+        this.#hostTouchAttached = false
+    }
+    #applyExternalReflowMode(external) {
+        if (external) {
+            this.#detachHostTouchListeners()
+            this.#detachGestureDoc()
+            this.#detachWheelDoc()
+            this.#detachSelectionDoc()
+            this.#cancelActiveGesture()
+            this.endExternalSelectionPointer()
+            return
+        }
+        this.#attachHostTouchListeners()
+        const doc = this.#view?.document
+        if (doc) {
+            this.#attachGestureDoc(doc)
+            this.#attachWheelDoc(doc)
+            this.#attachSelectionDoc(doc)
         }
     }
     open(book) {
@@ -911,6 +968,7 @@ export class Paginator extends HTMLElement {
         this.#bookTransformTarget = null
     }
     #createView() {
+        this.endExternalSelectionPointer()
         if (this.#view) {
             this.#detachGestureDoc()
             this.#detachSelectionDoc()
@@ -1419,6 +1477,7 @@ export class Paginator extends HTMLElement {
     #attachWheelDoc(doc) {
         if (!doc || this.#wheelDoc === doc) return
         this.#detachWheelDoc()
+        if (this.#hasExternalReflowInput()) return
         this.#wheelDoc = doc
         doc.addEventListener('wheel', this.#wheelBound, { passive: false })
     }
@@ -1432,6 +1491,7 @@ export class Paginator extends HTMLElement {
     #attachGestureDoc(doc) {
         if (!doc || this.#gestureDoc === doc) return
         this.#detachGestureDoc()
+        if (this.#hasExternalReflowInput()) return
         this.#gestureDoc = doc
         const opts = { passive: false }
         doc.addEventListener('touchstart', this.#touchStartBound, opts)
@@ -1453,6 +1513,7 @@ export class Paginator extends HTMLElement {
     #attachSelectionDoc(doc) {
         if (!doc || this.#selectionDoc === doc) return
         this.#detachSelectionDoc()
+        if (this.#hasExternalReflowInput()) return
         this.#selectionDoc = doc
         const removals = []
         const add = (target, type, listener, options) => {
@@ -1714,6 +1775,7 @@ export class Paginator extends HTMLElement {
         })
     }
     #onWheel(e) {
+        if (this.#hasExternalReflowInput()) return
         if (this.scrolled || this.#viewScale <= 1 || e.ctrlKey || e.metaKey) return
         const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 800 : 1
         const dx = finiteNumber(e.deltaX, 0) * unit
@@ -1831,11 +1893,13 @@ export class Paginator extends HTMLElement {
             console.warn('[foliate paginator] snap error', err)
         })
     }
-    #notifyStageTransformStart() {
-        this.dispatchEvent(new CustomEvent('stage-transform-start', {
+    #notifyStageTransformStart(detail = null) {
+        const init = {
             bubbles: true,
             composed: true,
-        }))
+        }
+        if (detail) init.detail = detail
+        this.dispatchEvent(new CustomEvent('stage-transform-start', init))
     }
     #emitZoomRequest(zoomPercent, focal = null) {
         if (typeof zoomPercent !== 'number' || !Number.isFinite(zoomPercent)) return
@@ -1977,6 +2041,157 @@ export class Paginator extends HTMLElement {
         else if (pointer.y >= height - edgeY) dy = SELECTION_AUTO_PAN_STEP
         return { dx, dy }
     }
+    #hasExternalSelectionRange(sel) {
+        return Boolean(sel && sel.rangeCount > 0 && !sel.isCollapsed)
+    }
+    #checkExternalSelectionPageTurn(range, sel) {
+        const selRange = sel.getRangeAt(0)
+        const backward = selectionIsBackward(sel)
+        if (backward && selRange.compareBoundaryPoints(Range.START_TO_START, range) < 0)
+            void this.prev()
+        else if (!backward && selRange.compareBoundaryPoints(Range.END_TO_END, range) > 0)
+            void this.next()
+    }
+    #externalSelectionPageTurnIfAllowed() {
+        if (this.scrolled) return
+        const sel = this.#view?.document?.getSelection?.()
+        const range = this.#lastVisibleRange
+        if (!range || !sel?.rangeCount) return
+        this.#externalSelectionCheckPageTurn(range, sel)
+    }
+    #externalSelectionPanRoomNow() {
+        return this.scrolled
+            ? 0
+            : Math.max(this.stageMetrics.maxPanX, this.stageMetrics.maxPanY)
+    }
+    #stopExternalSelectionAutoPan() {
+        if (this.#externalSelectionAutoPanFrame != null) {
+            try {
+                cancelAnimationFrame?.(this.#externalSelectionAutoPanFrame)
+            } catch { /* ignore frame cancellation */ }
+            this.#externalSelectionAutoPanFrame = null
+        }
+    }
+    #externalSelectionAutoPanTick() {
+        this.#externalSelectionAutoPanFrame = null
+        if (!this.#externalSelectionActive || !this.#externalSelectionPointer) return
+        const sel = this.#view?.document?.getSelection?.()
+        if (!this.#hasExternalSelectionRange(sel)) return
+        const pointerType = this.#externalSelectionPointerType
+        const edgeAction = shouldAutoPanSelectionEdge({
+            pointerType,
+            panRoom: this.#externalSelectionPanRoomNow(),
+        })
+        if (edgeAction !== 'pan') {
+            if (edgeAction === 'page-turn' && pointerType !== 'touch') {
+                this.#externalSelectionPageTurnIfAllowed()
+            }
+            return
+        }
+        const delta = this.#selectionEdgePanDelta(this.#externalSelectionPointer)
+        if (!delta.dx && !delta.dy) return
+        if (!this.#externalSelectionAutoPanNotified) {
+            this.#externalSelectionAutoPanNotified = true
+            this.#notifyStageTransformStart(
+                this.#hasExternalReflowInput() ? { reflowZoom: true } : null,
+            )
+        }
+        const before = this.stageMetrics
+        this.scrollStageBy(delta.dx, delta.dy, false)
+        const after = this.stageMetrics
+        if (after.panX === before.panX && after.panY === before.panY) {
+            if (pointerType !== 'touch') this.#externalSelectionPageTurnIfAllowed()
+            return
+        }
+        this.#externalSelectionAutoPanFrame = requestAnimationFrame(
+            () => this.#externalSelectionAutoPanTick(),
+        )
+    }
+    #updateExternalSelectionAutoPan(allowPageTurn = true) {
+        this.#stopExternalSelectionAutoPan()
+        const sel = this.#view?.document?.getSelection?.()
+        if (!this.#externalSelectionActive || !this.#hasExternalSelectionRange(sel)
+            || !this.#externalSelectionPointer) return
+        const pointerType = this.#externalSelectionPointerType
+        const edgeAction = shouldAutoPanSelectionEdge({
+            pointerType,
+            panRoom: this.#externalSelectionPanRoomNow(),
+        })
+        if (edgeAction === 'page-turn') {
+            if (allowPageTurn && pointerType !== 'touch') {
+                this.#externalSelectionPageTurnIfAllowed()
+            }
+            return
+        }
+        if (edgeAction !== 'pan') return
+        const delta = this.#selectionEdgePanDelta(this.#externalSelectionPointer)
+        if (!delta.dx && !delta.dy) return
+        this.#externalSelectionAutoPanFrame = requestAnimationFrame(
+            () => this.#externalSelectionAutoPanTick(),
+        )
+    }
+    updateExternalSelectionPointer(clientX, clientY, pointerType = 'mouse') {
+        if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return false
+        const type = pointerType === 'touch'
+            ? 'touch'
+            : pointerType === 'pen' ? 'pen' : 'mouse'
+        this.#externalSelectionActive = true
+        this.#externalSelectionPointerType = type
+        this.#externalSelectionPointer = this.#toStageVisualPoint(
+            { x: clientX, y: clientY },
+            null,
+        )
+        this.#updateExternalSelectionAutoPan(true)
+        return true
+    }
+    endExternalSelectionPointer() {
+        this.#externalSelectionActive = false
+        this.#externalSelectionPointerType = 'mouse'
+        this.#externalSelectionPointer = null
+        this.#externalSelectionAutoPanNotified = false
+        this.#stopExternalSelectionAutoPan()
+        this.#externalSelectionCheckPageTurn.cancel?.()
+    }
+    applyExternalScrollProgress(detail) {
+        if (!this.scrolled) return false
+        const container = this.#container
+        if (!container) return false
+        const prop = this.scrollProp
+        const supplied = prop === 'scrollLeft' ? detail?.left : detail?.top
+        const readingOffset = typeof supplied === 'number' && Number.isFinite(supplied)
+            ? supplied
+            : finiteNumber(container[prop], 0)
+        const last = this.#lastReadingScroll
+        if (last !== null && Math.abs(readingOffset - last) <= 0.5) return false
+        this.#lastReadingScroll = readingOffset
+        this.#afterScroll('scroll')
+        return true
+    }
+    handleExternalSwipe({ dx = 0, dy = 0, elapsed = 0, width = 0 } = {}) {
+        if (this.scrolled || !this.#view || this.#viewScale > 1) return false
+        const scale = finitePositive(this.#viewScale, 1)
+        const primary = this.#vertical ? finiteNumber(dy, 0) : finiteNumber(dx, 0)
+        const logicalPrimary = primary / scale
+        const pageSize = finitePositive(
+            this.size,
+            finitePositive(width, 0) / scale,
+        )
+        if (!(pageSize > 0)) return false
+        const duration = finiteNumber(elapsed, 0)
+        const logicalVelocity = duration > 0 ? -logicalPrimary / duration : 0
+        const displaced = Math.abs(logicalPrimary) > pageSize * 0.2
+        const flicked = Math.abs(logicalVelocity) > 0.15
+        if (!displaced && !flicked) {
+            if (this.pages > 0) this.#scrollToPage(this.page, 'snap')
+            return false
+        }
+        const effective = Math.abs(logicalVelocity) > 0.05
+            ? logicalVelocity
+            : (this.#rtl ? logicalPrimary : -logicalPrimary) > 0 ? 0.5 : -0.5
+        if (this.#vertical) this.snap(0, effective)
+        else this.snap(effective, 0)
+        return true
+    }
     #midPoint(touches) {
         const first = touches?.[0]
         const second = touches?.[1]
@@ -2106,6 +2321,7 @@ export class Paginator extends HTMLElement {
         }
     }
     #onTouchStart(e) {
+        if (this.#hasExternalReflowInput()) return
         const touches = touchList(e).length > 0 ? touchList(e) : changedTouchList(e)
         const sourceDoc = this.#eventSourceDoc(e)
         if (touches.length === 1) this.#pendingFocal = null
@@ -2140,6 +2356,7 @@ export class Paginator extends HTMLElement {
         }
     }
     #onTouchMove(e) {
+        if (this.#hasExternalReflowInput()) return
         const touches = touchList(e).length > 0 ? touchList(e) : changedTouchList(e)
         if (touches.length >= 2) {
             const sourceDoc = this.#eventSourceDoc(e) ?? this.#gesture?.sourceDoc ?? null
@@ -2342,6 +2559,7 @@ export class Paginator extends HTMLElement {
         this.#touchScrolled = true
     }
     #onTouchEnd(e) {
+        if (this.#hasExternalReflowInput()) return
         const gesture = this.#gesture
         const wasScrolled = this.#touchScrolled
         this.#touchScrolled = false
@@ -2440,6 +2658,7 @@ export class Paginator extends HTMLElement {
         })
     }
     #onTouchCancel() {
+        if (this.#hasExternalReflowInput()) return
         this.#cancelActiveGesture()
         this.#lastTap = null
     }
@@ -2956,15 +3175,14 @@ export class Paginator extends HTMLElement {
         this.#detachWheelDoc()
         this.#detachBookTransformTarget()
         this.#cancelActiveGesture()
+        this.endExternalSelectionPointer()
         this.#pendingFocal = null
         this.#scrollRelocateBound.cancel?.()
-        this.removeEventListener('touchstart', this.#touchStartBound)
-        this.removeEventListener('touchmove', this.#touchMoveBound)
-        this.removeEventListener('touchend', this.#touchEndBound)
-        this.removeEventListener('touchcancel', this.#touchCancelBound)
+        this.#detachHostTouchListeners()
         this.removeEventListener('load', this.#loadAttachBound)
         this.removeEventListener('relocate', this.#relocateSelectionBound)
         this.removeEventListener('load', this.#loadSelectionBound)
+        this.removeEventListener('reflow-scroll-progress', this.#externalScrollProgressBound)
         this.#container?.removeEventListener('wheel', this.#wheelBound)
         this.#container?.removeEventListener('scroll', this.#scrollBound)
         this.#container?.removeEventListener('scroll', this.#scrollRelocateBound)

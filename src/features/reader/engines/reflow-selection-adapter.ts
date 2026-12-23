@@ -797,13 +797,14 @@ function isWordCharacter(char: string): boolean {
 interface WordSegmentBounds {
     index: number;
     end: number;
+    isWordLike: boolean;
 }
 
 function collectWordSegments(text: string): WordSegmentBounds[] | null {
     const Segmenter = (Intl as unknown as { Segmenter?: new (
         locales?: string | string[],
         options?: { granularity?: string },
-    ) => { segment: (value: string) => Iterable<{ segment: string; index: number }> } }).Segmenter;
+    ) => { segment: (value: string) => Iterable<{ segment: string; index: number; isWordLike?: boolean }> } }).Segmenter;
     if (typeof Segmenter !== "function") return null;
     try {
         const segmenter = new Segmenter(undefined, { granularity: "word" });
@@ -811,7 +812,14 @@ function collectWordSegments(text: string): WordSegmentBounds[] | null {
         for (const part of segmenter.segment(text)) {
             if (!part || typeof part.segment !== "string" || typeof part.index !== "number") continue;
             if (part.segment.length <= 0) continue;
-            result.push({ index: part.index, end: part.index + part.segment.length });
+            const wordLike = typeof part.isWordLike === "boolean"
+                ? part.isWordLike
+                : Array.from(part.segment).some((char) => isWordCharacter(char));
+            result.push({
+                index: part.index,
+                end: part.index + part.segment.length,
+                isWordLike: wordLike,
+            });
         }
         return result.length > 0 ? result : null;
     } catch {
@@ -832,8 +840,30 @@ function wordRangeForTextNode(node: Text, offset: number): ReflowSelectionRange 
 
     const segments = collectWordSegments(text);
     if (segments) {
-        const chosen = segments.find((segment) => reference >= segment.index && reference < segment.end)
-            ?? segments[segments.length - 1];
+        const chosenIndex = segments.findIndex(
+            (segment) => reference >= segment.index && reference < segment.end,
+        );
+        let chosen = chosenIndex >= 0
+            ? segments[chosenIndex]
+            : segments[segments.length - 1];
+        if (chosen && !chosen.isWordLike) {
+            let previousWord = null;
+            for (let index = chosenIndex >= 0 ? chosenIndex - 1 : segments.length - 2; index >= 0; index -= 1) {
+                if (segments[index].isWordLike) {
+                    previousWord = segments[index];
+                    break;
+                }
+            }
+            let nextWord = null;
+            const startIndex = chosenIndex >= 0 ? chosenIndex + 1 : segments.length;
+            for (let index = startIndex; index < segments.length; index += 1) {
+                if (segments[index].isWordLike) {
+                    nextWord = segments[index];
+                    break;
+                }
+            }
+            chosen = previousWord ?? nextWord ?? chosen;
+        }
         if (!chosen || chosen.end <= chosen.index) return null;
         return {
             anchor: { node, offset: chosen.index },
@@ -846,6 +876,31 @@ function wordRangeForTextNode(node: Text, offset: number): ReflowSelectionRange 
     if (isWordCharacter(text[reference] ?? "")) {
         while (start > 0 && isWordCharacter(text[start - 1] ?? "")) start -= 1;
         while (end < length && isWordCharacter(text[end] ?? "")) end += 1;
+    } else if (/\s/.test(text[reference] ?? "")) {
+        let foundReference = -1;
+        for (let index = reference - 1; index >= 0; index -= 1) {
+            if (isWordCharacter(text[index] ?? "")) {
+                foundReference = index;
+                break;
+            }
+        }
+        if (foundReference < 0) {
+            for (let index = reference + 1; index < length; index += 1) {
+                if (isWordCharacter(text[index] ?? "")) {
+                    foundReference = index;
+                    break;
+                }
+            }
+        }
+        if (foundReference >= 0) {
+            start = foundReference;
+            end = foundReference + 1;
+            while (start > 0 && isWordCharacter(text[start - 1] ?? "")) start -= 1;
+            while (end < length && isWordCharacter(text[end] ?? "")) end += 1;
+        } else {
+            while (start > 0 && /\s/.test(text[start - 1] ?? "")) start -= 1;
+            while (end < length && /\s/.test(text[end] ?? "")) end += 1;
+        }
     } else {
         while (start > 0 && !/\s/.test(text[start - 1] ?? "") && !isWordCharacter(text[start - 1] ?? "")) {
             start -= 1;

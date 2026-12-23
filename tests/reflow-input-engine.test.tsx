@@ -208,12 +208,19 @@ function makeEngineHarness(options: {
         scrollLeft: { writable: true, configurable: true, value: 0 },
     });
 
+    const attributes = new Map<string, string>();
     const renderer = Object.assign(new EventTarget(), {
         getContents: () => contents,
         getContentLayer: () => layer,
         getScrollHost: () => scrollHost,
-        setAttribute: vi.fn(),
-        removeAttribute: vi.fn(),
+        setAttribute: vi.fn((name: string, value: string) => {
+            attributes.set(name, String(value));
+        }),
+        removeAttribute: vi.fn((name: string) => {
+            attributes.delete(name);
+        }),
+        hasAttribute: vi.fn((name: string) => attributes.has(name)),
+        getAttribute: vi.fn((name: string) => attributes.get(name) ?? null),
         setZoomFocalPoint: vi.fn(),
         clearZoomFocalPoint: vi.fn(),
         scrollStageBy: vi.fn(),
@@ -221,6 +228,10 @@ function makeEngineHarness(options: {
             scrollHost.scrollLeft += dx;
             scrollHost.scrollTop += dy;
         }),
+        updateExternalSelectionPointer: vi.fn(() => true),
+        endExternalSelectionPointer: vi.fn(),
+        applyExternalScrollProgress: vi.fn(() => true),
+        handleExternalSwipe: vi.fn(() => false),
         render: vi.fn(),
     });
     const view = Object.assign(new EventTarget(), {
@@ -272,6 +283,7 @@ function makeEngineHarness(options: {
         engine,
         view,
         renderer,
+        attributes,
         container,
         doc,
         win,
@@ -841,12 +853,15 @@ describe("runtime reflow input engine integration", () => {
         }
     });
 
-    it("shows selection handles, commits handle drags once, and cancels handle drags without committing", () => {
+    it("shows selection handles for touch selection, commits handle drags once, and cancels handle drags without committing", () => {
         vi.useFakeTimers();
         const h = makeEngineHarness();
         try {
-            h.setSelection("Hello");
-            h.doc.dispatchEvent(new Event("selectionchange"));
+            const surface = h.surface()!;
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "touch", pointerId: 50, clientX: 30, clientY: 30,
+            });
+            vi.advanceTimersByTime(200);
             const layerMount = h.layerMount;
             const handles = layerMount.querySelectorAll<HTMLButtonElement>("button");
             expect(handles).toHaveLength(2);
@@ -856,6 +871,12 @@ describe("runtime reflow input engine integration", () => {
             expect(startHandle.style.top).toBe("40px");
             expect(endHandle.style.left).toBe("60px");
             expect(endHandle.style.top).toBe("40px");
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "touch", pointerId: 50, clientX: 30, clientY: 30,
+            });
+            vi.advanceTimersByTime(SELECTION_TOUCH_SETTLE_DELAY + 5);
+            expect(h.onTextSelected).toHaveBeenCalledTimes(1);
+            h.onTextSelected.mockClear();
 
             const controller = (h.engine as any).selectionController;
             const beginSpy = vi.spyOn(controller, "beginExternalSelection");
@@ -1174,8 +1195,16 @@ describe("runtime reflow input engine integration", () => {
             vi.useFakeTimers();
             const h = makeEngineHarness();
             try {
-                h.setSelection("Hello");
-                h.doc.dispatchEvent(new Event("selectionchange"));
+                const surface = h.surface()!;
+                dispatchPointer(surface, "pointerdown", {
+                    pointerType: "touch", pointerId: 51, clientX: 30, clientY: 30,
+                });
+                vi.advanceTimersByTime(200);
+                dispatchPointer(surface, "pointerup", {
+                    pointerType: "touch", pointerId: 51, clientX: 30, clientY: 30,
+                });
+                vi.advanceTimersByTime(SELECTION_TOUCH_SETTLE_DELAY + 5);
+                h.onTextSelected.mockClear();
                 const handle = h.layerMount.querySelector<HTMLButtonElement>('[data-role="start"]')!;
                 const controller = (h.engine as any).selectionController;
                 const beginSpy = vi.spyOn(controller, "beginExternalSelection");
@@ -1412,9 +1441,15 @@ describe("runtime reflow input engine integration", () => {
             window.dispatchEvent(new Event("orientationchange"));
             expect(controller.hasMomentum()).toBe(false);
 
-            h.setSelection("Hello");
-            h.doc.dispatchEvent(new Event("selectionchange"));
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "touch", pointerId: 52, clientX: 30, clientY: 30,
+            });
+            await new Promise((resolve) => setTimeout(resolve, 220));
             expect(h.layerMount.querySelector<HTMLButtonElement>('[data-role="start"]')!.style.left).toBe("30px");
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "touch", pointerId: 52, clientX: 30, clientY: 30,
+            });
+            await new Promise((resolve) => setTimeout(resolve, 280));
             mockRect(h.frame, 60, 30, 400, 800);
             window.dispatchEvent(new Event("resize"));
             const refreshed = h.layerMount.querySelector<HTMLButtonElement>('[data-role="start"]')!;
@@ -1432,12 +1467,16 @@ describe("runtime reflow input engine integration", () => {
     });
 
     it("computes handle coordinates in mount-local space at scale with frame/mount insets", () => {
+        vi.useFakeTimers();
         const h = makeEngineHarness();
         try {
-            mockRect(h.layerMount, 20, 20, 400, 800);
+            mockRect(h.layerMount, 20, 20, 600, 1200);
             mockRect(h.frame, 80, 50, 600, 1200);
-            h.setSelection("Hello");
-            h.doc.dispatchEvent(new Event("selectionchange"));
+            const surface = h.surface()!;
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "touch", pointerId: 53, clientX: 90, clientY: 80,
+            });
+            vi.advanceTimersByTime(200);
             expect((h.engine as any).reflowInputBridge.getGeometry()).toMatchObject({
                 left: 80,
                 top: 50,
@@ -1501,8 +1540,16 @@ describe("runtime reflow input engine integration", () => {
         vi.useFakeTimers();
         const h = makeEngineHarness();
         try {
-            h.setSelection("Hello");
-            h.doc.dispatchEvent(new Event("selectionchange"));
+            const surface = h.surface()!;
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "touch", pointerId: 54, clientX: 30, clientY: 30,
+            });
+            vi.advanceTimersByTime(200);
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "touch", pointerId: 54, clientX: 30, clientY: 30,
+            });
+            vi.advanceTimersByTime(SELECTION_TOUCH_SETTLE_DELAY + 5);
+            h.onTextSelected.mockClear();
             const startHandle = h.layerMount.querySelector<HTMLButtonElement>('[data-role="start"]')!;
             const controller = (h.engine as any).selectionController;
             const cancelSpy = vi.spyOn(controller, "cancelExternalSelection");
@@ -1519,6 +1566,371 @@ describe("runtime reflow input engine integration", () => {
         } finally {
             h.cleanup();
             vi.useRealTimers();
+        }
+    });
+
+    it("starts selection drags from existing highlights while taps still open the popover", () => {
+        vi.useFakeTimers();
+        const h = makeEngineHarness();
+        try {
+            const range = h.doc.createRange();
+            range.setStart(h.doc.querySelector("p")!.firstChild as Text, 0);
+            range.setEnd(h.doc.querySelector("p")!.firstChild as Text, 5);
+            h.overlayer.hitTest.mockReturnValue(["annotation-1", range] as any);
+            (h.engine as any).annotations = new Map([[
+                "a1",
+                {
+                    id: "a1",
+                    bookId: "book-1",
+                    type: "highlight",
+                    location: "annotation-1",
+                    selectedText: "Hello",
+                    color: "yellow",
+                    createdAt: new Date(),
+                },
+            ]]);
+            const surface = h.surface()!;
+            for (const pointerType of ["mouse", "pen"] as const) {
+                h.onHighlightActivated.mockClear();
+                h.onTextSelected.mockClear();
+                dispatchPointer(surface, "pointerdown", {
+                    pointerType, pointerId: 61, clientX: 30, clientY: 30,
+                });
+                dispatchPointer(surface, "pointerup", {
+                    pointerType, pointerId: 61, clientX: 30, clientY: 30,
+                });
+                expect(h.onHighlightActivated).toHaveBeenCalledTimes(1);
+                expect(h.onTextSelected).not.toHaveBeenCalled();
+
+                h.onHighlightActivated.mockClear();
+                h.setSelection("");
+                dispatchPointer(surface, "pointerdown", {
+                    pointerType, pointerId: 62, clientX: 30, clientY: 30,
+                });
+                dispatchPointer(surface, "pointermove", {
+                    pointerType, pointerId: 62, clientX: 130, clientY: 30,
+                });
+                expect((h.engine as any).reflowSelectionPointer?.selectionStarted).toBe(true);
+                dispatchPointer(surface, "pointerup", {
+                    pointerType, pointerId: 62, clientX: 130, clientY: 30,
+                });
+                vi.advanceTimersByTime(50);
+                expect(h.onHighlightActivated).not.toHaveBeenCalled();
+                expect(h.onTextSelected).toHaveBeenCalledTimes(1);
+                expect(h.onTextSelected.mock.calls[0][0]).toMatchObject({
+                    sectionIndex: 0,
+                    text: "Hello",
+                });
+            }
+
+            // Touch tap opens the highlight popover.
+            h.onHighlightActivated.mockClear();
+            h.onTextSelected.mockClear();
+            h.setSelection("");
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "touch", pointerId: 63, clientX: 30, clientY: 30,
+            });
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "touch", pointerId: 63, clientX: 30, clientY: 30,
+            });
+            expect(h.onHighlightActivated).toHaveBeenCalledTimes(1);
+            expect(h.onTextSelected).not.toHaveBeenCalled();
+
+            // Touch long-press inside the highlight selects a word and commits it.
+            h.onHighlightActivated.mockClear();
+            h.onTextSelected.mockClear();
+            h.setSelection("");
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "touch", pointerId: 64, clientX: 30, clientY: 30,
+            });
+            vi.advanceTimersByTime(200);
+            expect(h.doc.getSelection()?.isCollapsed).toBe(false);
+            expect(h.doc.getSelection()?.toString()).toBe("Hello");
+            expect(h.onHighlightActivated).not.toHaveBeenCalled();
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "touch", pointerId: 64, clientX: 30, clientY: 30,
+            });
+            vi.advanceTimersByTime(300);
+            expect(h.onHighlightActivated).not.toHaveBeenCalled();
+            expect(h.onTextSelected).toHaveBeenCalledTimes(1);
+            expect(h.onTextSelected.mock.calls[0][0]).toMatchObject({
+                sectionIndex: 0,
+                text: "Hello",
+            });
+        } finally {
+            h.cleanup();
+        }
+    });
+
+    it("drives runtime external selection pointer hooks and clears them on release/cancel", () => {
+        vi.useFakeTimers();
+        const h = makeEngineHarness();
+        try {
+            const surface = h.surface()!;
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "mouse", pointerId: 1, clientX: 30, clientY: 30,
+            });
+            expect(h.renderer.updateExternalSelectionPointer).toHaveBeenLastCalledWith(30, 30, "mouse");
+            dispatchPointer(surface, "pointermove", {
+                pointerType: "mouse", pointerId: 1, clientX: 130, clientY: 30,
+            });
+            expect(h.renderer.updateExternalSelectionPointer).toHaveBeenLastCalledWith(130, 30, "mouse");
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "mouse", pointerId: 1, clientX: 130, clientY: 30,
+            });
+            expect(h.renderer.endExternalSelectionPointer).toHaveBeenCalled();
+            vi.advanceTimersByTime(50);
+            expect(h.onTextSelected).toHaveBeenCalledTimes(1);
+            h.onTextSelected.mockClear();
+
+            h.renderer.updateExternalSelectionPointer.mockClear();
+            h.renderer.endExternalSelectionPointer.mockClear();
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "touch", pointerId: 2, clientX: 30, clientY: 30,
+            });
+            vi.advanceTimersByTime(200);
+            expect(h.renderer.updateExternalSelectionPointer).toHaveBeenLastCalledWith(30, 30, "touch");
+            dispatchPointer(surface, "pointermove", {
+                pointerType: "touch", pointerId: 2, clientX: 130, clientY: 30,
+            });
+            expect(h.renderer.updateExternalSelectionPointer).toHaveBeenLastCalledWith(130, 30, "touch");
+            h.engine.cancelReflowInteractions("panel");
+            expect(h.renderer.endExternalSelectionPointer).toHaveBeenCalled();
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "touch", pointerId: 2, clientX: 130, clientY: 30,
+            });
+            vi.advanceTimersByTime(300);
+            expect(h.onTextSelected).not.toHaveBeenCalled();
+        } finally {
+            h.cleanup();
+        }
+    });
+
+    it("applies scroll progress once per animation frame and hands off once at the scroll boundary", async () => {
+        const frames = installFrameQueue();
+        const h = makeEngineHarness({ flow: "scroll" });
+        try {
+            const surface = h.surface()!;
+            h.renderer.applyExternalScrollProgress.mockClear();
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "touch", pointerId: 1, clientX: 100, clientY: 300, timeStamp: 1000,
+            });
+            dispatchPointer(surface, "pointermove", {
+                pointerType: "touch", pointerId: 1, clientX: 100, clientY: 250, timeStamp: 1016,
+            });
+            dispatchPointer(surface, "pointermove", {
+                pointerType: "touch", pointerId: 1, clientX: 100, clientY: 200, timeStamp: 1032,
+            });
+            expect(h.renderer.applyExternalScrollProgress).not.toHaveBeenCalled();
+            frames.step();
+            expect(h.renderer.applyExternalScrollProgress).toHaveBeenCalledTimes(1);
+            expect(h.renderer.applyExternalScrollProgress).toHaveBeenLastCalledWith(expect.objectContaining({
+                top: 50,
+                deltaY: 50,
+            }));
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "touch", pointerId: 1, clientX: 100, clientY: 200, timeStamp: 1040,
+            });
+        } finally {
+            h.cleanup();
+        }
+
+        const boundaryFrames = installFrameQueue();
+        const boundary = makeEngineHarness({ flow: "scroll" });
+        try {
+            let scrollTop = 100;
+            Object.defineProperty(boundary.scrollHost, "scrollTop", {
+                configurable: true,
+                get: () => scrollTop,
+                set: (value: number) => {
+                    scrollTop = Math.max(0, Math.min(100, Number(value)));
+                },
+            });
+            const secondMount = document.createElement("div");
+            document.body.appendChild(secondMount);
+            mockRect(secondMount, 0, 0, 400, 800);
+            const secondFrame = document.createElement("iframe");
+            secondMount.appendChild(secondFrame);
+            mockRect(secondFrame, 20, 10, 400, 800);
+            defineSize(secondFrame, 400, 800);
+            const secondDoc = document.implementation.createHTMLDocument("boundary-second");
+            secondDoc.body.innerHTML = "<p>Second section</p>";
+            const secondText = secondDoc.querySelector("p")!.firstChild as Text;
+            makeSelectionMock(secondDoc, secondText);
+            Object.defineProperty(secondDoc, "defaultView", { configurable: true, value: boundary.win });
+            let nextCalls = 0;
+            boundary.view.next.mockImplementation(async () => {
+                nextCalls += 1;
+                boundary.setLayer({
+                    mount: secondMount,
+                    frame: secondFrame,
+                    doc: secondDoc,
+                    overlayer: boundary.overlayer,
+                });
+            });
+            const surface = boundary.surface()!;
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "touch", pointerId: 2, clientX: 100, clientY: 300, timeStamp: 2000,
+            });
+            dispatchPointer(surface, "pointermove", {
+                pointerType: "touch", pointerId: 2, clientX: 100, clientY: 250, timeStamp: 2016,
+            });
+            dispatchPointer(surface, "pointermove", {
+                pointerType: "touch", pointerId: 2, clientX: 100, clientY: 200, timeStamp: 2032,
+            });
+            expect(nextCalls).toBe(1);
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(boundary.bridge().getLayer()?.doc).toBe(secondDoc);
+            expect(secondMount.contains(boundary.surface()!)).toBe(true);
+            expect((boundary.engine as any).reflowScrollController.isActive()).toBe(false);
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "touch", pointerId: 2, clientX: 100, clientY: 200, timeStamp: 2040,
+            });
+            dispatchPointer(surface, "pointermove", {
+                pointerType: "touch", pointerId: 2, clientX: 100, clientY: 150, timeStamp: 2056,
+            });
+            boundaryFrames.step();
+            expect(nextCalls).toBe(1);
+            expect(boundary.view.next).toHaveBeenCalledTimes(1);
+        } finally {
+            boundary.cleanup();
+        }
+    });
+
+    it("emits one stage-transform-start per pinch, paged pan, and wheel burst", () => {
+        vi.useFakeTimers();
+        const h = makeEngineHarness({ flow: "paged" });
+        try {
+            const events: CustomEvent[] = [];
+            h.container.addEventListener("stage-transform-start", (event) => {
+                events.push(event as CustomEvent);
+            });
+            const surface = h.surface()!;
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "touch", pointerId: 1, clientX: 100, clientY: 100,
+            });
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "touch", pointerId: 2, clientX: 200, clientY: 100,
+            });
+            expect(events).toHaveLength(1);
+            expect(events[0].detail).toEqual({ reflowZoom: true });
+            dispatchPointer(surface, "pointermove", {
+                pointerType: "touch", pointerId: 2, clientX: 300, clientY: 100,
+            });
+            expect(events).toHaveLength(1);
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "touch", pointerId: 1, clientX: 100, clientY: 100,
+            });
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "touch", pointerId: 2, clientX: 300, clientY: 100,
+            });
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "touch", pointerId: 3, clientX: 100, clientY: 100,
+            });
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "touch", pointerId: 4, clientX: 200, clientY: 100,
+            });
+            expect(events).toHaveLength(2);
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "touch", pointerId: 3, clientX: 100, clientY: 100,
+            });
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "touch", pointerId: 4, clientX: 200, clientY: 100,
+            });
+
+            h.engine.setZoomLevel(1.5);
+            events.length = 0;
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "touch", pointerId: 5, clientX: 200, clientY: 100,
+            });
+            dispatchPointer(surface, "pointermove", {
+                pointerType: "touch", pointerId: 5, clientX: 160, clientY: 100,
+            });
+            dispatchPointer(surface, "pointermove", {
+                pointerType: "touch", pointerId: 5, clientX: 140, clientY: 100,
+            });
+            expect(events).toHaveLength(1);
+            expect(events[0].detail).toEqual({ reflowZoom: true });
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "touch", pointerId: 5, clientX: 140, clientY: 100,
+            });
+
+            h.engine.setFlow("scroll");
+            events.length = 0;
+            dispatchWheel(surface, 10);
+            dispatchWheel(surface, 10);
+            expect(events).toHaveLength(1);
+            expect(events[0].detail).toEqual({ reflowZoom: true });
+            vi.advanceTimersByTime(200);
+            dispatchWheel(surface, 10);
+            expect(events).toHaveLength(2);
+        } finally {
+            h.cleanup();
+        }
+    });
+
+    it("uses the runtime external swipe policy and clears external runtime mode on fixed layout", () => {
+        vi.useFakeTimers();
+        const h = makeEngineHarness({ flow: "paged" });
+        try {
+            expect(h.attributes.has("external-reflow-input")).toBe(true);
+            const surface = h.surface()!;
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "touch", pointerId: 1, clientX: 200, clientY: 100,
+            });
+            dispatchPointer(surface, "pointermove", {
+                pointerType: "touch", pointerId: 1, clientX: 140, clientY: 100,
+            });
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "touch", pointerId: 1, clientX: 140, clientY: 100,
+            });
+            expect(h.renderer.handleExternalSwipe).toHaveBeenCalledWith(expect.objectContaining({
+                dx: -60,
+                dy: 0,
+            }));
+
+            Object.assign(h.engine as any, { isFixedLayoutFormat: true });
+            h.engine.syncReflowInputSurface();
+            expect(h.attributes.has("external-reflow-input")).toBe(false);
+        } finally {
+            h.cleanup();
+        }
+    });
+
+    it("shows reader handles only for touch selection, clamps them inward, and keeps mouse selection handle-free", () => {
+        vi.useFakeTimers();
+        const h = makeEngineHarness();
+        try {
+            const surface = h.surface()!;
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "mouse", pointerId: 1, clientX: 30, clientY: 30,
+            });
+            dispatchPointer(surface, "pointermove", {
+                pointerType: "mouse", pointerId: 1, clientX: 130, clientY: 30,
+            });
+            expect(h.layerMount.querySelectorAll("button")).toHaveLength(0);
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "mouse", pointerId: 1, clientX: 130, clientY: 30,
+            });
+            vi.advanceTimersByTime(50);
+            expect(h.layerMount.querySelectorAll("button")).toHaveLength(0);
+
+            h.range.getClientRects = () => [new DOMRect(380, 780, 30, 10)];
+            h.range.getBoundingClientRect = () => new DOMRect(380, 780, 30, 10);
+            h.setSelection("");
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "touch", pointerId: 2, clientX: 30, clientY: 30,
+            });
+            vi.advanceTimersByTime(200);
+            const start = h.layerMount.querySelector<HTMLButtonElement>('[data-role="start"]')!;
+            const end = h.layerMount.querySelector<HTMLButtonElement>('[data-role="end"]')!;
+            expect(start.style.left).toBe("384px");
+            expect(start.style.top).toBe("784px");
+            expect(end.style.left).toBe("384px");
+            expect(end.style.top).toBe("784px");
+        } finally {
+            h.cleanup();
         }
     });
 

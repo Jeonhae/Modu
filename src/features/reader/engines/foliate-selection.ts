@@ -217,13 +217,33 @@ export class FoliateSelectionController {
         } catch {
             // Ignore documents that reject expando flags.
         }
+        try {
+            const root = doc.documentElement;
+            if (root) {
+                if (enabled) root.setAttribute('data-modu-reflow-external-input', 'true');
+                else root.removeAttribute('data-modu-reflow-external-input');
+                if (enabled) {
+                    const html = root as HTMLElement;
+                    if (html.style?.getPropertyValue?.('touch-action') === 'manipulation') {
+                        html.style.removeProperty('touch-action');
+                    }
+                    const body = doc.body as HTMLElement | null;
+                    if (body?.style?.getPropertyValue?.('touch-action') === 'manipulation') {
+                        body.style.removeProperty('touch-action');
+                    }
+                }
+            }
+        } catch {
+            // Cross-realm or minimal documents may not support DOM attributes.
+        }
     }
 
     private isExternalReflowInputFor(doc: Document | null): boolean {
         if (this.externalReflowInput) return true;
         if (!doc) return false;
         try {
-            return Boolean((doc as any).__modu_reflow_external_input);
+            if ((doc as any).__modu_reflow_external_input) return true;
+            return Boolean(doc.documentElement?.hasAttribute?.('data-modu-reflow-external-input'));
         } catch {
             return false;
         }
@@ -1377,8 +1397,18 @@ export class FoliateSelectionController {
                 const MOVEMENT_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
                 const SCROLL_KEYS = new Set([' ', 'PageUp', 'PageDown']);
 
+                function isExternalSelectionSuppressed() {
+                    return Boolean(
+                        document.__modu_external_selection_active
+                        || document.documentElement?.hasAttribute?.('data-modu-external-selection-active')
+                    );
+                }
+
                 function isExternalReflowInput() {
-                    return Boolean(document.__modu_reflow_external_input);
+                    return Boolean(
+                        document.__modu_reflow_external_input
+                        || document.documentElement?.hasAttribute?.('data-modu-reflow-external-input')
+                    );
                 }
 
                 function isNodeObject(value) {
@@ -1547,7 +1577,7 @@ export class FoliateSelectionController {
                 }
 
                 function postSelection(clientX, clientY) {
-                    if (document.__modu_external_selection_active) return false;
+                    if (isExternalSelectionSuppressed()) return false;
                     var data = selectionData();
                     if (!data) {
                         if (lastSelection) {
@@ -1593,11 +1623,11 @@ export class FoliateSelectionController {
 
                 function scheduleCapture(delay, x, y) {
                     clearCapture();
-                    if (document.__modu_external_selection_active) return;
+                    if (isExternalSelectionSuppressed()) return;
                     captureTimer = setTimeout(function() {
                         captureTimer = null;
                         clickReleasePending = false;
-                        if (document.__modu_external_selection_active) return;
+                        if (isExternalSelectionSuppressed()) return;
                         if (cancelledGesture || pointer || touchMoved || touchSequenceActive) return;
                         postSelection(x, y);
                     }, delay);
@@ -1608,7 +1638,7 @@ export class FoliateSelectionController {
                 }
 
                 function scheduleAutoCapture() {
-                    if (document.__modu_external_selection_active) return;
+                    if (isExternalSelectionSuppressed()) return;
                     if (clickReleasePending) {
                         scheduleCapture(CLICK_SETTLE_DELAY);
                         clickReleasePending = true;
@@ -2142,7 +2172,7 @@ export class FoliateSelectionController {
                 }, true);
 
                 document.addEventListener('selectionchange', function() {
-                    if (document.__modu_external_selection_active) return;
+                    if (isExternalSelectionSuppressed()) return;
                     var data = selectionData();
                     var nonCollapsed = Boolean(data);
                     if (nonCollapsed) emitNavLock();
@@ -2244,6 +2274,15 @@ export class FoliateSelectionController {
             (doc as any).__modu_external_selection_active = active;
         } catch {
         }
+        try {
+            const root = doc.documentElement;
+            if (root) {
+                if (active) root.setAttribute('data-modu-external-selection-active', 'true');
+                else root.removeAttribute('data-modu-external-selection-active');
+            }
+        } catch {
+            // Cross-realm or minimal documents may not support DOM attributes.
+        }
     }
 
     private setExternalSelectionSuppressed(doc: Document | null, active: boolean): void {
@@ -2256,7 +2295,8 @@ export class FoliateSelectionController {
         if (!doc) return false;
         if (this.externalGestureActive && this.externalGestureDoc === doc) return true;
         try {
-            return Boolean((doc as any).__modu_external_selection_active);
+            if ((doc as any).__modu_external_selection_active) return true;
+            return Boolean(doc.documentElement?.hasAttribute?.('data-modu-external-selection-active'));
         } catch {
             return false;
         }
@@ -2734,8 +2774,8 @@ export class FoliateSelectionController {
             try {
                 delete (doc as any).__modu_external_selection_active;
             } catch {
-                this.suppressExternalDocument(doc, false);
             }
+            this.suppressExternalDocument(doc, false);
             this.applyExternalReflowFlag(doc, false);
         }
         this.externalGestureAnchor = null;

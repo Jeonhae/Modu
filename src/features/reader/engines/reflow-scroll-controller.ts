@@ -18,6 +18,7 @@ export type ReflowScrollCancelReason =
 
 export interface ReflowScrollControllerHost {
     onProgress: (position: { top: number; left: number; deltaY: number }) => void;
+    onBoundary?: (intent: { dx: number; dy: number }) => void;
 }
 
 function isFiniteNumber(value: unknown): value is number {
@@ -94,7 +95,17 @@ export class ReflowScrollController {
         }
         this.lastPoint = { x: point.x, y: point.y };
         this.velocity = velocity;
-        this.applyScroll(dx, dy, true);
+        const applied = this.applyScroll(dx, dy, true);
+        const blockedX = dx !== 0 && Math.abs(dx - applied.appliedX) > 0.5
+            ? dx - applied.appliedX
+            : 0;
+        const blockedY = dy !== 0 && Math.abs(dy - applied.appliedY) > 0.5
+            ? dy - applied.appliedY
+            : 0;
+        if (blockedX !== 0 || blockedY !== 0) {
+            this.callbacks.onBoundary?.({ dx: blockedX, dy: blockedY });
+            if (!this.active) return;
+        }
         if (!this.scheduleFrame()) {
             this.abandonFrame();
         }
@@ -166,16 +177,21 @@ export class ReflowScrollController {
         this.pendingProgress = null;
     }
 
-    private applyScroll(dx: number, dy: number, queueProgress: boolean): number {
+    private applyScroll(
+        dx: number,
+        dy: number,
+        queueProgress: boolean,
+    ): { appliedX: number; appliedY: number } {
         const host = this.host;
-        if (!host) return 0;
-        if (!isFiniteNumber(dx) || !isFiniteNumber(dy)) return 0;
+        if (!host) return { appliedX: 0, appliedY: 0 };
+        if (!isFiniteNumber(dx) || !isFiniteNumber(dy)) return { appliedX: 0, appliedY: 0 };
         const beforeTop = isFiniteNumber(host.scrollTop) ? host.scrollTop : 0;
         const beforeLeft = isFiniteNumber(host.scrollLeft) ? host.scrollLeft : 0;
         host.scrollLeft = beforeLeft + dx;
         host.scrollTop = beforeTop + dy;
         const afterTop = isFiniteNumber(host.scrollTop) ? host.scrollTop : beforeTop;
         const afterLeft = isFiniteNumber(host.scrollLeft) ? host.scrollLeft : beforeLeft;
+        const appliedX = afterLeft - beforeLeft;
         const appliedDeltaY = afterTop - beforeTop;
         this.lastProgrammaticScroll = { top: afterTop, left: afterLeft };
         if (queueProgress) {
@@ -185,7 +201,7 @@ export class ReflowScrollController {
                 deltaY: appliedDeltaY,
             };
         }
-        return appliedDeltaY;
+        return { appliedX, appliedY: appliedDeltaY };
     }
 
     private scheduleFrame(): boolean {
@@ -236,13 +252,18 @@ export class ReflowScrollController {
             this.velocity = 0;
             return;
         }
-        const applied = this.applyScroll(0, this.velocity * (dt / 16), true);
-        if (applied === 0) {
+        const requestedDelta = this.velocity * (dt / 16);
+        const applied = this.applyScroll(0, requestedDelta, true);
+        if (applied.appliedY === 0) {
             // The scroll host is already at its boundary; stop instead of
             // burning frames on a zero-delta scroll.
             this.momentum = false;
             this.velocity = 0;
             this.pendingProgress = null;
+            const blockedY = Math.abs(requestedDelta) > 0.5 ? requestedDelta : 0;
+            if (blockedY !== 0) {
+                this.callbacks.onBoundary?.({ dx: 0, dy: blockedY });
+            }
             return;
         }
         if (!this.scheduleFrame()) {

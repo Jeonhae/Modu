@@ -3,6 +3,7 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../src/features/reader/foliate-js-runtime/paginator.js";
+import "../src/features/reader/foliate-js-runtime/view.js";
 import { FoliateEngine } from "../src/features/reader/engines/foliate-engine";
 import { resolveKeyboardPanStep } from "../src/features/reader/lib/reader-view-scale";
 
@@ -1448,6 +1449,467 @@ describe("reflow paginator gesture runtime", () => {
             expect(paginator.getStagePan()).toEqual({ x: 100, y: 150 });
         } finally {
             destroyPaginator(paginator);
+        }
+    });
+
+    it("gates paginator listeners with external-reflow-input and restores them when removed", async () => {
+        const frames = installFrameQueue();
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame, doc } = await loadSection(paginator, 0, {
+                beforeLoad: (d) => {
+                    d.body.innerHTML = "<p>External gating selection</p>";
+                },
+            });
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 3000, 900);
+            paginator.setAttribute("view-scale", "1.5");
+            paginator.resetStagePan();
+
+            dispatchTouch(doc.body, "touchstart", [touch(200, 100)]);
+            const normalMove = dispatchTouch(doc.body, "touchmove", [touch(160, 100)]);
+            expect(normalMove.defaultPrevented).toBe(true);
+            expect(paginator.getStagePan()).toEqual({ x: 60, y: 0 });
+            dispatchTouch(doc.body, "touchend", [], [touch(160, 100)]);
+            paginator.resetStagePan();
+
+            const wheel = new WheelEvent("wheel", {
+                bubbles: true,
+                cancelable: true,
+                deltaY: 20,
+            });
+            doc.body.dispatchEvent(wheel);
+            expect(wheel.defaultPrevented).toBe(true);
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 20 });
+            paginator.resetStagePan();
+
+            const removeSpy = vi.spyOn(paginator, "removeEventListener");
+            const addSpy = vi.spyOn(paginator, "addEventListener");
+            paginator.setAttribute("external-reflow-input", "");
+            expect(removeSpy.mock.calls.some(([type]) => type === "touchstart")).toBe(true);
+
+            const externalMove = dispatchTouch(doc.body, "touchmove", [touch(120, 100)]);
+            expect(externalMove.defaultPrevented).toBe(false);
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+
+            const externalWheel = new WheelEvent("wheel", {
+                bubbles: true,
+                cancelable: true,
+                deltaY: 20,
+            });
+            doc.body.dispatchEvent(externalWheel);
+            expect(externalWheel.defaultPrevented).toBe(false);
+            expect(paginator.getStagePan()).toEqual({ x: 0, y: 0 });
+
+            selectParagraph(doc);
+            frames.clear();
+            dispatchPointer(doc.body, "pointerdown", { clientX: 200, clientY: 200, pointerId: 7 });
+            doc.dispatchEvent(new Event("selectionchange"));
+            dispatchPointer(doc.body, "pointermove", { clientX: 390, clientY: 590, pointerId: 7 });
+            expect(frames.pending()).toBe(0);
+            dispatchPointer(doc.body, "pointerup", { pointerId: 7 });
+
+            addSpy.mockClear();
+            paginator.removeAttribute("external-reflow-input");
+            expect(addSpy.mock.calls.some(([type]) => type === "touchstart")).toBe(true);
+            doc.getSelection()?.removeAllRanges();
+            paginator.resetStagePan();
+            dispatchTouch(doc.body, "touchstart", [touch(200, 100)]);
+            const restoredMove = dispatchTouch(doc.body, "touchmove", [touch(160, 100)]);
+            expect(restoredMove.defaultPrevented).toBe(true);
+            expect(paginator.getStagePan()).toEqual({ x: 60, y: 0 });
+            dispatchTouch(doc.body, "touchend", [], [touch(160, 100)]);
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("honors the iframe DOM attribute fallback and pre-load external flag", async () => {
+        const pre = createOpenPaginator([{ load: async () => "about:blank" }]);
+        pre.setAttribute("external-reflow-input", "");
+        try {
+            const { frame, doc } = await loadSection(pre, 0);
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 3000, 900);
+            pre.setAttribute("view-scale", "1.5");
+            pre.resetStagePan();
+            dispatchTouch(doc.body, "touchstart", [touch(200, 100)]);
+            const move = dispatchTouch(doc.body, "touchmove", [touch(160, 100)]);
+            expect(move.defaultPrevented).toBe(false);
+            expect(pre.getStagePan()).toEqual({ x: 0, y: 0 });
+        } finally {
+            destroyPaginator(pre);
+        }
+
+        const attr = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame, doc } = await loadSection(attr, 0, {
+                beforeLoad: (d) => {
+                    d.documentElement.setAttribute("data-modu-reflow-external-input", "true");
+                },
+            });
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 3000, 900);
+            attr.setAttribute("view-scale", "1.5");
+            attr.resetStagePan();
+            dispatchTouch(doc.body, "touchstart", [touch(200, 100)]);
+            const move = dispatchTouch(doc.body, "touchmove", [touch(160, 100)]);
+            expect(move.defaultPrevented).toBe(false);
+            expect(attr.getStagePan()).toEqual({ x: 0, y: 0 });
+
+            doc.documentElement.removeAttribute("data-modu-reflow-external-input");
+            attr.setAttribute("external-reflow-input", "");
+            attr.removeAttribute("external-reflow-input");
+            dispatchTouch(doc.body, "touchstart", [touch(200, 100)]);
+            const restored = dispatchTouch(doc.body, "touchmove", [touch(160, 100)]);
+            expect(restored.defaultPrevented).toBe(true);
+            expect(attr.getStagePan()).toEqual({ x: 60, y: 0 });
+            dispatchTouch(doc.body, "touchend", [], [touch(160, 100)]);
+        } finally {
+            destroyPaginator(attr);
+        }
+    });
+
+    it("auto-pans external selection pointers and turns pages only for mouse and pen", async () => {
+        const frames = installFrameQueue();
+        const paginator = createOpenPaginator([
+            { load: async () => "about:blank" },
+            { load: async () => "about:blank" },
+        ]);
+        try {
+            const { frame, doc } = await loadSection(paginator, 0);
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 3000, 900);
+            await paginator.scrollToAnchor(0);
+            doc.body.innerHTML = "<p>External boundary selection</p>";
+            paginator.setAttribute("view-scale", "1.5");
+            paginator.setStagePan(100, 100);
+            selectParagraph(doc);
+            frames.clear();
+
+            expect(paginator.updateExternalSelectionPointer(Number.NaN, 10, "touch")).toBe(false);
+            expect(paginator.updateExternalSelectionPointer(200, 200, "touch")).toBe(true);
+            expect(frames.pending()).toBe(0);
+
+            paginator.updateExternalSelectionPointer(390, 590, "touch");
+            expect(frames.pending()).toBe(1);
+            frames.step();
+            expect(paginator.getStagePan()).toEqual({ x: 124, y: 124 });
+            expect(frames.pending()).toBe(1);
+
+            paginator.updateExternalSelectionPointer(200, 200, "touch");
+            expect(frames.pending()).toBe(0);
+            const stopped = paginator.getStagePan();
+            frames.step();
+            expect(paginator.getStagePan()).toEqual(stopped);
+
+            paginator.setStagePan(200, 300);
+            const nextSpy = vi.spyOn(paginator, "next").mockResolvedValue(undefined);
+            const prevSpy = vi.spyOn(paginator, "prev").mockResolvedValue(undefined);
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            try {
+                paginator.updateExternalSelectionPointer(390, 590, "touch");
+                expect(frames.pending()).toBe(1);
+                frames.step();
+                vi.advanceTimersByTime(650);
+                expect(nextSpy).not.toHaveBeenCalled();
+                expect(prevSpy).not.toHaveBeenCalled();
+
+                for (const pointerType of ["mouse", "pen"] as const) {
+                    nextSpy.mockClear();
+                    prevSpy.mockClear();
+                    paginator.updateExternalSelectionPointer(390, 590, pointerType);
+                    expect(frames.pending()).toBe(1);
+                    frames.step();
+                    vi.advanceTimersByTime(650);
+                    expect(nextSpy.mock.calls.length + prevSpy.mock.calls.length).toBeGreaterThan(0);
+                }
+
+                paginator.updateExternalSelectionPointer(390, 590, "pen");
+                expect(frames.pending()).toBeGreaterThan(0);
+                paginator.endExternalSelectionPointer();
+                expect(frames.pending()).toBe(0);
+                const afterEnd = paginator.getStagePan();
+                frames.step();
+                expect(paginator.getStagePan()).toEqual(afterEnd);
+            } finally {
+                vi.useRealTimers();
+            }
+        } finally {
+            destroyPaginator(paginator);
+        }
+    });
+
+    it("applies external scroll progress once per reading offset change", async () => {
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        const paged = createOpenPaginator([]);
+        try {
+            const { frame } = await loadSection(paginator, 0);
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 400, 1200);
+            expect(paged.applyExternalScrollProgress({ top: 10, left: 0, deltaY: 10 })).toBe(false);
+            paginator.setAttribute("flow", "scrolled");
+            paginator.render?.();
+            const relocates: any[] = [];
+            paginator.addEventListener("relocate", (event: Event) => {
+                relocates.push((event as CustomEvent).detail);
+            });
+            relocates.length = 0;
+
+            container.scrollTop = 120;
+            expect(paginator.applyExternalScrollProgress({
+                top: 120,
+                left: 0,
+                deltaY: 120,
+            })).toBe(true);
+            expect(relocates).toHaveLength(1);
+            expect(paginator.applyExternalScrollProgress({
+                top: 120.2,
+                left: 0,
+                deltaY: 0,
+            })).toBe(false);
+            expect(relocates).toHaveLength(1);
+
+            container.scrollTop = 200;
+            paginator.dispatchEvent(new CustomEvent("reflow-scroll-progress", {
+                detail: { top: 200, left: 0, deltaY: 80 },
+            }));
+            expect(relocates).toHaveLength(2);
+            expect(paginator.applyExternalScrollProgress({
+                top: 200,
+                left: 0,
+                deltaY: 0,
+            })).toBe(false);
+        } finally {
+            destroyPaginator(paginator);
+            destroyPaginator(paged);
+        }
+    });
+
+    it("applies the runtime external swipe policy for LTR, RTL, vertical, flick and threshold cases", async () => {
+        const ltr = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame } = await loadSection(ltr, 0);
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 3000, 900);
+            await ltr.scrollToAnchor(0);
+            ltr.resetStagePan();
+            const startPage = ltr.page;
+            expect(ltr.handleExternalSwipe({ dx: -40, dy: 0, elapsed: 1000, width: 400 })).toBe(false);
+            await Promise.resolve();
+            expect(ltr.page).toBe(startPage);
+
+            expect(ltr.handleExternalSwipe({ dx: -100, dy: 0, elapsed: 4000, width: 400 })).toBe(true);
+            await Promise.resolve();
+            expect(ltr.page).toBe(startPage + 1);
+
+            expect(ltr.handleExternalSwipe({ dx: -30, dy: 0, elapsed: 50, width: 400 })).toBe(true);
+            await Promise.resolve();
+            expect(ltr.page).toBe(startPage + 2);
+
+            ltr.setAttribute("view-scale", "1.5");
+            expect(ltr.handleExternalSwipe({ dx: -100, dy: 0, elapsed: 100, width: 400 })).toBe(false);
+        } finally {
+            destroyPaginator(ltr);
+        }
+
+        const rtl = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame } = await loadSection(rtl, 0, {
+                beforeLoad: (d) => { d.body.dir = "rtl"; },
+            });
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 3000, 900);
+            await rtl.scrollToAnchor(0);
+            rtl.resetStagePan();
+            const startPage = rtl.page;
+            expect(rtl.handleExternalSwipe({ dx: -100, dy: 0, elapsed: 4000, width: 400 })).toBe(true);
+            await Promise.resolve();
+            expect(rtl.page).toBeGreaterThan(startPage);
+        } finally {
+            destroyPaginator(rtl);
+        }
+
+        const vertical = createOpenPaginator([{ load: async () => "about:blank" }]);
+        try {
+            const { frame } = await loadSection(vertical, 0, {
+                beforeLoad: (d) => { d.body.style.writingMode = "vertical-rl"; },
+            });
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 1200, 4500);
+            await vertical.scrollToAnchor(0);
+            vertical.resetStagePan();
+            const startPage = vertical.page;
+            expect(vertical.handleExternalSwipe({ dx: 0, dy: -200, elapsed: 4000, width: 400 })).toBe(true);
+            await Promise.resolve();
+            expect(vertical.page).toBeGreaterThan(startPage);
+        } finally {
+            destroyPaginator(vertical);
+        }
+    });
+});
+
+describe("reflow view external input gating", () => {
+    it("suppresses overlay highlight tap activation while external reflow input is active", async () => {
+        const view = document.createElement("foliate-view") as any;
+        document.body.append(view);
+        try {
+            await view.open({
+                dir: "ltr",
+                metadata: { title: "External view", language: "en" },
+                rendition: {},
+                sections: [{ id: "s0", load: async () => "about:blank" }],
+                toc: [],
+                pageList: [],
+                splitTOCHref: (href: string) => [href, null],
+                getTOCFragment: (doc: Document) => doc.documentElement,
+                resolveHref: () => ({ index: 0 }),
+            });
+            const go = view.goTo(0);
+            let frame: HTMLIFrameElement | undefined;
+            let doc: Document | undefined;
+            for (let attempt = 0; attempt < 20; attempt++) {
+                await new Promise((resolve) => setTimeout(resolve, 0));
+                const contents = view.renderer?.getContents?.() ?? [];
+                const candidate = contents[0]?.doc as Document | undefined;
+                const candidateFrame = candidate?.defaultView?.frameElement as HTMLIFrameElement | null;
+                if (candidate && candidateFrame && candidateFrame.tagName === "IFRAME") {
+                    doc = candidate;
+                    frame = candidateFrame;
+                    break;
+                }
+            }
+            if (!frame || !doc) throw new Error("view section frame was not created");
+            doc.body.innerHTML = "<p>Tap this highlight</p>";
+            frame.dispatchEvent(new Event("load"));
+            await go;
+
+            const shows: any[] = [];
+            view.addEventListener("show-annotation", (event: Event) => {
+                shows.push((event as CustomEvent).detail);
+            });
+            view.addEventListener("draw-annotation", (event: Event) => {
+                const detail = (event as CustomEvent).detail;
+                Object.defineProperty(detail.range, "getClientRects", {
+                    configurable: true,
+                    value: () => [new DOMRect(10, 10, 40, 20)],
+                });
+                detail.draw(
+                    () => document.createElementNS("http://www.w3.org/2000/svg", "rect"),
+                    {},
+                );
+            });
+            await view.addAnnotation({
+                value: "annotation-external-1",
+                selectedText: "Tap this highlight",
+                color: "yellow",
+            });
+            const clickHighlight = () => {
+                doc!.querySelector("p")!.dispatchEvent(new MouseEvent("click", {
+                    bubbles: true,
+                    clientX: 20,
+                    clientY: 15,
+                }));
+            };
+            clickHighlight();
+            expect(shows).toHaveLength(1);
+
+            view.renderer.setAttribute("external-reflow-input", "");
+            clickHighlight();
+            expect(shows).toHaveLength(1);
+
+            view.renderer.removeAttribute("external-reflow-input");
+            doc.documentElement.setAttribute("data-modu-reflow-external-input", "true");
+            clickHighlight();
+            expect(shows).toHaveLength(1);
+
+            doc.documentElement.removeAttribute("data-modu-reflow-external-input");
+            clickHighlight();
+            expect(shows).toHaveLength(2);
+        } finally {
+            view.close?.();
+            view.remove();
+        }
+    });
+
+    it("does not register overlay tap listeners when external reflow input is set before load", async () => {
+        const view = document.createElement("foliate-view") as any;
+        document.body.append(view);
+        try {
+            await view.open({
+                dir: "ltr",
+                metadata: { title: "External view pre-load", language: "en" },
+                rendition: {},
+                sections: [{ id: "s0", load: async () => "about:blank" }],
+                toc: [],
+                pageList: [],
+                splitTOCHref: (href: string) => [href, null],
+                getTOCFragment: (doc: Document) => doc.documentElement,
+                resolveHref: () => ({ index: 0 }),
+            });
+            view.renderer.setAttribute("external-reflow-input", "");
+            const go = view.goTo(0);
+            let frame: HTMLIFrameElement | undefined;
+            let doc: Document | undefined;
+            for (let attempt = 0; attempt < 20; attempt++) {
+                await new Promise((resolve) => setTimeout(resolve, 0));
+                const contents = view.renderer?.getContents?.() ?? [];
+                const candidate = contents[0]?.doc as Document | undefined;
+                const candidateFrame = candidate?.defaultView?.frameElement as HTMLIFrameElement | null;
+                if (candidate && candidateFrame && candidateFrame.tagName === "IFRAME") {
+                    doc = candidate;
+                    frame = candidateFrame;
+                    break;
+                }
+            }
+            if (!frame || !doc) throw new Error("view section frame was not created");
+            doc.body.innerHTML = "<p>Tap this highlight</p>";
+            frame.dispatchEvent(new Event("load"));
+            await go;
+
+            const shows: any[] = [];
+            view.addEventListener("show-annotation", (event: Event) => {
+                shows.push((event as CustomEvent).detail);
+            });
+            view.addEventListener("draw-annotation", (event: Event) => {
+                const detail = (event as CustomEvent).detail;
+                Object.defineProperty(detail.range, "getClientRects", {
+                    configurable: true,
+                    value: () => [new DOMRect(10, 10, 40, 20)],
+                });
+                detail.draw(
+                    () => document.createElementNS("http://www.w3.org/2000/svg", "rect"),
+                    {},
+                );
+            });
+            await view.addAnnotation({
+                value: "annotation-external-2",
+                selectedText: "Tap this highlight",
+                color: "yellow",
+            });
+            const clickHighlight = () => {
+                doc!.querySelector("p")!.dispatchEvent(new MouseEvent("click", {
+                    bubbles: true,
+                    clientX: 20,
+                    clientY: 15,
+                }));
+            };
+            clickHighlight();
+            expect(shows).toHaveLength(0);
+            view.renderer.removeAttribute("external-reflow-input");
+            clickHighlight();
+            expect(shows).toHaveLength(0);
+        } finally {
+            view.close?.();
+            view.remove();
         }
     });
 });
