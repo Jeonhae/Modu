@@ -135,8 +135,9 @@ cleared so they cannot leak into a later settings zoom; a clamped request from a
 already signaled still suppresses a second `stage-transform-start` for that gesture. Pen/Eraser
 (`foliate-ink-interaction.ts`) uses section-local base pointer coordinates (mapped through the
 reflow input geometry from parent client coordinates for external input) and cancels an
-unfinished stroke/preview without committing when a second pointer or touch arrives so the
-shared pan/pinch gesture can proceed. Starting any zoom or pan (including outer
+unfinished stroke/preview without committing when a second touch arrives so the shared pan/pinch
+gesture can proceed; the external pointer router ignores additional non-touch pointers/buttons
+while one interaction is active. Starting any zoom or pan (including outer
 pinch/double-tap) emits `stage-transform-start` once per gesture; `ReaderViewport` closes the
 footnote popover and dispatches `modu-reader-stage-transform`, which closes
 selection/dictionary/note transient overlays while open TOC/search/settings/annotation-settings
@@ -168,9 +169,12 @@ EPUB, PDF or CBZ/CBR comics) route content input through a runtime-managed trans
 document, not the section iframe. The owned `paginator.js` runtime exposes the current
 `#view` content layer through `Paginator.getContentLayer()` (`mount: view.element`, `frame`,
 `doc`, `index`, `overlayer`), `Paginator.getScrollHost()` (`#container`), and the `View.frame`
-getter. `ReflowInputBridge` (`reflow-input-bridge.ts`) snapshots that layer and mounts the
-surface inside `view.element` inside the paginator's closed shadow tree, above the iframe and
-overlay and below native scrollbars and parent reader popovers. The surface is a plain
+getter. `FoliateEngine.syncReflowInputSurface()` reconciles that layer through
+`ReflowInputBridge` (`reflow-input-bridge.ts`, which owns the layer snapshot, geometry, target
+resolution, activation and scroll-host/renderer delegation) and mounts the surface and handle
+layer inside `view.element` in the paginator's closed shadow tree, above the iframe and overlay
+and below scrollbars and parent reader popovers; the engine wiring also owns the effective
+`touch-action: none`, enabled/tool state, hover/tool cursor and auto-hide behavior. The surface is a plain
 `div[data-modu-reflow-input-surface="true"]` with `aria-hidden="true"`, `tabIndex = -1`,
 `position: absolute; inset: 0`, `z-index: 1`, a transparent background, `pointer-events: auto`,
 `touch-action: none` and `user-select: none`; it has no role, label or tab stop. It is disabled
@@ -197,15 +201,19 @@ guarded against throwing or missing DOM APIs.
 **Pointer router and touch arbitration.** `ReflowPointerRouter` (`reflow-pointer-router.ts`)
 attaches `pointerdown`/`pointermove`/`pointerup`/`pointercancel`/`lostpointercapture` to the
 surface and owns pointer capture there; no pointer capture is placed in the section iframe.
-Non-touch input accepts one primary pointer with `button === 0`; touch tracks every pointer, and
-a second touch cancels the active single-pointer gesture without committing (ink preview and
+Non-touch input accepts one primary pointer with `button === 0`; additional non-touch pointers
+or non-primary buttons are ignored while an interaction is active. Touch tracks every pointer,
+and a second touch cancels the active single-pointer gesture without committing (ink preview and
 selection are cleared) then transitions to multi-touch pinch/pan, staying in multi-touch until
 all touches end. Coalesced events are read only for accepted `pointermove` events and mapped
-through the same geometry before ink sampling. Normal pointer-up capture release is marked as
-expected so a synchronous `lostpointercapture` does not cancel a pending selection commit or
-momentum; unexpected capture loss or `pointercancel` cancels the active interaction. `reset()`
-cancels/clears tracked pointers on external cancellation without emitting lost-capture
-callbacks, and `detach()` removes all surface listeners.
+through the same geometry before ink sampling. Normal pointer-up removes the pointer from the
+tracked map before releasing capture, so a synchronous or late `lostpointercapture` is ignored
+and does not cancel a pending selection commit or momentum; `expectedCaptureLoss` suppresses
+the lost-capture event only where capture is intentionally released while the pointer stays
+tracked (touch arbitration). Unexpected capture loss for a tracked pointer or `pointercancel`
+cancels the active interaction. `reset()` cancels/clears tracked pointers on external
+cancellation without emitting lost-capture callbacks, and `detach()` removes all surface
+listeners.
 
 **Effective `touch-action: none` and input layering.** The surface sets `touch-action: none` in
 every reflow flow and tool state (Paged, Scroll, zoomed, hover, selection, Pen, Eraser,
@@ -215,16 +223,19 @@ the router. `ReaderViewport`'s touch start/move/end/cancel handlers return early
 `engine.isReflowInputSurfaceActive()` is true; selection's iframe `touch-action: manipulation`
 and pointer/touch gesture handlers are skipped or marked inert in external reflow mode, while
 keyboard selection and non-gesture `selectionchange` remain. `contextmenu` and `dblclick` are
-prevented on the surface. Wheel events on the surface cancel momentum (unless `ctrlKey`/
-`metaKey`, which are left for browser zoom), convert delta modes to pixels, and call the
-renderer's `scrollStageBy(dx, dy, false)` in Scroll flow or when Paged is zoomed, falling back
-to `renderer.scrollBy` in Scroll; handled wheel events prevent default and stop propagation.
+prevented on the surface. Wheel events on the surface always cancel momentum first; when
+`ctrlKey`/`metaKey` is set the event is then left for browser zoom without renderer handling,
+otherwise delta modes are converted to pixels and the handler calls the renderer's
+`scrollStageBy(dx, dy, false)` in Scroll flow or when Paged is zoomed, falling back to
+`renderer.scrollBy` in Scroll; handled wheel events prevent default and stop propagation.
 The surface sits at `z-index: 1` inside the view content layer and the selection handle layer
-at `z-index: 2`; the content scroller's native 5px scrollbar and the paged pan scrollbars
-(`z-index: 4` in `#container`) remain native and above the surface, and parent React
-popovers/panels/anchor layers render above the whole closed shadow tree. Scrollbar drag is
-never reimplemented in the surface; dragging a scrollbar produces an external scroll that
-cancels pointer momentum.
+at `z-index: 2`. The Scroll flow content scrollbar (`#container`, native 5px scrollbar) and the
+zoom-mode Paged pan scrollbars (`#pan-scrollbar-x`/`#pan-scrollbar-y`, custom runtime bars with
+`z-index: 4` in `#container` bound by `paginator.js` `#bindPanScrollbar`) sit above the
+surface; parent React popovers/panels/anchor layers render above the whole closed shadow tree.
+Scrollbar drag is never reimplemented in the surface; dragging the Scroll content scrollbar
+produces an external scroll that cancels pointer momentum, while paged pan-scrollbar thumbs
+drive the runtime's pan state directly.
 
 **Pointer-driven Scroll, Paged, pinch and double-tap.** Touch drags in Scroll flow become a
 pointer scroll after 8 px of movement: `ReflowScrollController` (`reflow-scroll-controller.ts`)
@@ -236,10 +247,11 @@ writes `scrollLeft`/`scrollTop` on the renderer's scroll host, queues at most on
 50 ms), stops below `0.5` or when the host clamps the applied delta to zero, and abandons its
 frame if `requestAnimationFrame` is unavailable or throws. A self-scroll guard records the
 programmatic `{top, left}` write and ignores the matching scroll event; any unmatched host
-scroll is an external scroll and cancels the active pan/momentum. Cancellation reasons cover
-`new-input`, `wheel`, `keyboard` (window or focused iframe navigation keys), `scrollbar`/
-`external-scroll` (native scrollbar or external scroll change), `navigation`, `layout`,
-`panel`, `deactivation`, `unmount` and `external-scroll`. `useReflowPanelCancellation`
+scroll is an external scroll and cancels the active pan/momentum. Runtime cancellation reasons
+include `new-input`, `wheel`, `keyboard` (window or focused iframe navigation keys),
+`external-scroll` (unmatched host scroll, including native Scroll scrollbar drags),
+`navigation`, `layout`, `panel`, `deactivation` and `unmount` (`ReflowScrollCancellationReason`
+also declares `scrollbar` for callers). `useReflowPanelCancellation`
 (`src/features/reader/hooks/useReflowPanelCancellation.ts`) calls
 `engine.cancelReflowInteractions("panel")` when a reader panel, annotation panel, color
 picker, note editor or selection bubble transitions from closed to open (re-renders while
@@ -270,8 +282,10 @@ search and clamping to the nearest text boundary; `setSelectionFromCaret` uses
 `expandSelectionAtCaret` expands double-click to a word (Intl.Segmenter word boundaries when
 available, Unicode letter/number fallback) and triple-click to the nearest block paragraph
 across text nodes; multi-click counting uses 400 ms/10 px thresholds. Touch selection starts
-after a 200 ms long-press timer when movement stays within 10 px; movement over 8 px in Scroll
-flow starts scrolling and cancels selection, and in zoomed Paged starts stage pan. Pointer cancel
+after a 200 ms long-press timer when movement stays within 10 px and immediately selects the word
+at the clamped caret; releasing without dragging commits that word, dragging afterwards moves the
+selection caret, while movement over 8 px before the timer starts Scroll scrolling or zoomed Paged
+stage pan and cancels the pending long-press selection. Pointer cancel
 or unexpected lost capture cancels the external gesture without committing and collapses/suppresses
 the stale selection until the next gesture. The runtime handle layer
 (`reflow-selection-handles.ts`) renders 16x16 square `var(--color-accent)` buttons (start/end,
@@ -288,7 +302,8 @@ lost capture; hiding/unmounting clears the active drag.
 window (`reflowFocusHandoffInProgress`), so focus moving from parent toolbar/panel controls
 into content does not cancel the gesture; a parent window `blur` is ignored while that handoff
 runs or while the section document reports `hasFocus()`, while true window blur/deactivation,
-`pagehide`, hidden visibility or a second pointer cancels interactions. A short tap on a
+`pagehide`, hidden visibility or a second touch cancels interactions (an additional non-touch
+pointer or non-primary button is ignored while one interaction is active). A short tap on a
 non-interactive, non-highlight target calls `onViewportTap` unless a multi-click selection
 occurred or an annotation activated within the last 420 ms. Hover hit-testing is
 animation-frame coalesced, ignores touch hover and active input, and sets the surface cursor
@@ -406,7 +421,7 @@ Page ink renders only on its matching comic page in both comic flows. In paged f
 
 ### Drawing, erasing and cancellation
 
-For reflowable documents while Pen or Eraser is active, input arrives through the runtime-managed reflow input surface and `FoliateEngine` calls `FoliateInkInteractionController.handleReflowPointer` with section-local base coordinates and mapped coalesced points. External reflow input mode detaches any in-iframe ink sessions and restores any drawing styles; it attaches no pointer listeners, pointer capture or drawing styles inside the section iframe, and pointer capture stays on the surface. The controller keeps the preview, eraser hit-testing, v2 anchor creation, history and persistence paths unchanged; a second touch cancels the unfinished stroke/preview without committing or erasing and hands off to the surface's multi-touch pinch/pan, and window blur or true deactivation still cancels. Comic drawing is unchanged: while Pen or Eraser is active on a CBZ/CBR comic, `FoliateEngine.setInkDrawing` attaches capture listeners to the comic strip's shadow root (scroll mode) or the active section iframe (paged fixed-layout), and re-applies them as new pages load. On the comic surface/page/image/scroller elements (pruning detached page/image entries so bitmaps are not retained), the engine sets `touch-action: none` and the logical `user-select` property (`user-select` when supported, otherwise `-webkit-user-select`) to `none` with `!important` while Pen/Eraser is active, snapshots the original inline effective value/priority per element, and restores it on exit to a non-drawing tool, unload, or page teardown. When the original inline value was absent, both user-select alias declarations are removed so Chromium/WebView2 cannot leave `user-select: none` behind. Repeated apply and `Pen <-> Eraser` switches preserve the original snapshot, and newly loaded comic content is suppressed while active and cleaned on exit. Exiting drawing mode also removes all comic drawing-mode selection/drag/pointer/touch listeners. Drawing mode suppresses `contextmenu`, selection, click/drag and touch swipe/tap handlers (the reflow surface owns context-menu/double-click suppression and blocks legacy content activation while the tool is active). Comic gesture start requires the pointer to land inside the target page image rect. Only the primary pointer and primary button (`button === 0`) draw; one pointer is active at a time, pointer capture is used, and a second pointer or touch cancels the unfinished stroke/preview without committing or erasing and hands the gesture to the shared stage controller for two-finger pan/pinch (touch sequences stay suppressed until all fingers lift). Reflow Pen drags use section-local base coordinates mapped from the surface (so drawing the same passage at 100% and 150% yields equivalent v2 anchors); comic strokes use image-local coordinates. Both show a temporary preview path in overlay coordinates, then on pointer lift simplify the stroke (`ink-stroke.ts`: min path 2 px, 0.75 px tolerance, max 1024 points). Reflow strokes quantize v2 anchors and build a legacy-visible note envelope (`type: "note"` + placeholder text + `location`) plus the reflow `ink` payload through `buildReflowInkAnnotationV2`; comic strokes simplify in image-local CSS pixels, clamp to the page image rect, normalize with `comicPointToPage` to canonical `[0, 1]` page points, and build the comic page envelope with `pageNumber` and `location = ink:comic:{pageNumber}`. Both update the engine/store once and push one history operation. Eraser drags hit-test resolved reflow polylines or page-local comic display polylines with stroke-width/tolerance (`eraserHitsStroke`), removing whole ink strokes only (text highlights/notes keep their own popup/panel confirmation; comics erase only strokes on the gesture's page). Reflow eraser hit testing stays in base coordinates and uses `resolveEraserTolerance(DEFAULT_ERASER_TOLERANCE, viewScale)` (base tolerance / view scale) so screen hit tolerance stays constant across Zoom while the scaled stroke half-width is accounted separately; comic eraser tolerance divides by the page display scale. Wheel/trackpad pan, two-finger pan/pinch and settings Zoom remain available while Pen/Eraser is active; double-tap zoom is suppressed and single-pointer input still draws/erases at the visually scaled location. Eraser gestures never create ink and continue while captured across the surface. For reflow, pointer cancel/unexpected lost capture, true window blur/deactivation, hidden visibility, page/chapter navigation, section load, resize/orientation, zoom, layout/flow changes, pagination changes, tool/mode exit and unmount discard an unfinished Pen stroke without committing partial ink; comic pointer leave/out and the same navigation/layout/mode-switch cancellations keep their existing behavior. No auto-scroll or cross-page/cross-section stroke continuation occurs. Navigation controls (reflow bottom `ReaderNavbar`, keyboard, the annotation panel's Page group Prev/Next controls on PDFs and comics) remain usable without leaving drawing mode.
+For reflowable documents while Pen or Eraser is active, input arrives through the runtime-managed reflow input surface and `FoliateEngine` calls `FoliateInkInteractionController.handleReflowPointer` with section-local base coordinates and mapped coalesced points. External reflow input mode detaches any in-iframe ink sessions and restores any drawing styles; it attaches no pointer listeners, pointer capture or drawing styles inside the section iframe, and pointer capture stays on the surface. The controller keeps the preview, eraser hit-testing, v2 anchor creation, history and persistence paths unchanged; a second touch cancels the unfinished stroke/preview without committing or erasing and hands off to the surface's multi-touch pinch/pan, and window blur or true deactivation still cancels. Comic drawing is unchanged: while Pen or Eraser is active on a CBZ/CBR comic, `FoliateEngine.setInkDrawing` attaches capture listeners to the comic strip's shadow root (scroll mode) or the active section iframe (paged fixed-layout), and re-applies them as new pages load. On the comic surface/page/image/scroller elements (pruning detached page/image entries so bitmaps are not retained), the engine sets `touch-action: none` and the logical `user-select` property (`user-select` when supported, otherwise `-webkit-user-select`) to `none` with `!important` while Pen/Eraser is active, snapshots the original inline effective value/priority per element, and restores it on exit to a non-drawing tool, unload, or page teardown. When the original inline value was absent, both user-select alias declarations are removed so Chromium/WebView2 cannot leave `user-select: none` behind. Repeated apply and `Pen <-> Eraser` switches preserve the original snapshot, and newly loaded comic content is suppressed while active and cleaned on exit. Exiting drawing mode also removes all comic drawing-mode selection/drag/pointer/touch listeners. Drawing mode suppresses `contextmenu`, selection, click/drag and touch swipe/tap handlers (the reflow surface owns context-menu/double-click suppression and blocks legacy content activation while the tool is active). Comic gesture start requires the pointer to land inside the target page image rect. Only the primary pointer and primary button (`button === 0`) draw; one pointer is active at a time and pointer capture is used. For external reflow ink the surface router ignores additional non-touch pointers/buttons while active and a second touch cancels the unfinished stroke/preview without committing or erasing and hands off to multi-touch pinch/pan; comic in-iframe input keeps its existing second-pointer/touch cancellation and two-finger pan/pinch handoff (touch sequences stay suppressed until all fingers lift). Reflow Pen drags use section-local base coordinates mapped from the surface (so drawing the same passage at 100% and 150% yields equivalent v2 anchors); comic strokes use image-local coordinates. Both show a temporary preview path in overlay coordinates, then on pointer lift simplify the stroke (`ink-stroke.ts`: min path 2 px, 0.75 px tolerance, max 1024 points). Reflow strokes quantize v2 anchors and build a legacy-visible note envelope (`type: "note"` + placeholder text + `location`) plus the reflow `ink` payload through `buildReflowInkAnnotationV2`; comic strokes simplify in image-local CSS pixels, clamp to the page image rect, normalize with `comicPointToPage` to canonical `[0, 1]` page points, and build the comic page envelope with `pageNumber` and `location = ink:comic:{pageNumber}`. Both update the engine/store once and push one history operation. Eraser drags hit-test resolved reflow polylines or page-local comic display polylines with stroke-width/tolerance (`eraserHitsStroke`), removing whole ink strokes only (text highlights/notes keep their own popup/panel confirmation; comics erase only strokes on the gesture's page). Reflow eraser hit testing stays in base coordinates and uses `resolveEraserTolerance(DEFAULT_ERASER_TOLERANCE, viewScale)` (base tolerance / view scale) so screen hit tolerance stays constant across Zoom while the scaled stroke half-width is accounted separately; comic eraser tolerance divides by the page display scale. Wheel/trackpad pan, two-finger pan/pinch and settings Zoom remain available while Pen/Eraser is active; double-tap zoom is suppressed and single-pointer input still draws/erases at the visually scaled location. Eraser gestures never create ink and continue while captured across the surface. For reflow, pointer cancel/unexpected lost capture, true window blur/deactivation, hidden visibility, page/chapter navigation, section load, resize/orientation, zoom, layout/flow changes, pagination changes, tool/mode exit and unmount discard an unfinished Pen stroke without committing partial ink; comic pointer leave/out and the same navigation/layout/mode-switch cancellations keep their existing behavior. No auto-scroll or cross-page/cross-section stroke continuation occurs. Navigation controls (reflow bottom `ReaderNavbar`, keyboard, the annotation panel's Page group Prev/Next controls on PDFs and comics) remain usable without leaving drawing mode.
 
 `Reader.tsx` wires engine ink callbacks to extracted `applyReaderReflowInkAdd`/`applyReaderReflowInkRemove` helpers plus `recordInkHistory` so drawing, erasing, panel Ink-tab deletion and Undo/Redo each record exactly one session operation; the store roundtrip of an unchanged annotation is a no-op in the engine so freshly drawn strokes keep their seeded layout points until a real layout change. `useActiveDocumentAnnotations` subscribes to the active document slice keyed by `activeDocId` (a book id or `rss:{articleId}`), and `useInkEngineSync` pushes incremental add/update/remove diffs to the engine; `foliate-engine.ts` also handles direct engine navigation via `goToInkAnnotation` using the first anchor CFI/section or page identity without placeholder-text search. Shortcut handling is forwarded from a focused section iframe document (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`, `Ctrl+Y`, `Escape`, ignoring input/textarea/select/contenteditable targets) to the Reader ink controller, so the session history works while the iframe has focus; Escape closes the annotation panel or another open annotation overlay (color picker, note editor, or selection bubble) first, then exits the active annotation tool, matching the reader-level dismissal order.
 

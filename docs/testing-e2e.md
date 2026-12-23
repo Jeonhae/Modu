@@ -721,9 +721,11 @@ and run one session without restarting the app:
    skipped over links/highlights and while Pen/Eraser is active. Confirm self-scroll
    does not cancel momentum while external scroll does.
 5. **Scrollbar dragging:** in Scroll flow drag the native content scrollbar thumb; in
-   zoomed Paged drag the x/y pan-scrollbar thumbs. Confirm scrollbars remain layered above
-   the content surface and operable, dragging is native (not reimplemented), and drag
-   cancels pointer momentum.
+   zoomed Paged drag the custom runtime pan-scrollbar thumbs (`#pan-scrollbar-x`/`y`
+   bound by `paginator.js` `#bindPanScrollbar`). Confirm scrollbars remain layered above
+   the content surface and operable without surface interception; dragging the Scroll
+   content scrollbar produces an external scroll that cancels pointer momentum, while
+   paged pan-scrollbar thumbs drive the runtime pan state directly.
 6. **Cursor hover and auto-hide:** hover links, highlights, text and blank space and
    confirm pointer/text/crosshair/default cursors and tool cursors. Verify the current
    limitation: `ReaderSettings` has no cursor-autohide field, so auto-hide is off by
@@ -768,8 +770,9 @@ ABI, Android/WebView version, device details as in the Android checklist above):
    around the tap point and is skipped on interactive/highlight targets, with Pen/Eraser
    suppressing it; two-finger pinch works while Pen/Eraser is active and a second finger
    cancels an unfinished stroke without committing.
-3. **Touch selection and handles:** 200 ms long-press selects a word at the clamped
-   caret; dragging moves the focused caret and commits once after touch settle; tap/
+3. **Touch selection and handles:** 200 ms long-press selects the word at the clamped
+   caret immediately (no drag needed); releasing commits once after touch settle, and
+   dragging afterwards moves the focused selection caret and still commits once; tap/
    drag on the start/end runtime handles updates selection, commits once on release, and
    `pointercancel`/lost capture cancels without committing or leaving stale handles;
    handles reposition on zoom/scroll/page/section changes and sit above the surface
@@ -783,3 +786,26 @@ ABI, Android/WebView version, device details as in the Android checklist above):
    dragging, focus handoff/deactivation, section replacement and reader unmount keep
    their documented behavior; no persisted annotation/ink format, sync protocol, backup
    or schema changes are expected.
+
+## Reflow pen input isolation automated verification record
+
+Recorded on 2026-12-23 (Windows host, Git for Windows bash). The Task 8 automated
+checks below ran on the behavioral code at `830832e7` (before the docs commit
+`319239c0` and the later touch long-press code fix at `799d45f3`):
+
+| Check | Command | Result |
+|---|---|---|
+| Typecheck | `pnpm typecheck` | Passed |
+| Design rules | `pnpm check:design` | `[check-design] ok` |
+| Vitest | `pnpm test` | Passed: 290 test files, 3003 tests |
+| Build | `pnpm build` | Passed; startup JS 641 kB (budget 700 kB) |
+| Foliate runtime | `D:\Program Files\Git\bin\bash.exe scripts/sync-foliate-js.sh --check` | Passed: `foliate-js runtime matches submodule + patches` |
+| E2E selection | `pnpm e2e --list` | Passed; listed specs including `reader-text-selection` and `reflow-ink-scaling` |
+| E2E helper tests | `node --test e2e/lib/webdriver.test.mjs e2e/lib/specs.test.mjs` | Passed: 8/8 |
+| Native E2E suite | `pnpm e2e reader-text-selection` | **NOT RUN**: Windows host has no Unix `sh` required by `e2e/run.mjs`; failed before launching the app. Native E2E remains Linux WebKitGTK-only. |
+| Manual WebView2 + Wacom / browser / Android checklists above | manual hardware | **NOT RUN**; no results claimed. |
+
+Current head `799d45f3` adds the touch long-press immediate word-selection fix and was
+verified with a targeted 125-test run; the full Vitest suite above was not rerun after
+that code change. Run the complete gates and the manual/Android checklists on the exact
+final commit before release/tagging.
