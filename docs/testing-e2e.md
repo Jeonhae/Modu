@@ -705,21 +705,35 @@ and run one session without restarting the app:
    the active highlight color and no duplicate popup/selection commit. Switch to
    ordinary selection and select text after drawing; confirm Copy and Define work, the
    selection bubble caps at 2000 characters, and double-click/triple-click select a
-   word/paragraph.
+   word/paragraph (whitespace/punctuation carets choose an adjacent word). Click/tap an
+   existing highlight to open its popover; then confirm a mouse/pen drag beyond 10 px or
+   a 200 ms touch long-press starting inside the highlight selects text instead and does
+   not open the popover.
 3. **Tool switching:** cycle Pen -> Eraser -> Highlighter -> ordinary selection (and back)
    repeatedly without restart; confirm the cursor reflects the active tool, drawing and
    selection paths do not interfere, and iframe text selection remains usable after
    leaving Pen (both standalone and after opening/closing `Annotation settings`).
 4. **Paged/Scroll pointer-driven touch/stylus scrolling:** in Scroll flow, touch/pen drag
-   scrolls naturally, releases with momentum, stops at section boundaries/handoffs, and
-   cancels momentum on new pointerdown, wheel/trackpad, keyboard navigation, page/section
-   change, flow/zoom/layout change, panel/popover/dictionary/note/annotation-panel/
-   selection-bubble opening, true window deactivation/hidden visibility, and unmount.
-   In Paged mode at 100%, horizontal swipe turns pages; at >100% zoom, drag pans the
-   stage without Scroll momentum; pinch zooms around the focal point (including after a
-   page transform); double-tap toggles 100% <-> previous zoom around the tap point and is
-   skipped over links/highlights and while Pen/Eraser is active. Confirm self-scroll
-   does not cancel momentum while external scroll does.
+   scrolls naturally, releases with momentum, hands off once to the next/previous section
+   at the reading-axis boundary (including from momentum), ignores cross-axis clamp jitter
+   and does not hand off at the first/last overscroll (reversing there stays in content).
+   Confirm momentum cancels on new pointerdown, wheel/trackpad, keyboard navigation,
+   page/section change, flow/zoom/layout change, panel/popover/dictionary/note/
+   annotation-panel/selection-bubble opening, true window deactivation/hidden visibility,
+   and unmount. In Paged mode at 100%, touch swipes follow the runtime swipe policy:
+   20% page displacement or recent logical velocity >0.15 px/ms turns/snaps pages, slower
+   sub-threshold drags snap back, RTL flips horizontal direction, and vertical writing
+   uses the vertical axis; slow-hold-then-flick and fast reversals follow recent velocity.
+   At >100% zoom, drag pans the stage without Scroll momentum; pinch zooms around the
+   focal point (including after a page transform; a third touch keeps the pinch baseline);
+   double-tap toggles 100% <-> previous zoom around the tap point and is skipped over
+   links/highlights and while Pen/Eraser is active. Confirm `stage-transform-start`
+   fires once per pinch/zoomed pan/double-tap/wheel burst/selection auto-pan sequence and
+   self-scroll does not cancel momentum while external scroll does. In zoomed Paged,
+   dragging a selection to the viewport edge auto-pans the stage; at the pan boundary (or
+   with no pan room) mouse/pen may auto-turn after the 600 ms debounce only when the
+   selection extends past the visible range, while touch never auto-turns and external
+   Scroll selections do not auto-pan or auto-turn.
 5. **Scrollbar dragging:** in Scroll flow drag the native content scrollbar thumb; in
    zoomed Paged drag the custom runtime pan-scrollbar thumbs (`#pan-scrollbar-x`/`y`
    bound by `paginator.js` `#bindPanScrollbar`). Confirm scrollbars remain layered above
@@ -748,11 +762,17 @@ and run one session without restarting the app:
    surface/handle elements are removed.
 9. **No iframe listener/capture regression:** inspect the active section iframe/window
    listeners/pointer capture (DevTools or equivalent) while Pen/Eraser/Highlighter/
-   ordinary selection is active; confirm reflow ink attaches no iframe pointer listeners,
-   capture or drawing styles and selection pointer/touch handlers are gated while
-   keyboard/non-gesture selectionchange still work. Confirm `touch-action: none` is
-   effective on the parent surface across Paged/Scroll/zoom/tool states and no duplicate
-   page turn or stray gesture occurs.
+   ordinary selection is active; confirm the renderer carries `external-reflow-input`
+   (and the section root `data-modu-reflow-external-input`), reflow ink attaches no iframe
+   pointer listeners, capture or drawing styles, the patched paginator has detached its
+   host touch and iframe gesture/wheel/selection listeners, and `view.js` overlay
+   highlight activation is gated while keyboard/non-gesture selectionchange still work.
+   Confirm external selection sets/clears `data-modu-external-selection-active` in the
+   section root alongside expando flags, and `touch-action: none` is effective on the
+   parent surface across Paged/Scroll/zoom/tool states with no duplicate page turn or
+   stray gesture. Confirm runtime selection handles appear only for touch-origin
+   selections/handle drags (mouse/pen selections are handle-free), clamp inward at the
+   viewport edge with the 16 px inset, and disappear on non-editable keyboard input.
 
 ### Browser and Android WebView touch/stylus regression
 
@@ -764,49 +784,54 @@ ABI, Android/WebView version, device details as in the Android checklist above):
    new pointerdown, navigation/layout/flow/zoom, panel/popover opening, visibility/blur
    deactivation and unmount; self-scroll is ignored and no duplicate touch handling runs
    from `ReaderViewport` or iframe listeners.
-2. **Touch page turns and zoom:** 100% Paged horizontal swipe turns pages with the
-   existing threshold; zoomed Paged drag pans the stage in the natural direction; pinch
+2. **Touch page turns and zoom:** 100% Paged touch swipes use the runtime policy (20%
+   displacement or recent flick velocity >0.15 px/ms; RTL and vertical-writing axis/sign
+   handling; sub-threshold drags snap back; slow-hold-then-flick and fast reversals use
+   recent velocity); zoomed Paged drag pans the stage in the natural direction; pinch
    focal zoom and commit-on-end stay anchored; double-tap toggles 100% <-> previous zoom
    around the tap point and is skipped on interactive/highlight targets, with Pen/Eraser
    suppressing it; two-finger pinch works while Pen/Eraser is active and a second finger
    cancels an unfinished stroke without committing.
 3. **Touch selection and handles:** 200 ms long-press selects the word at the clamped
    caret immediately (no drag needed); releasing commits once after touch settle, and
-   dragging afterwards moves the focused selection caret and still commits once; tap/
-   drag on the start/end runtime handles updates selection, commits once on release, and
-   `pointercancel`/lost capture cancels without committing or leaving stale handles;
-   handles reposition on zoom/scroll/page/section changes and sit above the surface
-   below parent popovers.
+   dragging afterwards moves the focused selection caret and still commits once.
+   Long-press inside an existing highlight selects a word instead of opening the popover,
+   while a clean tap opens the popover. Tap/drag on the start/end runtime handles updates
+   selection, commits once on release, and `pointercancel`/lost capture cancels without
+   committing or leaving stale handles; handles are touch-only, clamp inward at the
+   viewport edge, reposition on zoom/scroll/page/section changes, sit above the surface
+   below parent popovers, and disappear on non-editable keyboard input. Selection-edge
+   auto-pan works in zoomed Paged, touch selections never auto-turn, and external Scroll
+   selections do not auto-pan or auto-turn.
 4. **Stylus and tool behavior:** test an Android stylus if available (and synthetic pen
    in Chromium): Pen/Eraser draw/erase at the visually indicated location across zoom/
    DPR, Highlighter and ordinary selection work after drawing, tool switching does not
-   require restart, and no iframe listener/capture/style regression appears.
+   require restart, and no iframe listener/capture/style regression appears (renderer/
+   section root external flags detach paginator iframe listeners and gate overlay
+   highlight activation).
 5. **Regression essentials:** mouse/touch/keyboard selection, Copy/Define bubble,
-   existing-highlight activation, links/footnotes, viewport-tap chrome toggle, scrollbar
-   dragging, focus handoff/deactivation, section replacement and reader unmount keep
-   their documented behavior; no persisted annotation/ink format, sync protocol, backup
-   or schema changes are expected.
+   existing-highlight activation (click/tap; drag/long-press starts selection), links/
+   footnotes, viewport-tap chrome toggle, scrollbar dragging, focus handoff/deactivation,
+   section replacement and reader unmount keep their documented behavior; no persisted
+   annotation/ink format, sync protocol, backup or schema changes are expected.
 
 ## Reflow pen input isolation automated verification record
 
-Recorded on 2026-12-23 (Windows host, Git for Windows bash). The Task 8 automated
-checks below ran on the behavioral code at `830832e7` (before the docs commit
-`319239c0` and the later touch long-press code fix at `799d45f3`):
+Recorded on 2026-12-23 (Windows host, Git for Windows bash) against the final
+behavioral/code head `b2220bb1`. This record and the final documentation edits sit on
+top of that code head; the worktree head also includes documentation-only commits.
 
 | Check | Command | Result |
 |---|---|---|
 | Typecheck | `pnpm typecheck` | Passed |
 | Design rules | `pnpm check:design` | `[check-design] ok` |
-| Vitest | `pnpm test` | Passed: 290 test files, 3003 tests |
-| Build | `pnpm build` | Passed; startup JS 641 kB (budget 700 kB) |
+| Vitest | `pnpm test` | Passed: 290 test files, 3030 tests |
+| Build | `pnpm build` | Passed; startup JS 641 kB (budget 700 kB); reader chunk 547.72 kB (138.52 kB gzip) |
 | Foliate runtime | `D:\Program Files\Git\bin\bash.exe scripts/sync-foliate-js.sh --check` | Passed: `foliate-js runtime matches submodule + patches` |
-| E2E selection | `pnpm e2e --list` | Passed; listed specs including `reader-text-selection` and `reflow-ink-scaling` |
+| E2E selection | `pnpm e2e --list` | Passed; listed 23 specs including `reader-text-selection` and `reflow-ink-scaling` |
 | E2E helper tests | `node --test e2e/lib/webdriver.test.mjs e2e/lib/specs.test.mjs` | Passed: 8/8 |
-| Native E2E suite | `pnpm e2e reader-text-selection` | **NOT RUN**: Windows host has no Unix `sh` required by `e2e/run.mjs`; failed before launching the app. Native E2E remains Linux WebKitGTK-only. |
-| Manual WebView2 + Wacom / browser / Android checklists above | manual hardware | **NOT RUN**; no results claimed. |
+| Native E2E suite | `pnpm e2e ...` | **NOT RUN**: this Windows host has no Unix `sh` required by `e2e/run.mjs` (it fails before launching the app). Native E2E remains Linux WebKitGTK-only. |
+| Manual WebView2 + Wacom / browser / Android checklists above | manual hardware | **NOT RUN**; no hardware or E2E results are claimed. |
 
-The current behavioral/code head is `799d45f3` (the worktree head also includes
-documentation commits). It adds the touch long-press immediate word-selection fix and
-was verified with a targeted 125-test run; the full Vitest suite above was not rerun
-after that code change. Run the complete gates and the manual/Android checklists on the
-exact final commit before release/tagging.
+Run the complete gates and the manual/Android checklists on the exact final release
+commit before release/tagging.

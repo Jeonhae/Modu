@@ -116,9 +116,14 @@ For reflowable content the runtime-managed parent-document input surface is the 
 pointer/touch input arbiter (see [Reflow input surface and input ownership](#reflow-input-surface-and-input-ownership)).
 `ReaderViewport` gates its reflow touch listeners while that surface is active, and the section
 iframe ink and selection controllers gate or detach their pointer/touch handling in external mode;
-keyboard selection, non-gesture `selectionchange`, and non-reflow paths remain. For paths not
-owned by the surface, a shared gesture controller in the paginator handles iframe-local
-`touchstart`/`touchmove`/`touchend`/`touchcancel` and wheel input. It routes pan, pinch (focal
+keyboard selection, non-gesture `selectionchange`, and non-reflow paths remain. In external
+reflow mode (`external-reflow-input` on the renderer or `data-modu-reflow-external-input` on
+the section root) the patched paginator detaches its host touch listeners and iframe
+gesture/wheel/selection listeners, cancels active gestures and ends external selection pointer
+state; `view.js` also gates overlay highlight pointer/click activation. The listeners are
+restored when the flag is cleared. For paths not owned by the surface, a shared gesture
+controller in the paginator handles iframe-local `touchstart`/`touchmove`/`touchend`/
+`touchcancel` and wheel input. It routes pan, pinch (focal
 midpoint, scale from starting distance, coalesced in `requestAnimationFrame` and committed on the
 final touch), double-tap (100% <-> 130% anchored at the tapped point, suppressed while Pen or
 Eraser is active), 100% swipe page turns, boundary page turns when zoomed, and selection-edge
@@ -137,13 +142,17 @@ already signaled still suppresses a second `stage-transform-start` for that gest
 reflow input geometry from parent client coordinates for external input) and cancels an
 unfinished stroke/preview without committing when a second touch arrives so the shared pan/pinch
 gesture can proceed; the external pointer router ignores additional non-touch pointers/buttons
-while one interaction is active. Starting any zoom or pan (including outer
-pinch/double-tap) emits `stage-transform-start` once per gesture; `ReaderViewport` closes the
-footnote popover and dispatches `modu-reader-stage-transform`, which closes
+while one interaction is active. Reflow surface gestures emit `stage-transform-start`
+(bubbling to the engine container) with `detail: { reflowZoom: true }` once per pinch, once per zoomed Paged pan
+gesture, once per touch double-tap, once per 200 ms wheel burst (the burst flag resets after
+200 ms or interaction cancellation), and once per external selection edge auto-pan sequence;
+outer non-reflow transforms keep their existing single event per gesture without the detail.
+`ReaderViewport` treats `reflowZoom` events as not cancelling reflow interactions, closes the
+footnote popover and re-dispatches `modu-reader-stage-transform` with the detail, which closes
 selection/dictionary/note transient overlays while open TOC/search/settings/annotation-settings
-panels stay open. Destroying the paginator disconnects its resize observer, cancels debounced
-scroll work, and removes container/scrollbar/document listeners and the book CSS transform
-listener.
+panels stay open (non-reflow transforms still cancel panel interactions). Destroying the
+paginator disconnects its resize observer, cancels debounced scroll work, and removes
+container/scrollbar/document listeners and the book CSS transform listener.
 
 Navigation targets (TOC, bookmarks, annotations, search results, progress restore, internal links
 and footnote returns) resolve in base content geometry and convert through the active scale once
@@ -181,7 +190,12 @@ and below scrollbars and parent reader popovers; the engine wiring also owns the
 while the reader is loading or in error, and is unmounted for fixed-layout/comic formats and when
 no layer exists. `ReaderViewport` maps the active annotation tool to
 `engine.setReflowActiveTool("none" | "pen" | "eraser" | "highlighter")` and toggles
-`engine.setReflowInputEnabled(!loading && !error)`.
+`engine.setReflowInputEnabled(!loading && !error)`. `FoliateEngine` syncs the renderer's
+`external-reflow-input` attribute on init and every surface sync (removing it when reflow input
+is unsupported) so the patched runtime drops iframe-side listeners; the selection controller
+mirrors the flag on the section root as `data-modu-reflow-external-input` alongside its expando
+flag for cross-realm iframe documents and clears any stale inline `touch-action: manipulation`
+when external mode enables.
 
 **Geometry, targets and activation.** `ReflowInputBridge` recomputes geometry on every `sync()`
 from the frame's visual `getBoundingClientRect()`, the frame's unscaled `clientWidth`/
@@ -222,12 +236,20 @@ surface, so browser native scroll/zoom and legacy iframe/host touch handling do 
 the router. `ReaderViewport`'s touch start/move/end/cancel handlers return early while
 `engine.isReflowInputSurfaceActive()` is true; selection's iframe `touch-action: manipulation`
 and pointer/touch gesture handlers are skipped or marked inert in external reflow mode, while
-keyboard selection and non-gesture `selectionchange` remain. `contextmenu` and `dblclick` are
-prevented on the surface. Wheel events on the surface always cancel momentum first; when
-`ctrlKey`/`metaKey` is set the event is then left for browser zoom without renderer handling,
-otherwise delta modes are converted to pixels and the handler calls the renderer's
-`scrollStageBy(dx, dy, false)` in Scroll flow or when Paged is zoomed, falling back to
-`renderer.scrollBy` in Scroll; handled wheel events prevent default and stop propagation.
+keyboard selection and non-gesture `selectionchange` remain. Cross-realm iframe documents are
+handled with both expando flags and root DOM attributes (`data-modu-reflow-external-input` for
+external input gating and `data-modu-external-selection-active` for external selection
+suppression), checked by the attached handlers and the injected fallback script; enabling
+external mode also removes stale inline `touch-action: manipulation` from the section html/body.
+The patched paginator observes the renderer flag/root attribute and detaches host touch and
+iframe gesture/wheel/selection listeners, and `view.js` gates overlay highlight activation via
+the same flags. `contextmenu` and `dblclick` are prevented on the surface. Wheel events on the
+surface always cancel momentum first; when `ctrlKey`/`metaKey` is set the event is then left for
+browser zoom without renderer handling, otherwise delta modes are converted to pixels and the
+handler calls the renderer's `scrollStageBy(dx, dy, false)` in Scroll flow or when Paged is
+zoomed, falling back to `renderer.scrollBy` in Scroll; handled wheel events prevent default and
+stop propagation. A wheel burst notifies `stage-transform-start` once per 200 ms window via the
+engine container.
 The surface sits at `z-index: 1` inside the view content layer and the selection handle layer
 at `z-index: 2`. The Scroll flow content scrollbar (`#container`, native 5px scrollbar) and the
 zoom-mode Paged pan scrollbars (`#pan-scrollbar-x`/`#pan-scrollbar-y`, custom runtime bars with
@@ -240,13 +262,21 @@ drive the runtime's pan state directly.
 **Pointer-driven Scroll, Paged, pinch and double-tap.** Touch drags in Scroll flow become a
 pointer scroll after 8 px of movement: `ReflowScrollController` (`reflow-scroll-controller.ts`)
 inverts the drag deltas (natural panning: dragging up moves content up/scrollTop increases),
-writes `scrollLeft`/`scrollTop` on the renderer's scroll host, queues at most one
-`reflow-scroll-progress` `CustomEvent` per animation frame on the renderer (`top`, `left`,
-`deltaY`), and starts momentum on release when the timestamp-normalized velocity exceeds
-`0.5` px/frame. Momentum integrates per frame with `0.94^(dt / 16)` decay (frame gaps capped at
-50 ms), stops below `0.5` or when the host clamps the applied delta to zero, and abandons its
-frame if `requestAnimationFrame` is unavailable or throws. A self-scroll guard records the
-programmatic `{top, left}` write and ignores the matching scroll event; any unmatched host
+writes `scrollLeft`/`scrollTop` on the renderer's scroll host, and queues at most one progress
+update per animation frame via `renderer.applyExternalScrollProgress({top, left, deltaY})`
+(falling back to a `reflow-scroll-progress` event, which the paginator also listens to); the
+paginator applies progress once per reading-offset change (>0.5 px) and updates relocate and
+progress state, while same-section scroll relocations preserve an active drag or momentum.
+Momentum starts on release when the timestamp-normalized velocity exceeds `0.5` px/frame,
+integrates per frame with `0.94^(dt / 16)` decay (frame gaps capped at 50 ms), stops below
+`0.5` or when the host clamps the applied delta to zero, and abandons its frame if
+`requestAnimationFrame` is unavailable or throws. When a drag or momentum is blocked by the
+scroll-host boundary (residual >0.5 px), the controller reports `onBoundary` and the engine
+hands off once: it reads the renderer's reading-axis `scrollProp`, ignores cross-axis clamp
+jitter, respects the selection navigation lock and `atStart`/`atEnd`, cancels the scroll
+controller with `navigation` and calls `next()`/`prev()` for section handoff; reversing back
+into content at first/last overscroll stays in the current section. A self-scroll guard records
+the programmatic `{top, left}` write and ignores the matching scroll event; any unmatched host
 scroll is an external scroll and cancels the active pan/momentum. Runtime cancellation reasons
 include `new-input`, `wheel`, `keyboard` (window or focused iframe navigation keys),
 `external-scroll` (unmatched host scroll, including native Scroll scrollbar drags),
@@ -259,17 +289,26 @@ already open do not repeat it); `ReaderViewport` also cancels on footnote popove
 on non-reflow global stage transforms. `"panel"` stops momentum and in-flight gestures but
 preserves a committed selection's handles; other cancellations hide handles.
 
-In Paged mode at 100%, a horizontal touch swipe over 50 px turns to the previous/next page
-without vertical momentum or section handoff. At Paged scale > 1, a single-pointer touch drag
-over 8 px pans the stage through `renderer.scrollStageBy` in the drag direction without
-Scroll-mode momentum; wheel and drag panning stay clamped by the runtime's pan bounds. Pinch
-uses two tracked touches: in Scroll flow it pans by midpoint deltas and sets focal zoom; in
-Paged it computes a target scale from starting distance and focal point, committing the scale
-on gesture end and reporting `onZoomGestureChange(zoomPercent, focal)`. Touch double-tap (within
-280 ms and 28 px) toggles 100% and the previous zoom (default 130%) around the container-relative
-tap point when no tool is active and the target is not interactive/highlight; it suppresses the
-duplicate viewport tap. Pen/Eraser drawing suppresses double-tap zoom; Highlighter uses the
-selection path.
+In Paged mode at 100%, non-tap touch releases are evaluated through
+`renderer.handleExternalSwipe({dx, dy, elapsed, width, velocityX, velocityY})`; the engine
+smooths recent touch velocity (alpha 0.7 over pointer timestamps) so a slow hold followed by a
+flick and a fast reversal use recent velocity rather than average displacement. The paginator
+uses the vertical delta for vertical writing (`writing-mode: vertical-*`), applies RTL sign
+logic for horizontal writing, and turns/snaps pages when displacement exceeds 20% of the page
+or logical velocity exceeds `0.15 px/ms`; below threshold it snaps back to the current page.
+Page snapping keeps the runtime's adjacent-section handoff at section edges; at Paged scale > 1
+external swipe is ignored. At Paged scale > 1, a single-pointer touch drag over 8 px pans the
+stage through `renderer.scrollStageBy` in the drag direction without Scroll-mode momentum and
+emits one `stage-transform-start` (`reflowZoom: true`) for the gesture; wheel and drag panning
+stay clamped by the runtime's pan bounds. Pinch uses two tracked touches: in Scroll flow it
+pans by midpoint deltas and sets focal zoom; in Paged it computes a target scale from starting
+distance and focal point, committing the scale on gesture end and reporting
+`onZoomGestureChange(zoomPercent, focal)`. A pinch notifies `stage-transform-start` once at
+pinch start, including when a third touch joins without resetting the pinch baseline. Touch
+double-tap (within 280 ms and 28 px) toggles 100% and the previous zoom (default 130%) around
+the container-relative tap point when no tool is active and the target is not interactive/
+highlight; it notifies `stage-transform-start` once and suppresses the duplicate viewport tap.
+Pen/Eraser drawing suppresses double-tap zoom; Highlighter uses the selection path.
 
 **Selection, handles and activation.** Highlighter and ordinary selection use the external
 selection API in `FoliateSelectionController` (`foliate-selection.ts`) and the caret/range
@@ -279,23 +318,40 @@ bounded nearest-text candidate scan (at most 8 blocks, 64 candidate text nodes, 
 per block, skipping hidden/`aria-hidden`/non-content elements) with character/prefix line
 search and clamping to the nearest text boundary; `setSelectionFromCaret` uses
 `Selection.setBaseAndExtent` (preserving backward direction) or a normalized `Range`.
-`expandSelectionAtCaret` expands double-click to a word (Intl.Segmenter word boundaries when
-available, Unicode letter/number fallback) and triple-click to the nearest block paragraph
+`expandSelectionAtCaret` expands double-click to a word (Intl.Segmenter word-like segments when
+available, Unicode letter/number fallback; carets on whitespace or punctuation choose the
+adjacent word-like segment, preferring the previous word then the next, with a whitespace-run
+fallback only when no word characters exist) and triple-click to the nearest block paragraph
 across text nodes; multi-click counting uses 400 ms/10 px thresholds. Touch selection starts
 after a 200 ms long-press timer when movement stays within 10 px and immediately selects the word
 at the clamped caret; releasing without dragging commits that word, dragging afterwards moves the
 selection caret, while movement over 8 px before the timer starts Scroll scrolling or zoomed Paged
-stage pan and cancels the pending long-press selection. Pointer cancel
-or unexpected lost capture cancels the external gesture without committing and collapses/suppresses
-the stale selection until the next gesture. The runtime handle layer
+stage pan and cancels the pending long-press selection. A pointerdown/tap on an existing
+highlight defers activation: a mouse/pen drag beyond 10 px or a touch long-press inside a
+highlight starts text selection instead and suppresses the popover, while a clean click/tap
+release activates the highlight. Pointer cancel or unexpected lost capture cancels the external
+gesture without committing and collapses/suppresses the stale selection until the next gesture.
+During an active external selection gesture the engine calls
+`renderer.updateExternalSelectionPointer(clientX, clientY, pointerType)` on down/long-press/
+move and `renderer.endExternalSelectionPointer()` on release/cancel; the paginator auto-pans the
+zoomed Paged stage near viewport edges via animation-frame `scrollStageBy` (notifying
+`stage-transform-start` once per sequence with `reflowZoom` detail), and for mouse/pen only
+(never touch) can auto-turn pages after a 600 ms debounce when the selection extends past the
+visible range or at the pan boundary. Scroll-flow external selections do not auto-pan or
+auto-turn. Same-section page/snap/scroll relocations preserve an active external selection and
+refresh handles; section replacement cancels it. The runtime handle layer
 (`reflow-selection-handles.ts`) renders 16x16 square `var(--color-accent)` buttons (start/end,
 `aria-hidden`, no tab stop, `touch-action: none`, pointer capture) above the surface and below
 parent popovers, positioned from the first range rect's bottom-left and the last rect's
-bottom-right in mount-local scaled coordinates and refreshed on `selectionchange`, scroll and
-pointer changes. Handle drag preserves the live selection, anchors the fixed opposite endpoint,
-uses `selectionchange`/pointer updates without mid-drag commit, commits once on release (with
-the same touch/drag/click settle timers), and cancels without committing on `pointercancel` or
-lost capture; hiding/unmounting clears the active drag.
+bottom-right in mount-local scaled coordinates, clamped inward to the mount bounds with the
+16 px handle inset. Handles appear only for touch-origin selections and handle drags
+(`reflowSelectionTouchSelection`; mouse/pen selections stay handle-free) and refresh on
+`selectionchange`, scroll, page relocations and pointer changes; non-editable keyboard input in
+the window or focused iframe clears the touch-origin handle state and hides them. Handle drag
+preserves the live selection, anchors the fixed opposite endpoint, uses
+`selectionchange`/pointer updates without mid-drag commit, commits once on release (with the
+same touch/drag/click settle timers), and cancels without committing on `pointercancel` or lost
+capture; hiding/unmounting clears the active drag.
 
 **Focus, cursor and auto-hide.** On a reflow pointerdown over text or an interactive target,
 `handoffReflowFocus` focuses the interactive element with `preventScroll` or the section iframe
@@ -325,8 +381,13 @@ is handled by `useReflowPanelCancellation`; `destroy()` removes window `keydown`
 `pagehide`, document `visibilitychange`, surface wheel/hover/touch/contextmenu/dblclick
 listeners, detaches the pointer router and clears the scroll host, unbinds the layer
 `selectionchange`, destroys the surface/handle layer/bridge, clears cursor/selection timers,
-resets scroll momentum and disposes the external selection/ink state. Cancel and stale late
-events never commit partial ink or stale selection and stale section geometry is never reused.
+resets scroll momentum and disposes the external selection/ink state. Clearing external mode
+removes the renderer `external-reflow-input` attribute and the section root data flags; the
+patched paginator restores or detaches its host touch/iframe listeners, cancels active
+gestures and calls `endExternalSelectionPointer()` (which also cancels page-turn debounce and
+auto-pan frames), and selection destroy clears both expando flags and root DOM attributes.
+Cancel and stale late events never commit partial ink or stale selection and stale section
+geometry is never reused.
 
 ## Modu Lens (Footnote & Citation Peek Portals)
 
