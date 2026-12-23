@@ -2272,15 +2272,44 @@ describe("foliate engine and viewport gesture integration", () => {
             expect(onZoomGestureChange).toHaveBeenCalledTimes(1);
             act(() => { dispatchTouch(container, "touchend", [], []); });
 
-            // Panel/stage transform, blur, visibility, and unmount cancel reflow interactions.
+            // Panel/stage transform, reflowZoom suppression, and unmount cancel reflow interactions.
             act(() => {
                 window.dispatchEvent(new CustomEvent("modu-reader-stage-transform"));
             });
             expect(engine.cancelReflowInteractions).toHaveBeenCalledWith("panel");
+
+            // Blur/visibility cancellation lives in the engine (guarded focus handoff);
+            // ReaderViewport must not duplicate it.
+            engine.cancelReflowInteractions.mockClear();
             act(() => {
                 window.dispatchEvent(new Event("blur"));
             });
-            expect(engine.cancelReflowInteractions).toHaveBeenCalledWith("deactivation");
+            expect(engine.cancelReflowInteractions).not.toHaveBeenCalled();
+
+            // Reflow double-tap zoom's stage notification must not cause re-entrant cancellation.
+            act(() => {
+                window.dispatchEvent(new CustomEvent("modu-reader-stage-transform", {
+                    detail: { reflowZoom: true },
+                }));
+            });
+            expect(engine.cancelReflowInteractions).not.toHaveBeenCalled();
+            act(() => {
+                container.dispatchEvent(new CustomEvent("stage-transform-start", {
+                    bubbles: true,
+                    composed: true,
+                    detail: { reflowZoom: true },
+                }));
+            });
+            expect(engine.cancelReflowInteractions).not.toHaveBeenCalled();
+            act(() => {
+                container.dispatchEvent(new CustomEvent("stage-transform-start", {
+                    bubbles: true,
+                    composed: true,
+                }));
+            });
+            expect(engine.cancelReflowInteractions).toHaveBeenCalledWith("layout");
+            expect(engine.cancelReflowInteractions).toHaveBeenCalledWith("panel");
+
             engine.cancelReflowInteractions.mockClear();
             act(() => root?.unmount());
             root = null;

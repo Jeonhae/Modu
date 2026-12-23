@@ -240,7 +240,14 @@ export class FoliateEngine {
     private readonly pageComicOverlays = new Map<HTMLElement, { overlayer: any; element: Element }>();
     private readonly attachedComicRenderers = new WeakSet<object>();
 
+    private handleReflowLayoutChange(): void {
+        this.cancelReflowGesture('layout');
+        this.syncReflowInputSurface();
+        this.refreshReflowSelectionHandles();
+    }
+
     private readonly handleGlobalInkResize = (): void => {
+        this.handleReflowLayoutChange();
         if (!this.view || !this.book) return;
         this.invalidateInkLayout();
     };
@@ -291,6 +298,7 @@ export class FoliateEngine {
     private readonly reflowScrollController: ReflowScrollController;
     private readonly reflowSelectionHandles: ReflowSelectionHandleLayer;
     private reflowSurfaceMount: HTMLElement | null = null;
+    private reflowSurfaceSupported = false;
     private reflowSurfaceLayerVersion = -1;
     private reflowBoundLayerDoc: Document | null = null;
     private reflowScrollHost: HTMLElement | null = null;
@@ -299,6 +307,10 @@ export class FoliateEngine {
     private reflowDesiredCursor: ReflowInputCursor = 'default';
     private reflowCursorHidden = false;
     private reflowCursorIdleTimer: ReturnType<typeof setTimeout> | null = null;
+    private reflowCursorAutoHideOverride: boolean | null = null;
+    private reflowHoverFrame: number | null = null;
+    private reflowHoverClient: { x: number; y: number } | null = null;
+    private reflowRouterCallbackDepth = 0;
     private reflowPreviousZoomPercent = REFLOW_DOUBLE_TAP_DEFAULT_ZOOM_PERCENT;
     private reflowClickState: {
         count: number;
@@ -341,7 +353,7 @@ export class FoliateEngine {
     private reflowHandleDragPoint: ReflowPoint | null = null;
     private reflowHandleDragDoc: Document | null = null;
     private reflowHandleDragPointerType: ExternalSelectionPointerType | null = null;
-    private reflowSuppressHandleCancel = false;
+    private reflowHandleSuppressDepth = 0;
     private reflowFocusHandoffInProgress = false;
     private reflowSelectionPointer: {
         pointerId: number;
@@ -406,8 +418,33 @@ export class FoliateEngine {
 
     private readonly handleReflowSurfaceHover = (event: PointerEvent): void => {
         if (!this.isReflowSurfaceSupported()) return;
+        if (event.pointerType === 'touch') return;
+        if (this.isReflowPointerInteractionActive()) return;
+        this.reflowHoverClient = { x: event.clientX, y: event.clientY };
+        if (this.reflowHoverFrame !== null) return;
+        if (typeof requestAnimationFrame !== 'function') {
+            this.flushReflowHover();
+            return;
+        }
+        let completed = false;
+        const frame = requestAnimationFrame(() => {
+            completed = true;
+            this.reflowHoverFrame = null;
+            this.flushReflowHover();
+        });
+        if (!completed) {
+            this.reflowHoverFrame = frame;
+        }
+    };
+
+    private flushReflowHover(): void {
+        const client = this.reflowHoverClient;
+        this.reflowHoverClient = null;
+        if (!client) return;
+        if (!this.isReflowSurfaceSupported()) return;
+        if (this.isReflowPointerInteractionActive()) return;
         this.syncReflowInputSurface();
-        const mapped = this.mapReflowClientPoint(event.clientX, event.clientY);
+        const mapped = this.mapReflowClientPoint(client.x, client.y);
         if (!mapped) {
             this.applyReflowToolCursor();
             this.showReflowCursor(true);
@@ -416,7 +453,7 @@ export class FoliateEngine {
         const target = this.reflowInputBridge.resolvePointTarget(mapped.point);
         this.applyReflowCursor(target);
         this.showReflowCursor(true);
-    };
+    }
 
     private readonly handleReflowHostScroll = (): void => {
         const external = this.reflowScrollController.onExternalScroll();
@@ -526,11 +563,20 @@ export class FoliateEngine {
             },
         });
         this.reflowPointerRouter = new ReflowPointerRouter({
-            onPointer: (phase, input) => this.handleReflowPointer(phase, input),
-            onMultiTouch: (phase, pointers) => this.handleReflowMultiTouch(phase, pointers),
-            onLostCapture: () => {
-                this.cancelReflowInteractions('deactivation');
-            },
+            onPointer: (phase, input) => this.withReflowRouterCallback(
+                () => this.handleReflowPointer(phase, input),
+            ),
+            onMultiTouch: (phase, pointers) => this.withReflowRouterCallback(
+                () => this.handleReflowMultiTouch(phase, pointers),
+            ),
+            onLostCapture: () => this.withReflowRouterCallback(() => {
+                // Only cancel when a reflow gesture is still genuinely active.
+                // Normal pointerup releases capture after the pointer was removed
+                // and must not discard pending selection commits or momentum.
+                if (this.hasActiveReflowInteraction()) {
+                    this.cancelReflowInteractions('deactivation');
+                }
+            }),
         });
         this.reflowSelectionHandles = new ReflowSelectionHandleLayer({
             onDragStart: (role, event) => this.handleReflowHandleDragStart(role, event),
@@ -554,6 +600,7 @@ export class FoliateEngine {
         this.reflowInputSurface.element.addEventListener('touchcancel', this.handleReflowSurfaceTouch, { passive: true });
         this.reflowInputSurface.element.addEventListener('contextmenu', this.suppressReflowSurfaceEvent);
         this.reflowInputSurface.element.addEventListener('dblclick', this.suppressReflowSurfaceEvent);
+        this.ensureGlobalInkListeners();
     }
 
     public isReflowInputSurfaceActive(): boolean {
@@ -595,7 +642,33 @@ export class FoliateEngine {
     /** Cancel every active reflow interaction (pointer, selection, ink, scroll, handles). */
     public cancelReflowInteractions(reason: ReflowScrollCancelReason = 'deactivation'): void {
         this.cancelReflowGesture(reason, { preserveSelectionHandles: reason === 'panel' });
-        this.reflowPointerRouter.reset();
+        if (this.reflowRouterCallbackDepth === 0) {
+            this.reflowPointerRouter.reset();
+        }
+    }
+
+    /**
+     * Control cursor auto-hide on the runtime surface. The Foliate view's
+     * `autohide-cursor` attribute remains supported as the default source when
+     * this API has not been called. There is no ReaderSettings cursor-autohide
+     * field yet, so callers that add one should forward it here.
+     */
+    public setReflowCursorAutoHide(enabled: boolean): void {
+        const next = Boolean(enabled);
+        this.reflowCursorAutoHideOverride = next;
+        try {
+            if (this.view) {
+                if (next && typeof this.view.setAttribute === 'function') {
+                    this.view.setAttribute('autohide-cursor', '');
+                } else if (!next && typeof this.view.removeAttribute === 'function') {
+                    this.view.removeAttribute('autohide-cursor');
+                }
+            }
+        } catch {
+            // Detached views may not expose attribute mutation.
+        }
+        this.applyReflowToolCursor();
+        this.resetReflowCursorAutoHide();
     }
 
     public syncReflowInputSurface(): void {
@@ -608,25 +681,32 @@ export class FoliateEngine {
         const versionChanged = layerVersion !== this.reflowSurfaceLayerVersion;
         if (hadPreviousLayer && (layerChanged || versionChanged)) {
             this.cancelReflowGesture('navigation');
+        } else if (!supported && (hadPreviousLayer || this.reflowSurfaceSupported)) {
+            this.cancelReflowGesture('layout');
         }
         this.reflowSurfaceLayerVersion = layerVersion;
+        this.reflowSurfaceSupported = supported;
 
         const doc = layer?.doc ?? null;
         this.bindReflowLayerDoc(doc);
 
         const previousMount = this.reflowSurfaceMount;
         if (mount) {
-            this.reflowInputSurface.mount(mount);
-            this.reflowSelectionHandles.mount(mount);
+            this.withReflowHandleSuppression(() => {
+                this.reflowInputSurface.mount(mount);
+                this.reflowSelectionHandles.mount(mount);
+            });
             this.reflowInputSurface.setTouchAction('none');
             this.reflowInputSurface.setEnabled(this.reflowInputEnabled);
             this.reflowPointerRouter.attach(this.reflowInputSurface.element);
             this.reflowSurfaceMount = mount;
         } else {
             this.reflowPointerRouter.detach();
-            this.reflowInputSurface.setEnabled(false);
-            this.reflowInputSurface.unmount();
-            this.reflowSelectionHandles.unmount();
+            this.withReflowHandleSuppression(() => {
+                this.reflowInputSurface.setEnabled(false);
+                this.reflowInputSurface.unmount();
+                this.reflowSelectionHandles.unmount();
+            });
             this.reflowSurfaceMount = null;
         }
 
@@ -638,7 +718,7 @@ export class FoliateEngine {
         this.inkInteraction.setExternalReflowInput(external);
 
         if (!supported || !mount) {
-            this.reflowSelectionHandles.hide();
+            this.hideReflowSelectionHandlesSafely();
         } else if (previousMount !== mount || layerChanged || versionChanged) {
             this.refreshReflowSelectionHandles();
         }
@@ -723,7 +803,76 @@ export class FoliateEngine {
         return result.length > 0 ? result : undefined;
     }
 
+    private withReflowRouterCallback<T>(callback: () => T): T {
+        this.reflowRouterCallbackDepth += 1;
+        try {
+            return callback();
+        } finally {
+            this.reflowRouterCallbackDepth -= 1;
+        }
+    }
+
+    private hasActiveReflowInteraction(): boolean {
+        try {
+            return Boolean(
+                this.reflowPointerRouter.isActive()
+                || this.reflowPointerRouter.getActiveTouchCount() > 0
+                || this.reflowTouchGesture
+                || this.reflowPinch
+                || this.reflowSelectionPointer
+                || this.reflowHandleDragDoc
+                || this.reflowHandleDragPoint
+                || this.pendingActivationTarget
+                || this.inkInteraction.hasActiveGesture()
+                || this.selectionController.hasActiveExternalGesture(),
+            );
+        } catch {
+            return false;
+        }
+    }
+
+    private withReflowHandleSuppression<T>(callback: () => T): T {
+        this.reflowHandleSuppressDepth += 1;
+        try {
+            return callback();
+        } finally {
+            this.reflowHandleSuppressDepth -= 1;
+        }
+    }
+
+    private cancelReflowHoverFrame(): void {
+        if (this.reflowHoverFrame !== null && typeof cancelAnimationFrame === 'function') {
+            try {
+                cancelAnimationFrame(this.reflowHoverFrame);
+            } catch {
+                // Synthetic animation frames may not support cancellation.
+            }
+        }
+        this.reflowHoverFrame = null;
+        this.reflowHoverClient = null;
+    }
+
+    private isReflowPointerInteractionActive(): boolean {
+        try {
+            return Boolean(
+                this.reflowPointerRouter.isActive()
+                || this.reflowPointerRouter.getActiveTouchCount() > 0
+                || this.reflowTouchGesture
+                || this.reflowPinch
+                || this.reflowSelectionPointer
+                || this.reflowHandleDragDoc
+                || this.pendingActivationTarget
+                || this.inkInteraction.hasActiveGesture(),
+            );
+        } catch {
+            return false;
+        }
+    }
+
     private isReflowCursorAutohideEnabled(): boolean {
+        if (this.reflowCursorAutoHideOverride !== null) {
+            return this.reflowCursorAutoHideOverride;
+        }
         try {
             return Boolean(
                 this.view
@@ -799,6 +948,25 @@ export class FoliateEngine {
         if (pointerType === 'touch') return 'touch';
         if (pointerType === 'pen') return 'pen';
         return 'mouse';
+    }
+
+    private getReflowFocalPoint(clientX: number, clientY: number): { x: number; y: number } {
+        let left = 0;
+        let top = 0;
+        try {
+            const container = this.container;
+            const rect = container && typeof container.getBoundingClientRect === 'function'
+                ? container.getBoundingClientRect()
+                : null;
+            if (rect) {
+                if (Number.isFinite(rect.left)) left = rect.left;
+                if (Number.isFinite(rect.top)) top = rect.top;
+            }
+        } catch {
+            left = 0;
+            top = 0;
+        }
+        return { x: clientX - left, y: clientY - top };
     }
 
     private handoffReflowFocus(layer: ReflowContentLayer, target: ReflowPointTarget): void {
@@ -958,9 +1126,9 @@ export class FoliateEngine {
 
     private performReflowDoubleTapZoom(input: ReflowPointerInput): void {
         this.syncReflowInputSurface();
-        const geometry = this.reflowInputBridge.getGeometry();
-        const focalX = input.clientX - (geometry?.left ?? 0);
-        const focalY = input.clientY - (geometry?.top ?? 0);
+        const focal = this.getReflowFocalPoint(input.clientX, input.clientY);
+        const focalX = focal.x;
+        const focalY = focal.y;
         const currentPercent = Math.round(this.getViewScale() * 100);
         const targetPercent = currentPercent === 100
             ? this.reflowPreviousZoomPercent
@@ -971,6 +1139,7 @@ export class FoliateEngine {
                 this.container.dispatchEvent(new CustomEvent('stage-transform-start', {
                     bubbles: true,
                     composed: true,
+                    detail: { reflowZoom: true },
                 }));
             }
         } catch {
@@ -1337,13 +1506,17 @@ export class FoliateEngine {
                     input.clientY - previousTap.clientY,
                 ) <= REFLOW_DOUBLE_TAP_MAX_DISTANCE,
             );
-            if (isDoubleTap) {
+            if (isDoubleTap && !this.pendingActivationTarget) {
                 this.reflowDoubleTap = null;
                 this.clearPendingReflowActivation();
                 this.performReflowDoubleTapZoom(input);
                 return;
             }
-            this.reflowDoubleTap = { time: now, clientX: input.clientX, clientY: input.clientY };
+            if (this.pendingActivationTarget) {
+                this.reflowDoubleTap = null;
+            } else {
+                this.reflowDoubleTap = { time: now, clientX: input.clientX, clientY: input.clientY };
+            }
         } else if (!isTap) {
             this.reflowDoubleTap = null;
         }
@@ -1423,8 +1596,9 @@ export class FoliateEngine {
         if (!geometry) return;
         const targetScale = pinch.startScale * (distance / pinch.startDistance);
         pinch.targetScale = targetScale;
-        const focalX = midX - geometry.left;
-        const focalY = midY - geometry.top;
+        const focal = this.getReflowFocalPoint(midX, midY);
+        const focalX = focal.x;
+        const focalY = focal.y;
         pinch.lastFocal = { x: focalX, y: focalY };
         if (this.flow === 'scroll') {
             const dx = midX - pinch.lastMidX;
@@ -1461,12 +1635,9 @@ export class FoliateEngine {
     }
 
     private hideReflowSelectionHandlesSafely(): void {
-        this.reflowSuppressHandleCancel = true;
-        try {
+        this.withReflowHandleSuppression(() => {
             this.reflowSelectionHandles.hide();
-        } finally {
-            this.reflowSuppressHandleCancel = false;
-        }
+        });
     }
 
     private activateReflowOverlay(value: string, range: Range, sectionIndex: number): void {
@@ -1573,7 +1744,7 @@ export class FoliateEngine {
     }
 
     private cancelReflowHandleDrag(): void {
-        if (this.reflowSuppressHandleCancel) return;
+        if (this.reflowHandleSuppressDepth > 0) return;
         this.reflowHandleDragPoint = null;
         this.reflowHandleDragDoc = null;
         this.reflowHandleDragPointerType = null;
@@ -1586,6 +1757,7 @@ export class FoliateEngine {
         reason: ReflowScrollCancelReason = 'new-input',
         options: { preserveSelectionHandles?: boolean } = {},
     ): void {
+        this.cancelReflowHoverFrame();
         if (this.reflowTouchGesture?.timer) {
             clearTimeout(this.reflowTouchGesture.timer);
         }
@@ -1609,9 +1781,13 @@ export class FoliateEngine {
         this.reflowClickState = null;
         this.reflowDoubleTap = null;
         this.resetReflowCursorAutoHide();
+        if (this.reflowRouterCallbackDepth === 0) {
+            this.reflowPointerRouter.reset();
+        }
     }
 
     private refreshReflowSelectionHandles(): void {
+        if (this.reflowHandleSuppressDepth > 0) return;
         if (!this.isReflowSurfaceSupported()) {
             this.hideReflowSelectionHandlesSafely();
             return;
@@ -1693,14 +1869,16 @@ export class FoliateEngine {
             mountTop = 0;
         }
         const scale = geometry.scale > 0 ? geometry.scale : 1;
-        const baseX = geometry.left - mountLeft;
-        const baseY = geometry.top - mountTop;
+        // Range rects are iframe-local CSS pixels; the handle layer is a child
+        // of the (scaled) mount, so convert only the frame/mount inset by scale.
+        const baseX = (geometry.left - mountLeft) / scale;
+        const baseY = (geometry.top - mountTop) / scale;
         const first = rects[0];
         const last = rects[rects.length - 1];
-        const startX = baseX + first.left * scale;
-        const startY = baseY + first.bottom * scale;
-        const endX = baseX + last.right * scale;
-        const endY = baseY + last.bottom * scale;
+        const startX = baseX + first.left;
+        const startY = baseY + first.bottom;
+        const endX = baseX + last.right;
+        const endY = baseY + last.bottom;
         if (!Number.isFinite(startX) || !Number.isFinite(startY)
             || !Number.isFinite(endX) || !Number.isFinite(endY)) {
             this.hideReflowSelectionHandlesSafely();
@@ -1823,6 +2001,7 @@ export class FoliateEngine {
         if (typeof ResizeObserver !== "undefined" && !this.inkContainerResizeObserver) {
             try {
                 this.inkContainerResizeObserver = new ResizeObserver(() => {
+                    this.handleReflowLayoutChange();
                     if (!this.view || !this.book) return;
                     this.invalidateInkLayout();
                 });
@@ -4271,8 +4450,10 @@ export class FoliateEngine {
 
     destroy(): void {
         this.clearReflowCursorIdleTimer();
+        this.cancelReflowHoverFrame();
         this.cancelReflowInteractions('unmount');
         this.clearReflowCursorIdleTimer();
+        this.cancelReflowHoverFrame();
         if (typeof window !== 'undefined') {
             window.removeEventListener('keydown', this.handleReflowWindowKeyDown, true);
             window.removeEventListener('blur', this.handleReflowWindowBlur);
@@ -4297,7 +4478,9 @@ export class FoliateEngine {
         this.setReflowScrollHost(null);
         this.bindReflowLayerDoc(null);
         this.reflowInputSurface.destroy();
-        this.reflowSelectionHandles.destroy();
+        this.withReflowHandleSuppression(() => {
+            this.reflowSelectionHandles.destroy();
+        });
         this.reflowInputBridge.destroy();
 
         if (this.pendingUpdateFrame) {

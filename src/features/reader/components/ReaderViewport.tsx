@@ -280,12 +280,17 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
             }
             onZoomGestureChangeRef.current?.(zoomPercent);
         };
-        const handleStageTransformStart = () => {
-            getEngine()?.cancelReflowInteractions?.("layout");
+        const handleStageTransformStart = (event: Event) => {
+            const detail = (event as CustomEvent).detail;
+            if (!detail?.reflowZoom) {
+                getEngine()?.cancelReflowInteractions?.("layout");
+            }
             setFootnote(null);
-            window.dispatchEvent(new CustomEvent("modu-reader-stage-transform"));
+            window.dispatchEvent(new CustomEvent("modu-reader-stage-transform", { detail }));
         };
-        const handleGlobalStageTransform = () => {
+        const handleGlobalStageTransform = (event: Event) => {
+            const detail = (event as CustomEvent).detail;
+            if (detail?.reflowZoom) return;
             getEngine()?.cancelReflowInteractions?.("panel");
         };
         container.addEventListener("view-zoom-request", handleViewZoomRequest);
@@ -330,25 +335,6 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
         if (!footnote) return;
         getEngine()?.cancelReflowInteractions?.("panel");
     }, [footnote, getEngine]);
-
-    useEffect(() => {
-        const handleBlur = () => {
-            const engine = getEngine();
-            if (engine?.isReflowContentFocused?.()) return;
-            engine?.cancelReflowInteractions?.("deactivation");
-        };
-        const handleVisibility = () => {
-            if (document.visibilityState === "hidden") {
-                getEngine()?.cancelReflowInteractions?.("deactivation");
-            }
-        };
-        window.addEventListener("blur", handleBlur);
-        document.addEventListener("visibilitychange", handleVisibility);
-        return () => {
-            window.removeEventListener("blur", handleBlur);
-            document.removeEventListener("visibilitychange", handleVisibility);
-        };
-    }, [getEngine]);
 
     useEffect(() => {
         return () => {

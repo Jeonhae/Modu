@@ -105,6 +105,11 @@ export class FoliateSelectionController {
 
     constructor(private readonly host: FoliateSelectionHost) {}
 
+    /** True while an external pointer selection gesture owns the document. */
+    hasActiveExternalGesture(): boolean {
+        return this.externalGestureAnchor !== null;
+    }
+
     getSelectionFromDocument(sectionIndex?: number): { text: string; cfi: string; sectionIndex: number; range: Range } | null {
         const view = this.host.getView();
         const book = this.host.getBook();
