@@ -678,3 +678,108 @@ re-review because no Rust files changed; their last recorded results remain the 
 **NOT EXECUTED / NOT VERIFIED release blockers**; Windows Tauri WebView2/Linux WebKitGTK
 performance baselines also remain unestablished. Release stays blocked until those run
 on the final release commit.
+
+## Reflow pen input isolation manual verification checklist
+
+> **Status: NOT EXECUTED in this implementation session.** The checklist below is
+> required before release/tagging; no WebView2, Wacom, browser or Android results are
+> claimed here. Record the host/app/fixture details and pass/fail evidence for each
+> run (commit SHA, app version/build type, OS/build, WebView2 or Android System WebView
+> version, Wacom model and Windows Ink setting, display size/DPR/orientation, EPUB/RSS
+> fixtures, tester/date, screenshots/logs for failures).
+
+### Windows WebView2 + Wacom with Windows Ink at default settings
+
+Use a reflowable EPUB with multiple chapters, long paragraphs, links/footnotes and an
+image, plus an RSS article if available. Keep Windows Ink enabled at its default settings
+and run one session without restarting the app:
+
+1. **Extended Pen/Eraser session:** draw and erase strokes continuously across several
+   chapters and page turns for an extended period (past the point where the old iframe
+   path stopped accepting pen input). Confirm the pen remains responsive after iframe
+   section replacement, page/chapter navigation, zooming and switching Paged/Scroll.
+   Confirm strokes commit on pen lift, previews clear on cancel/blur, and no partial ink
+   is committed on cancellation.
+2. **Highlighter and ordinary selection after drawing:** switch from Pen/Eraser to
+   Highlighter and drag-select a sentence; confirm exactly one highlight is created with
+   the active highlight color and no duplicate popup/selection commit. Switch to
+   ordinary selection and select text after drawing; confirm Copy and Define work, the
+   selection bubble caps at 2000 characters, and double-click/triple-click select a
+   word/paragraph.
+3. **Tool switching:** cycle Pen -> Eraser -> Highlighter -> ordinary selection (and back)
+   repeatedly without restart; confirm the cursor reflects the active tool, drawing and
+   selection paths do not interfere, and iframe text selection remains usable after
+   leaving Pen (both standalone and after opening/closing `Annotation settings`).
+4. **Paged/Scroll pointer-driven touch/stylus scrolling:** in Scroll flow, touch/pen drag
+   scrolls naturally, releases with momentum, stops at section boundaries/handoffs, and
+   cancels momentum on new pointerdown, wheel/trackpad, keyboard navigation, page/section
+   change, flow/zoom/layout change, panel/popover/dictionary/note/annotation-panel/
+   selection-bubble opening, true window deactivation/hidden visibility, and unmount.
+   In Paged mode at 100%, horizontal swipe turns pages; at >100% zoom, drag pans the
+   stage without Scroll momentum; pinch zooms around the focal point (including after a
+   page transform); double-tap toggles 100% <-> previous zoom around the tap point and is
+   skipped over links/highlights and while Pen/Eraser is active. Confirm self-scroll
+   does not cancel momentum while external scroll does.
+5. **Scrollbar dragging:** in Scroll flow drag the native content scrollbar thumb; in
+   zoomed Paged drag the x/y pan-scrollbar thumbs. Confirm scrollbars remain layered above
+   the content surface and operable, dragging is native (not reimplemented), and drag
+   cancels pointer momentum.
+6. **Cursor hover and auto-hide:** hover links, highlights, text and blank space and
+   confirm pointer/text/crosshair/default cursors and tool cursors. Verify the current
+   limitation: `ReaderSettings` has no cursor-autohide field, so auto-hide is off by
+   default; when testing the API/attribute path (`setReflowCursorAutoHide` or the view's
+   `autohide-cursor` attribute), confirm the cursor hides after 1000 ms of inactivity
+   and returns on hover/input/tool/flow changes.
+7. **Focus loss and handoff:** click a toolbar/annotation-panel control and then drag in
+   content; confirm the first gesture still works and focus moves into the section
+   iframe/target without cancelling an in-flight gesture. Switch app/window or hide the
+   reader (true deactivation/visibility hidden) and confirm unfinished stroke/selection
+   is discarded without committing. Confirm keyboard selection (Shift+Arrow), Ctrl+A,
+   Escape/Undo/Redo and `Shift+Arrow` panning still work with the iframe focused.
+8. **Section replacement and panels:** navigate chapters and replace a section while a
+   stroke/selection/momentum is active; confirm cancellation with no stale geometry or
+   ghost ink, surfaces/handles rebind to the new view, and handles stay above the surface
+   below parent popovers. Open and close panels/popovers while momentum or a gesture is
+   active; confirm cancellation on closed->open transitions (no repeated cancel on
+   re-renders) and committed selection handles remain usable after `"panel"`
+   cancellation. Unmount the reader and confirm listeners/timers/rAF/pointer capture and
+   surface/handle elements are removed.
+9. **No iframe listener/capture regression:** inspect the active section iframe/window
+   listeners/pointer capture (DevTools or equivalent) while Pen/Eraser/Highlighter/
+   ordinary selection is active; confirm reflow ink attaches no iframe pointer listeners,
+   capture or drawing styles and selection pointer/touch handlers are gated while
+   keyboard/non-gesture selectionchange still work. Confirm `touch-action: none` is
+   effective on the parent surface across Paged/Scroll/zoom/tool states and no duplicate
+   page turn or stray gesture occurs.
+
+### Browser and Android WebView touch/stylus regression
+
+Run in browser mode (desktop Chromium/Edge) and on Android hardware/emulator (record
+ABI, Android/WebView version, device details as in the Android checklist above):
+
+1. **Touch scrolling and momentum:** single-finger Scroll drag pans naturally, momentum
+   decays and stops cleanly, and cancels on wheel/keyboard/scrollbar/external scroll,
+   new pointerdown, navigation/layout/flow/zoom, panel/popover opening, visibility/blur
+   deactivation and unmount; self-scroll is ignored and no duplicate touch handling runs
+   from `ReaderViewport` or iframe listeners.
+2. **Touch page turns and zoom:** 100% Paged horizontal swipe turns pages with the
+   existing threshold; zoomed Paged drag pans the stage in the natural direction; pinch
+   focal zoom and commit-on-end stay anchored; double-tap toggles 100% <-> previous zoom
+   around the tap point and is skipped on interactive/highlight targets, with Pen/Eraser
+   suppressing it; two-finger pinch works while Pen/Eraser is active and a second finger
+   cancels an unfinished stroke without committing.
+3. **Touch selection and handles:** 200 ms long-press selects a word at the clamped
+   caret; dragging moves the focused caret and commits once after touch settle; tap/
+   drag on the start/end runtime handles updates selection, commits once on release, and
+   `pointercancel`/lost capture cancels without committing or leaving stale handles;
+   handles reposition on zoom/scroll/page/section changes and sit above the surface
+   below parent popovers.
+4. **Stylus and tool behavior:** test an Android stylus if available (and synthetic pen
+   in Chromium): Pen/Eraser draw/erase at the visually indicated location across zoom/
+   DPR, Highlighter and ordinary selection work after drawing, tool switching does not
+   require restart, and no iframe listener/capture/style regression appears.
+5. **Regression essentials:** mouse/touch/keyboard selection, Copy/Define bubble,
+   existing-highlight activation, links/footnotes, viewport-tap chrome toggle, scrollbar
+   dragging, focus handoff/deactivation, section replacement and reader unmount keep
+   their documented behavior; no persisted annotation/ink format, sync protocol, backup
+   or schema changes are expected.
