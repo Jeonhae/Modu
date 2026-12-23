@@ -250,7 +250,7 @@ programmatic `{top, left}` write and ignores the matching scroll event; any unma
 scroll is an external scroll and cancels the active pan/momentum. Runtime cancellation reasons
 include `new-input`, `wheel`, `keyboard` (window or focused iframe navigation keys),
 `external-scroll` (unmatched host scroll, including native Scroll scrollbar drags),
-`navigation`, `layout`, `panel`, `deactivation` and `unmount` (`ReflowScrollCancellationReason`
+`navigation`, `layout`, `panel`, `deactivation` and `unmount` (`ReflowScrollCancelReason`
 also declares `scrollbar` for callers). `useReflowPanelCancellation`
 (`src/features/reader/hooks/useReflowPanelCancellation.ts`) calls
 `engine.cancelReflowInteractions("panel")` when a reader panel, annotation panel, color

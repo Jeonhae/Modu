@@ -805,7 +805,8 @@ checks below ran on the behavioral code at `830832e7` (before the docs commit
 | Native E2E suite | `pnpm e2e reader-text-selection` | **NOT RUN**: Windows host has no Unix `sh` required by `e2e/run.mjs`; failed before launching the app. Native E2E remains Linux WebKitGTK-only. |
 | Manual WebView2 + Wacom / browser / Android checklists above | manual hardware | **NOT RUN**; no results claimed. |
 
-Current head `799d45f3` adds the touch long-press immediate word-selection fix and was
-verified with a targeted 125-test run; the full Vitest suite above was not rerun after
-that code change. Run the complete gates and the manual/Android checklists on the exact
-final commit before release/tagging.
+The current behavioral/code head is `799d45f3` (the worktree head also includes
+documentation commits). It adds the touch long-press immediate word-selection fix and
+was verified with a targeted 125-test run; the full Vitest suite above was not rerun
+after that code change. Run the complete gates and the manual/Android checklists on the
+exact final commit before release/tagging.
