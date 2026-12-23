@@ -97,8 +97,9 @@ export class ReflowPointerRouter {
             this.pointers.set(input.pointerId, input);
             this.touchPointers.set(input.pointerId, input);
             if (this.touchPointers.size > 1) {
+                const phase = this.multiTouchActive ? "move" : "start";
                 this.multiTouchActive = true;
-                this.handlers.onMultiTouch?.("start", [...this.touchPointers.values()]);
+                this.handlers.onMultiTouch?.(phase, [...this.touchPointers.values()]);
                 return;
             }
             this.multiTouchActive = false;

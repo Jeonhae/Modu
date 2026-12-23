@@ -1268,6 +1268,114 @@ describe("reflow paginator gesture runtime", () => {
         }
     });
 
+    it("keeps an engine external selection live across a real paginator page turn and commits once", async () => {
+        const paginator = createOpenPaginator([{ load: async () => "about:blank" }]);
+        const engineContainer = document.createElement("div");
+        document.body.appendChild(engineContainer);
+        const onTextSelected = vi.fn();
+        let engine: FoliateEngine | null = null;
+        let forwardRelocate: ((event: Event) => void) | null = null;
+        try {
+            const { frame, doc } = await loadSection(paginator, 0);
+            const { container, viewElement } = stageElements(frame);
+            mockContainerGeometry(container, 400, 600);
+            mockViewGeometry(viewElement, 3000, 900);
+            Object.defineProperties(frame, {
+                getBoundingClientRect: {
+                    configurable: true,
+                    value: () => new DOMRect(0, 0, 400, 600),
+                },
+                clientWidth: { configurable: true, get: () => 400 },
+                clientHeight: { configurable: true, get: () => 600 },
+            });
+            await paginator.scrollToAnchor(0);
+            doc.body.innerHTML = "<p>Drag boundary selection</p>";
+            const paragraph = doc.querySelector("p")!;
+            const textNode = paragraph.firstChild as Text;
+            Object.defineProperty(paragraph, "getBoundingClientRect", {
+                configurable: true,
+                value: () => new DOMRect(0, 0, 400, 100),
+            });
+            (doc as any).elementFromPoint = vi.fn(() => paragraph);
+            (doc as any).caretRangeFromPoint = vi.fn((x: number) => {
+                const range = doc.createRange();
+                range.setStart(textNode, x < 100 ? 0 : Math.min(4, textNode.data.length));
+                range.collapse(true);
+                return range;
+            });
+
+            const view = Object.assign(new EventTarget(), {
+                renderer: paginator,
+                next: vi.fn((...args: any[]) => paginator.next(...args)),
+                prev: vi.fn((...args: any[]) => paginator.prev(...args)),
+                goTo: vi.fn((...args: any[]) => paginator.goTo(...args)),
+                resolveNavigation: vi.fn(),
+                getCFI: vi.fn(() => "cfi-0"),
+            });
+            forwardRelocate = (event: Event) => {
+                view.dispatchEvent(new CustomEvent("relocate", {
+                    detail: (event as CustomEvent).detail,
+                }));
+            };
+            paginator.addEventListener("relocate", forwardRelocate);
+            engine = new FoliateEngine({ onTextSelected });
+            Object.assign(engine as any, {
+                view,
+                book: { sections: [{ size: 0 }, { size: 0 }] },
+                flow: "paged",
+                layout: "single",
+                container: engineContainer,
+                isFixedLayoutFormat: false,
+                format: "epub",
+            });
+            (engine as any).setupEventListeners();
+            engine.syncReflowInputSurface();
+
+            const surface = viewElement.querySelector<HTMLElement>("[data-modu-reflow-input-surface]")
+                ?? document.querySelector<HTMLElement>("[data-modu-reflow-input-surface]");
+            expect(surface).not.toBeNull();
+            const startPage = paginator.page;
+            const endPointerSpy = vi.spyOn(paginator, "endExternalSelectionPointer");
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            dispatchPointer(surface!, "pointerdown", {
+                pointerType: "mouse",
+                pointerId: 1,
+                clientX: 30,
+                clientY: 30,
+            });
+            dispatchPointer(surface!, "pointermove", {
+                pointerType: "mouse",
+                pointerId: 1,
+                clientX: 390,
+                clientY: 590,
+            });
+            endPointerSpy.mockClear();
+            vi.advanceTimersByTime(650);
+            expect(paginator.page).toBeGreaterThan(startPage);
+            expect(endPointerSpy).not.toHaveBeenCalled();
+            expect((engine as any).reflowSelectionPointer).not.toBeNull();
+            expect(doc.getSelection()?.isCollapsed).toBe(false);
+
+            dispatchPointer(surface!, "pointerup", {
+                pointerType: "mouse",
+                pointerId: 1,
+                clientX: 390,
+                clientY: 590,
+            });
+            expect(endPointerSpy).toHaveBeenCalled();
+            expect((engine as any).reflowSelectionPointer).toBeNull();
+            vi.advanceTimersByTime(650);
+            expect(onTextSelected).toHaveBeenCalledTimes(1);
+            expect(onTextSelected.mock.calls[0]![0]).toMatchObject({ text: "Drag" });
+        } finally {
+            vi.useRealTimers();
+            if (forwardRelocate) paginator.removeEventListener("relocate", forwardRelocate);
+            engine?.destroy();
+            engineContainer.remove();
+            destroyPaginator(paginator);
+        }
+    });
+
     it("uses existing page-turn behavior for mouse/pen selection drags stopped at the pan boundary", async () => {
         for (const pointerType of ["mouse", "pen"] as const) {
             const frames = installFrameQueue();
@@ -1713,6 +1821,32 @@ describe("reflow paginator gesture runtime", () => {
             await Promise.resolve();
             expect(ltr.page).toBe(startPage + 2);
 
+            // A slow hold followed by a quick flick uses the recent velocity
+            // rather than the slow average displacement velocity.
+            const beforeSlowHoldFlick = ltr.page;
+            expect(ltr.handleExternalSwipe({
+                dx: -30,
+                dy: 0,
+                elapsed: 1000,
+                width: 400,
+                velocityX: 1.2,
+            })).toBe(true);
+            await Promise.resolve();
+            expect(ltr.page).toBe(beforeSlowHoldFlick + 1);
+
+            // A fast reversal turns back in the recent move direction even when
+            // the total displacement points the opposite way.
+            const beforeReverse = ltr.page;
+            expect(ltr.handleExternalSwipe({
+                dx: -50,
+                dy: 0,
+                elapsed: 30,
+                width: 400,
+                velocityX: -2,
+            })).toBe(true);
+            await Promise.resolve();
+            expect(ltr.page).toBe(beforeReverse - 1);
+
             ltr.setAttribute("view-scale", "1.5");
             expect(ltr.handleExternalSwipe({ dx: -100, dy: 0, elapsed: 100, width: 400 })).toBe(false);
         } finally {
@@ -1840,7 +1974,7 @@ describe("reflow view external input gating", () => {
         }
     });
 
-    it("does not register overlay tap listeners when external reflow input is set before load", async () => {
+    it("restores overlay tap activation when external reflow input is disabled after a pre-load start", async () => {
         const view = document.createElement("foliate-view") as any;
         document.body.append(view);
         try {
@@ -1906,7 +2040,7 @@ describe("reflow view external input gating", () => {
             expect(shows).toHaveLength(0);
             view.renderer.removeAttribute("external-reflow-input");
             clickHighlight();
-            expect(shows).toHaveLength(0);
+            expect(shows).toHaveLength(1);
         } finally {
             view.close?.();
             view.remove();

@@ -710,8 +710,7 @@ export class View extends HTMLElement {
             this.renderer?.hasAttribute?.('external-reflow-input')
             || doc?.documentElement?.hasAttribute?.('data-modu-reflow-external-input')
         )
-        if (!isExternalReflowInput()) {
-            // Distinguish a genuine tap on a highlight from a drag-select that
+        // Distinguish a genuine tap on a highlight from a drag-select that
             // happens to end over one. Without this, dragging a selection across
             // highlighted text fires `click` and is mistaken for an annotation
             // activation, which blocks selecting highlighted words.
@@ -753,7 +752,6 @@ export class View extends HTMLElement {
                     this.#emit('show-annotation', { value, index, range })
                 }
             }, false)
-        }
 
         const list = this.#searchResults.get(index)
         if (list) for (const item of list) this.addAnnotation(item)

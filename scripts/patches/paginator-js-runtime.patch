@@ -1924,7 +1924,7 @@
      }
      snap(vx, vy) {
          const velocity = this.#vertical ? vy : vx
-@@ -814,55 +1880,789 @@
+@@ -814,55 +1880,801 @@
  
          this.#scrollToPage(page, 'snap').then(() => {
              const dir = page <= 0 ? -1 : page >= pages - 1 ? 1 : null
@@ -2219,7 +2219,14 @@
 +        this.#afterScroll('scroll')
 +        return true
 +    }
-+    handleExternalSwipe({ dx = 0, dy = 0, elapsed = 0, width = 0 } = {}) {
++    handleExternalSwipe({
++        dx = 0,
++        dy = 0,
++        elapsed = 0,
++        width = 0,
++        velocityX = null,
++        velocityY = null,
++    } = {}) {
 +        if (this.scrolled || !this.#view || this.#viewScale > 1) return false
 +        const scale = finitePositive(this.#viewScale, 1)
 +        const primary = this.#vertical ? finiteNumber(dy, 0) : finiteNumber(dx, 0)
@@ -2230,7 +2237,12 @@
 +        )
 +        if (!(pageSize > 0)) return false
 +        const duration = finiteNumber(elapsed, 0)
-+        const logicalVelocity = duration > 0 ? -logicalPrimary / duration : 0
++        const recentPrimaryVelocity = this.#vertical ? velocityY : velocityX
++        const hasRecentVelocity = typeof recentPrimaryVelocity === 'number'
++            && Number.isFinite(recentPrimaryVelocity)
++        const logicalVelocity = hasRecentVelocity
++            ? recentPrimaryVelocity / scale
++            : duration > 0 ? -logicalPrimary / duration : 0
 +        const displaced = Math.abs(logicalPrimary) > pageSize * 0.2
 +        const flicked = Math.abs(logicalVelocity) > 0.15
 +        if (!displaced && !flicked) {
@@ -2744,7 +2756,7 @@
      #getRectMapper() {
          if (this.scrolled) {
              const size = this.viewSize
-@@ -880,97 +2680,197 @@
+@@ -880,97 +2692,197 @@
                  ? ({ top, bottom }) => ({ left: top, right: bottom })
                  : f => f
      }
@@ -2988,7 +3000,7 @@
          const hasFocus = this.#view?.document?.hasFocus()
          if (src) {
              const view = this.#createView()
-@@ -979,6 +2879,18 @@
+@@ -979,6 +2891,18 @@
                      const $styleBefore = doc.createElement('style')
                      doc.head.prepend($styleBefore)
                      const $style = doc.createElement('style')
@@ -3007,7 +3019,7 @@
                      doc.head.append($style)
                      this.#styleMap.set(doc, [$styleBefore, $style])
                  }
-@@ -994,15 +2906,35 @@
+@@ -994,15 +2918,35 @@
              }))
              this.#view = view
          }
@@ -3047,7 +3059,7 @@
          else {
              const oldIndex = this.#index
              const onLoad = detail => {
-@@ -1011,18 +2943,26 @@
+@@ -1011,18 +2955,26 @@
                  this.dispatchEvent(new CustomEvent('load', { detail }))
              }
              await this.#display(Promise.resolve(this.sections[index].load())
@@ -3077,7 +3089,7 @@
      }
      #scrollPrev(distance) {
          if (!this.#view) return true
-@@ -1038,8 +2978,9 @@
+@@ -1038,8 +2990,9 @@
      #scrollNext(distance) {
          if (!this.#view) return true
          if (this.scrolled) {
@@ -3089,7 +3101,7 @@
              return true
          }
          if (this.atEnd) return
-@@ -1048,9 +2989,17 @@
+@@ -1048,9 +3001,17 @@
          return this.#scrollToPage(page, 'page', true).then(() => page >= pages - 1)
      }
      get atStart() {
@@ -3107,7 +3119,7 @@
          return this.#adjacentIndex(1) == null && this.page >= this.pages - 2
      }
      #adjacentIndex(dir) {
-@@ -1060,14 +3009,24 @@
+@@ -1060,14 +3021,24 @@
      async #turnPage(dir, distance) {
          if (this.#locked) return
          this.#locked = true
@@ -3140,7 +3152,7 @@
      }
      prev(distance) {
          return this.#turnPage(-1, distance)
-@@ -1089,6 +3048,52 @@
+@@ -1089,6 +3060,52 @@
          const index = this.sections.findLastIndex(section => section.linear !== 'no')
          return this.goTo({ index })
      }
@@ -3193,7 +3205,7 @@
      getContents() {
          if (this.#view) return [{
              index: this.#index,
-@@ -1097,8 +3102,52 @@
+@@ -1097,8 +3114,52 @@
          }]
          return []
      }
@@ -3246,7 +3258,7 @@
          const $$styles = this.#styleMap.get(this.#view?.document)
          if (!$$styles) return
          const [$beforeStyle, $style] = $$styles
-@@ -1108,21 +3157,44 @@
+@@ -1108,21 +3169,44 @@
              $style.textContent = style
          } else $style.textContent = styles
  

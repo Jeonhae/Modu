@@ -490,7 +490,7 @@
              }
          }
          const label = this.#tocProgress.getProgress(index)?.label ?? ''
-@@ -405,12 +706,54 @@
+@@ -405,12 +706,52 @@
      }
      #createOverlayer({ doc, index }) {
          const overlayer = new Overlayer()
@@ -504,8 +504,7 @@
 +            this.renderer?.hasAttribute?.('external-reflow-input')
 +            || doc?.documentElement?.hasAttribute?.('data-modu-reflow-external-input')
 +        )
-+        if (!isExternalReflowInput()) {
-+            // Distinguish a genuine tap on a highlight from a drag-select that
++        // Distinguish a genuine tap on a highlight from a drag-select that
 +            // happens to end over one. Without this, dragging a selection across
 +            // highlighted text fires `click` and is mistaken for an annotation
 +            // activation, which blocks selecting highlighted words.
@@ -547,11 +546,10 @@
 +                    this.#emit('show-annotation', { value, index, range })
 +                }
 +            }, false)
-+        }
  
          const list = this.#searchResults.get(index)
          if (list) for (const item of list) this.addAnnotation(item)
-@@ -423,9 +766,17 @@
+@@ -423,9 +764,17 @@
          const resolved = await this.goTo(value)
          if (resolved) {
              const { index, anchor } = resolved
@@ -572,7 +570,7 @@
          }
      }
      getCFI(index, range) {
-@@ -589,8 +940,9 @@
+@@ -589,8 +938,9 @@
              this.renderer.scrollToAnchor(range, true)), granularity)
      }
      startMediaOverlay() {

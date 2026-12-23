@@ -2167,7 +2167,14 @@ export class Paginator extends HTMLElement {
         this.#afterScroll('scroll')
         return true
     }
-    handleExternalSwipe({ dx = 0, dy = 0, elapsed = 0, width = 0 } = {}) {
+    handleExternalSwipe({
+        dx = 0,
+        dy = 0,
+        elapsed = 0,
+        width = 0,
+        velocityX = null,
+        velocityY = null,
+    } = {}) {
         if (this.scrolled || !this.#view || this.#viewScale > 1) return false
         const scale = finitePositive(this.#viewScale, 1)
         const primary = this.#vertical ? finiteNumber(dy, 0) : finiteNumber(dx, 0)
@@ -2178,7 +2185,12 @@ export class Paginator extends HTMLElement {
         )
         if (!(pageSize > 0)) return false
         const duration = finiteNumber(elapsed, 0)
-        const logicalVelocity = duration > 0 ? -logicalPrimary / duration : 0
+        const recentPrimaryVelocity = this.#vertical ? velocityY : velocityX
+        const hasRecentVelocity = typeof recentPrimaryVelocity === 'number'
+            && Number.isFinite(recentPrimaryVelocity)
+        const logicalVelocity = hasRecentVelocity
+            ? recentPrimaryVelocity / scale
+            : duration > 0 ? -logicalPrimary / duration : 0
         const displaced = Math.abs(logicalPrimary) > pageSize * 0.2
         const flicked = Math.abs(logicalVelocity) > 0.15
         if (!displaced && !flicked) {

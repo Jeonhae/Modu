@@ -95,6 +95,36 @@ describe("reflow pointer router", () => {
         router.detach();
     });
 
+    it("emits multi-touch start only on the first transition and move for a third touch", () => {
+        const onPointer = vi.fn();
+        const onMultiTouch = vi.fn();
+        const { target } = createCapturingTarget();
+        const router = new ReflowPointerRouter({ onPointer, onMultiTouch });
+        router.attach(target);
+        target.dispatchEvent(pointerEvent("pointerdown", { pointerType: "touch", pointerId: 1 }));
+        target.dispatchEvent(pointerEvent("pointerdown", { pointerType: "touch", pointerId: 2 }));
+        target.dispatchEvent(pointerEvent("pointerdown", { pointerType: "touch", pointerId: 3 }));
+        const startCalls = onMultiTouch.mock.calls.filter(([phase]) => phase === "start");
+        expect(startCalls).toHaveLength(1);
+        expect(onMultiTouch).toHaveBeenLastCalledWith("move", [
+            expect.objectContaining({ pointerId: 1 }),
+            expect.objectContaining({ pointerId: 2 }),
+            expect.objectContaining({ pointerId: 3 }),
+        ]);
+        expect(router.getActiveTouchCount()).toBe(3);
+        target.dispatchEvent(pointerEvent("pointermove", { pointerType: "touch", pointerId: 3, clientX: 80, clientY: 90 }));
+        expect(onMultiTouch).toHaveBeenLastCalledWith("move", expect.arrayContaining([
+            expect.objectContaining({ pointerId: 3, clientX: 80, clientY: 90 }),
+        ]));
+        target.dispatchEvent(pointerEvent("pointerup", { pointerType: "touch", pointerId: 1 }));
+        target.dispatchEvent(pointerEvent("pointerup", { pointerType: "touch", pointerId: 2 }));
+        expect(onMultiTouch).not.toHaveBeenCalledWith("end", []);
+        target.dispatchEvent(pointerEvent("pointerup", { pointerType: "touch", pointerId: 3 }));
+        expect(onMultiTouch).toHaveBeenLastCalledWith("end", []);
+        expect(router.getActiveTouchCount()).toBe(0);
+        router.detach();
+    });
+
     it.each([
         ["pen", true],
         ["pen", false],

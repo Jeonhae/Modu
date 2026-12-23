@@ -335,6 +335,14 @@ export class FoliateEngine {
         startTime: number;
         lastClientX: number;
         lastClientY: number;
+        doc: Document | null;
+        sectionIndex: number;
+        lastMoveTime: number | null;
+        lastMoveX: number;
+        lastMoveY: number;
+        velocityX: number;
+        velocityY: number;
+        velocitySamples: number;
         moved: boolean;
         selecting: boolean;
         scrolling: boolean;
@@ -473,8 +481,9 @@ export class FoliateEngine {
     };
 
     private readonly handleReflowWindowKeyDown = (event: KeyboardEvent): void => {
-        if (!this.reflowScrollController.isActive()) return;
         if (isInkShortcutEditableTarget(event.target)) return;
+        this.clearReflowTouchSelectionForKeyboard();
+        if (!this.reflowScrollController.isActive()) return;
         switch (event.key) {
             case 'ArrowLeft':
             case 'ArrowRight':
@@ -1079,11 +1088,46 @@ export class FoliateEngine {
         }
     }
 
+    private getActiveReflowSelectionContext(): {
+        doc: Document | null;
+        sectionIndex: number;
+    } | null {
+        const pointer = this.reflowSelectionPointer;
+        if (pointer?.selectionStarted) {
+            return { doc: pointer.doc, sectionIndex: pointer.sectionIndex };
+        }
+        const touch = this.reflowTouchGesture;
+        if (touch?.selecting) {
+            return { doc: touch.doc, sectionIndex: touch.sectionIndex };
+        }
+        if (this.reflowHandleDragDoc) {
+            const layer = this.reflowInputBridge.getLayer();
+            if (layer?.doc === this.reflowHandleDragDoc
+                && typeof layer.index === 'number') {
+                return { doc: layer.doc, sectionIndex: layer.index };
+            }
+        }
+        return null;
+    }
+
+    private clearReflowTouchSelectionForKeyboard(): void {
+        if (!this.reflowSelectionTouchSelection) return;
+        this.reflowSelectionTouchSelection = false;
+        this.refreshReflowSelectionHandles();
+    }
+
     private handleReflowScrollBoundary(intent: { dx: number; dy: number }): void {
-        if (this.flow !== 'scroll' || !this.view?.renderer) return;
+        const renderer = this.view?.renderer as any;
+        if (this.flow !== 'scroll' || !renderer) return;
         if (Date.now() < this.selectionNavLockUntil) return;
-        const delta = Math.abs(intent.dy) >= Math.abs(intent.dx) ? intent.dy : intent.dx;
+        const delta = renderer.scrollProp === 'scrollLeft'
+            ? intent.dx
+            : intent.dy;
         if (!Number.isFinite(delta) || Math.abs(delta) < 0.5) return;
+        const atBoundary = delta > 0
+            ? renderer.atEnd === true
+            : renderer.atStart === true;
+        if (atBoundary) return;
         this.reflowScrollController.cancel('navigation');
         if (delta > 0) void this.next();
         else void this.prev();
@@ -1533,6 +1577,14 @@ export class FoliateEngine {
                 startTime: Date.now(),
                 lastClientX: input.clientX,
                 lastClientY: input.clientY,
+                doc,
+                sectionIndex,
+                lastMoveTime: Number.isFinite(input.timeStamp) ? input.timeStamp! : Date.now(),
+                lastMoveX: input.clientX,
+                lastMoveY: input.clientY,
+                velocityX: 0,
+                velocityY: 0,
+                velocitySamples: 0,
                 moved: false,
                 selecting: false,
                 scrolling: false,
@@ -1623,6 +1675,7 @@ export class FoliateEngine {
         );
 
         if (phase === 'move') {
+            this.updateReflowTouchVelocity(gesture, input);
             if (this.pendingActivationClient
                 && Math.hypot(
                     input.clientX - this.pendingActivationClient.x,
@@ -1783,7 +1836,18 @@ export class FoliateEngine {
                 } catch {
                     width = 0;
                 }
-                renderer.handleExternalSwipe({ dx, dy, elapsed, width });
+                renderer.handleExternalSwipe({
+                    dx,
+                    dy,
+                    elapsed,
+                    width,
+                    ...(gesture.velocitySamples > 0
+                        ? {
+                            velocityX: gesture.velocityX,
+                            velocityY: gesture.velocityY,
+                        }
+                        : {}),
+                });
                 return;
             }
             if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
@@ -1804,6 +1868,28 @@ export class FoliateEngine {
                 this.options.onViewportTap?.();
             }
         }
+    }
+
+    private updateReflowTouchVelocity(
+        gesture: NonNullable<FoliateEngine['reflowTouchGesture']>,
+        input: ReflowPointerInput,
+    ): void {
+        const time = typeof input.timeStamp === 'number' && Number.isFinite(input.timeStamp)
+            ? input.timeStamp
+            : Date.now();
+        const lastTime = gesture.lastMoveTime;
+        const dx = gesture.lastMoveX - input.clientX;
+        const dy = gesture.lastMoveY - input.clientY;
+        if (lastTime !== null && Number.isFinite(time) && time > lastTime) {
+            const dt = time - lastTime;
+            const alpha = 0.7;
+            gesture.velocityX = alpha * (dx / dt) + (1 - alpha) * gesture.velocityX;
+            gesture.velocityY = alpha * (dy / dt) + (1 - alpha) * gesture.velocityY;
+            gesture.velocitySamples += 1;
+        }
+        gesture.lastMoveTime = Number.isFinite(time) ? time : null;
+        gesture.lastMoveX = input.clientX;
+        gesture.lastMoveY = input.clientY;
     }
 
     private handleReflowMultiTouch(
@@ -1832,7 +1918,7 @@ export class FoliateEngine {
             first.clientX - second.clientX,
             first.clientY - second.clientY,
         ));
-        if (phase === 'start' || !this.reflowPinch) {
+        if (!this.reflowPinch) {
             const scale = this.getViewScale();
             this.reflowPinch = {
                 startDistance: distance,
@@ -2637,6 +2723,7 @@ export class FoliateEngine {
                     win.addEventListener('keydown', (ev: KeyboardEvent) => {
                         const editable = isInkShortcutEditableTarget(ev.target);
                         if (editable) return;
+                        this.clearReflowTouchSelectionForKeyboard();
                         if (this.reflowScrollController.isActive()) {
                             switch (ev.key) {
                                 case 'ArrowLeft':
@@ -2711,19 +2798,38 @@ export class FoliateEngine {
 
         this.view.addEventListener('relocate', (e: any) => {
             const detail = e.detail;
-            if (detail?.reason !== 'selection') {
-                this.cancelReflowGesture('navigation');
-            }
-            this.syncReflowInputSurface();
-            if (this.inkInteraction.hasActiveGesture()) {
-                this.cancelActiveInkGesture();
-            }
             const renderer = this.view?.renderer as any;
             const relocateSectionIndex = typeof detail?.index === 'number'
                 ? detail.index
                 : typeof detail?.section?.current === 'number'
                     ? detail.section.current
                     : -1;
+            const relocateReason = detail?.reason;
+            const activeSelection = this.getActiveReflowSelectionContext();
+            const preserveSelection = relocateReason !== 'selection'
+                && (relocateReason === 'page'
+                    || relocateReason === 'snap'
+                    || relocateReason === 'scroll')
+                && activeSelection !== null
+                && relocateSectionIndex >= 0
+                && activeSelection.sectionIndex === relocateSectionIndex;
+            const preserveScroll = relocateReason === 'scroll'
+                && (this.reflowScrollController.isActive()
+                    || Boolean(this.reflowTouchGesture?.scrolling));
+            if (relocateReason !== 'selection' && !preserveSelection && !preserveScroll) {
+                this.cancelReflowGesture('navigation');
+            }
+            this.syncReflowInputSurface();
+            if (preserveSelection) {
+                const stillActive = this.getActiveReflowSelectionContext();
+                if (stillActive
+                    && stillActive.sectionIndex === relocateSectionIndex) {
+                    this.refreshReflowSelectionHandles();
+                }
+            }
+            if (this.inkInteraction.hasActiveGesture()) {
+                this.cancelActiveInkGesture();
+            }
             if (this.inkRenderer.shouldInvalidateForPagination(relocateSectionIndex)) {
                 // Async font/image reflow can repaginate a section without an
                 // outer resize/setter call; relocate reports the new page
