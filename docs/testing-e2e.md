@@ -752,6 +752,12 @@ and run one session without restarting the app:
    reader (true deactivation/visibility hidden) and confirm unfinished stroke/selection
    is discarded without committing. Confirm keyboard selection (Shift+Arrow), Ctrl+A,
    Escape/Undo/Redo and `Shift+Arrow` panning still work with the iframe focused.
+   On Windows/WebView2 with a Wacom pen, also make a pen stroke, keep the pen hovering
+   over reflow content while Alt+Tabbing away and back, then confirm without reopening
+   the reader that pen draw/erase, Highlight, ordinary selection and page interaction
+   work, a second pointer is rejected while drawing, and a pen can drag re-displayed
+   touch-origin handles (create or re-show them with a touch long-press after focus
+   return if deactivation hid them).
 8. **Section replacement and panels:** navigate chapters and replace a section while a
    stroke/selection/momentum is active; confirm cancellation with no stale geometry or
    ghost ink, surfaces/handles rebind to the new view, and handles stay above the surface
@@ -771,7 +777,8 @@ and run one session without restarting the app:
    section root alongside expando flags, and `touch-action: none` is effective on the
    parent surface across Paged/Scroll/zoom/tool states with no duplicate page turn or
    stray gesture. Confirm runtime selection handles appear only for touch-origin
-   selections/handle drags (mouse/pen selections are handle-free), clamp inward at the
+   selections/handle drags (mouse/pen selections are handle-free), can be dragged by
+   mouse or pen including an idle non-primary pen after focus loss, clamp inward at the
    viewport edge with the 16 px inset, and disappear on non-editable keyboard input.
 
 ### Browser and Android WebView touch/stylus regression
@@ -798,11 +805,14 @@ ABI, Android/WebView version, device details as in the Android checklist above):
    Long-press inside an existing highlight selects a word instead of opening the popover,
    while a clean tap opens the popover. Tap/drag on the start/end runtime handles updates
    selection, commits once on release, and `pointercancel`/lost capture cancels without
-   committing or leaving stale handles; handles are touch-only, clamp inward at the
-   viewport edge, reposition on zoom/scroll/page/section changes, sit above the surface
-   below parent popovers, and disappear on non-editable keyboard input. Selection-edge
-   auto-pan works in zoomed Paged, touch selections never auto-turn, and external Scroll
-   selections do not auto-pan or auto-turn.
+   committing or leaving stale handles; handles appear only for touch-origin selections
+   or handle drags (mouse/pen selections stay handle-free) and a visible handle can be
+   dragged by mouse or pen, including an idle non-primary pen after focus loss; they
+   clamp inward at the viewport edge, reposition on zoom/scroll/page/section changes,
+   sit above the surface below parent popovers, and disappear on non-editable keyboard
+   input.
+   Selection-edge auto-pan works in zoomed Paged, touch selections never auto-turn, and
+   external Scroll selections do not auto-pan or auto-turn.
 4. **Stylus and tool behavior:** test an Android stylus if available (and synthetic pen
    in Chromium): Pen/Eraser draw/erase at the visually indicated location across zoom/
    DPR, Highlighter and ordinary selection work after drawing, tool switching does not
