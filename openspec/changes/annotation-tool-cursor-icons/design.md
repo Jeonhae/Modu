@@ -1,0 +1,118 @@
+# Design
+
+## Context
+
+See `proposal.md` for motivation. `src/features/reader/lib/annotation-tool-cursors.ts` is already the single source of truth for the four active-tool cursors: it produces 32×32 inline-SVG data URLs, hotspots, native fallbacks, final CSS cursor values, and the reflow/PDF/comic tool mappings. All reader surfaces consume `annotationToolCursorCss(tool)` without building cursor strings locally, so their pointer routing, scope, restoration, and auto-hide behavior are independent of the glyph artwork.
+
+The annotation panel (`ReaderAnnotationPanel.tsx`) uses Lucide outline icons (`lucide-react` 1.77.0): `Pencil` for Pen, `Eraser` for Eraser, `Highlighter` for Highlight, and `Type` for PDF Text. Lucide icons are 24×24 `fill="none"` paths with a 2px round-cap/round-join stroke. The current cursor glyphs are bespoke filled/illustrated shapes that do not share this visual language.
+
+The agreed direction is **Precision Ink**: cursor-adapted Lucide geometry drawn in Modu's existing ink/paper/lime palette, with a double-stroke contrast halo and a concentric hotspot dot. It keeps the panel-icon motif recognisable without naively scaling 16px panel icons or introducing another icon library.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- Make each active-tool cursor immediately recognizable as the cursor counterpart of its annotation-panel icon.
+- Keep the glyph legible on light, sepia, dark, and image page backgrounds without filling the interior or hiding upcoming text.
+- Use only Modu's existing ink (`#141416`), paper (`#f7f7f2`), and accent lime (`#c6f135`) colours; add no gradients, shadows, translucency, or extra decoration.
+- Preserve the 32×32 canvas, fixed hotspots, native fallbacks, resolver API, and every surface's existing cursor lifecycle.
+- Keep cursor payloads inline, dependency-free at runtime, and as small as practical.
+
+**Non-Goals:**
+
+- No change to pointer routing, drawing/erasing/selection/note placement, PDF/comic integration, reflow auto-hide behavior or settings UI, touch behavior, or content-area cursor scope.
+- No new preference, precise-crosshair setting, theme-reactive/dynamic cursor generation, persisted data, sync, or CSP change.
+- No runtime rendering of React icon components or loading of `lucide-react` into the cursor module.
+- No new static cursor assets in `public/` (inline data URLs must continue to work in section iframes and shadow roots).
+
+## Decisions
+
+### Free icon source: keep Lucide's panel geometry
+
+Use the `lucide-react` 1.77.0 source paths for `Pencil`, `Eraser`, `Highlighter`, and `Type`, embedded as constants in `annotation-tool-cursors.ts` inside the existing 32×32 SVG root. Do not import `lucide-react` or render React components for the cursor: an image cursor must be a standalone SVG data URL, a runtime dependency would grow the cursor path and startup chunk, and the geometry is fixed.
+
+Lucide is free for commercial use under the ISC licence (preserve the copyright and permission notice), and `Type` derives from Feather under the MIT licence. No paid icons, new packages, or downloaded assets are required. Other free libraries were reviewed and rejected for this change:
+
+| Library | Licence | Why not selected |
+| --- | --- | --- |
+| **Lucide** | ISC; `Type` derives from Feather MIT | Already used by the annotation panel; exact `Pencil`/`Eraser`/`Highlighter`/`Type` glyphs; 24×24 unfilled round-cap outline style is the natural cursor source. **Selected.** |
+| Tabler Icons | MIT | Strong outline set, but not the panel's icon family; switching would expand scope to the panel or create a visual mismatch. |
+| Phosphor Icons | MIT (open-source core) | More rounded and available in several weights, but also outside the current panel dependency and would require matching panel changes. |
+| Material Symbols | Apache-2.0 | Complete set, but heavier and more solid-looking than the existing thin panel outlines; adds a licence notice and dependency for no visual match. |
+| Bootstrap Icons | MIT | Designed on a 16×16 filled-path grid; direct scaling to a 32×32 outline cursor is less natural. |
+| Font Awesome Free | CC BY 4.0 icons; many Regular styles Pro | Requires attribution and leans solid; poor fit for a three-tone outline cursor. |
+
+Add a source comment above the path constants containing the Lucide ISC notice and copyright line, plus the Feather MIT notice for `Type`, referencing `lucide-react` 1.77.0. Keep the notice complete; do not add a dependency or runtime fetch.
+
+### Precision Ink geometry and optical sizing
+
+Keep the existing 32×32 transparent canvas and `viewBox="0 0 32 32"`. Fit each 24×24 path set so the visible glyph occupies roughly 20–24px within a ~28×28 safe area, leaving at least ~2px of clear space for the halo. Do not mechanically scale the 16px panel rendering: translate and scale each set so the tool's action point lands on its existing hotspot. Transforms may be written as a `<g transform="translate(...) scale(...)">` around the source paths or as equivalent precomputed path data; the generated data URL stays static and encoded once at module load.
+
+| Tool | Panel icon | Cursor glyph / anchor | Action marker | Hotspot | Fallback |
+| --- | --- | --- | --- | --- | --- |
+| Pen | `Pencil` | 45° outline pencil with its drawing tip at the lower-left hotspot; body extends up/right, retaining the tail divider but dropping unnecessary detail | ~6px three-circle action dot centered at the tip | `(6, 26)` | `crosshair` |
+| Eraser | `Eraser` | Slanted outline eraser with its lower-left leading corner on the hotspot; keep the mid-body divider | ~6px three-circle action dot at the leading corner | `(6, 26)` | `crosshair` |
+| Highlight | `Highlighter` | Compact outline highlighter with its working edge at the lower-left hotspot and body above/right of the text line | ~6px three-circle action dot at the working edge | `(6, 26)` | `text` |
+| PDF Text | `Type` | Plain outline `T` with its top-left anchor on the hotspot | None | `(5, 5)` | `copy` |
+
+Hotspots remain the fixed values above; any visual alignment nudge is applied to the glyph transform, not to the hotspot/fallback contract.
+
+### Three-colour palette and double-stroke halo
+
+Use only the existing Modu colours:
+
+| Token / role | Colour | Use |
+| --- | --- | --- |
+| Ink outline | `#141416` | Main glyph stroke, middle action-dot ring |
+| Paper halo | `#f7f7f2` | Wide outer glyph halo, outer action-dot ring |
+| Accent lime | `#c6f135` | Action-dot core only; the single saturated element |
+
+Render each icon path twice, both times with `fill="none"`, `stroke-linecap="round"`, and `stroke-linejoin="round"`:
+
+1. A wider light halo underneath — `ANNOTATION_CURSOR_HALO` (`#f7f7f2`, replacing the old fill constant) at 5px stroke width.
+2. A thinner dark inner line on top — `ANNOTATION_CURSOR_OUTLINE` (`#141416`) at 2.25px stroke width.
+
+The 2.25px ink stroke gives the 32px cursor enough weight while keeping the Lucide line character; the 5px paper halo creates a light outer edge around it. On light paper the halo blends in and leaves a clean ink outline; on dark pages and images the halo lifts the outline off the background. The unfilled interior avoids covering page text or reading as a white sticker. Duplicating the path is simpler and more portable than SVG filters or `paint-order` tricks, which may rasterize inconsistently in cursor images.
+
+Rejected alternatives: raw Lucide strokes without a halo (too thin/faint at 32px on varied page backgrounds), solid white-filled outlines (occludes text and looks like a system sticker), simple scaling of panel icons without hotspot alignment, and the current filled illustrations (disconnected from the panel). Theme-reactive SVG colours were rejected because external cursor images cannot resolve document CSS variables and would need regeneration on theme changes.
+
+### Concentric lime action dots for Pen, Eraser, and Highlight
+
+Replace the old crosshair and interior accent shapes with one concentric dot centred on the hotspot for Pen, Eraser, and Highlight. Draw it after the outline so it sits on top, using three stacked circles:
+
+- Paper outer circle: radius `3.0` (`#f7f7f2`) — ~6px total diameter.
+- Ink middle ring: radius `2.2` (`#141416`).
+- Lime core: radius `1.3` (`#c6f135`, the accent colour token used by the cursor module).
+
+The ink and paper rings keep the lime core visible on both light and dark backgrounds, while the lime core marks exactly where the tool draws, erases, or selects. It is the only saturated colour in the cursor. PDF Text keeps no dot: a text note is anchored from its top-left corner rather than dragged along a point, and the panel's `Type` icon is purely typographic. Its outline `T` alone marks the anchor at `(5, 5)`.
+
+### Rationale from comparable tools and platform guidance
+
+- **Desktop pointer standards:** Windows and macOS pointers rely on a contrasting outer edge around a dark body so they remain visible on changing backgrounds, and custom cursors are designed on a small pixel grid (commonly 32×32) with a keyword fallback. The paper halo/ink stroke pair and the mandatory native fallback follow that practice.
+- **Precision drawing tools:** Excalidraw, Zotero, draw.io, and note/PDF apps commonly use crosshairs or small dots for drawing tools because they avoid covering content; users also complain when crosshairs are too large or cursors disappear against light or dark pages. The compact unfilled glyph plus the small hotspot dot aims for that precision without a full-page crosshair.
+- **Annotation-panel consistency:** Note and PDF tools consistently use outline pencil, eraser, highlighter, and `T` metaphors in their panels, while their page cursors often do not echo them. Matching the panel motif gives immediate tool recognition; the Precision Ink adjustments make it work as a 32×32 cursor rather than a scaled-down panel icon.
+
+### Module and surface contract
+
+Keep `ANNOTATION_TOOL_CURSORS`, `annotationToolCursorCss`, the mapping helpers, CSS string format (`url("data:image/svg+xml,...") x y, fallback`), 32×32 dimensions, and `encodeURIComponent` encoding unchanged. The fill constant is renamed to `ANNOTATION_CURSOR_HALO`; no surface module imports it, so only the cursor module and its tests need updating. Surface modules continue to call the resolver, so no changes are needed in `PDFAnnotationLayer.tsx`, `PdfPageCanvas.tsx`, `pdfjs-engine.css`, reflow bridge/surface/engine, or comic interaction code.
+
+Update `tests/annotation-tool-cursors.test.ts` to assert the new visual contract while keeping the existing validity, hotspot, fallback, mapping, size, encoding, and colour-token assertions: all four SVGs decode to valid XML with explicit 32×32 dimensions and no raw `#`; every glyph uses unfilled outline paths with both halo and outline stroke colours, round caps/joins, and no gradients/shadows; Pen/Eraser/Highlight contain the three stacked action-dot circles centred on their hotspot and include the lime accent; PDF Text contains no accent dot/colour; all hotspots and fallbacks remain unchanged and within bounds. Existing surface cursor tests compare against `annotationToolCursorCss(...)`, so they continue to cover lifecycle behavior without edits.
+
+### Documentation and verification
+
+Describe the Precision Ink cursor scheme — unfilled panel-aligned outline glyphs in the ink/paper/lime palette, the 5px halo behind a 2.25px dark stroke, the ~6px three-ring lime action dot, and dot-free PDF Text `T` — in `docs/reader.md`, `docs/annotations.md`, `docs/modules.md`, `docs/user/highlights-and-notes.md`, and `docs/user/annotate-pdfs.md` while keeping the existing behavior, fallbacks, content scope, and 32×32 accessibility limitation notes. Update `docs/testing-e2e.md` checklist rows 1–2 to ask for the panel-aligned outline glyphs, halo, action-dot proportions, eraser leading-corner alignment, and highlighter occlusion check; keep rows 3–6 unchanged. Update the unreleased `CHANGELOG.md` entry. Manual verification remains evidence-only: do not mark checklist rows passed without observing them on Windows/WebView2.
+
+## Risks / Trade-offs
+
+- **Lucide line still faint on busy page images** → Every glyph includes the 5px paper halo, 2.25px ink stroke, and round caps/joins; tests assert the colours, stroke attributes, and unfilled rendering, and the manual checklist checks light/sepia/dark/image backgrounds and 100%/150%/200% scaling. Tuning those values later requires updating tests and this design, but never the hotspots or resolver API.
+- **Action dot has only an ~0.8–0.9px ring at 100% scaling** → The chosen radii (`3.0`/`2.2`/`1.3`) keep the dot compact at ~6px while retaining distinct paper, ink, and lime layers; tests assert all three circles centred on the hotspot, and manual verification checks legibility at 100% scaling. Lime appears only in the small core so it does not dominate the glyph on bright pages.
+- **Eraser leading-corner alignment is visually ambiguous** → Align the glyph transform so the lower-left slanted leading corner lands on `(6, 26)`, then verify click/drag coordinates agree with the visible corner during manual verification; adjust glyph placement only, never the fixed hotspot.
+- **Highlighter occlusion or oversized footprint** → Scale/place the highlighter body above and to the right of the lower-left working edge, keep the glyph compact and unfilled, and verify long English/CJK/RTL selection on white, sepia, and dark pages.
+- **PDF Text anchor with no accent dot** → Keep the `T`'s top-left at `(5, 5)` and verify note placement agrees with that anchor; the removed sticky-note/accent styling matches the panel's `Type` icon.
+- **Old test assertions encode bespoke shapes** → Update only the visual assertions in `tests/annotation-tool-cursors.test.ts`; do not weaken validity, hotspot, fallback, mapping, or surface lifecycle assertions, and do not touch behavioral tests that already compare against the shared resolver.
+- **Licence obligations for copied geometry** → Include the Lucide ISC notice and the Feather MIT notice for `Type` in the module comment; no dependency or asset changes are needed.
+- **Windows high-contrast/large-pointer users** → Existing limitation remains documented and unchanged: custom 32×32 cursors do not follow Windows pointer schemes; native keyword fallbacks remain the accessible fallback.
+
+## Migration Plan
+
+No persisted data, settings, annotation, or sync migration is required. Reverting the cursor module, its test updates, and documentation restores the previous artwork completely. The implementation updates docs and the manual checklist alongside the glyph change, verifies `tests/annotation-tool-cursors.test.ts` plus the focused reflow/PDF/comic cursor tests and the project gates, and leaves the Windows/WebView2 checklist rows unpassed until someone runs and records the actual observation.
