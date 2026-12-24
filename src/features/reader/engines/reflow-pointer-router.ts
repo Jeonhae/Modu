@@ -64,6 +64,11 @@ export class ReflowPointerRouter {
         return this.touchPointers.size;
     }
 
+    private normalizeTrackedPrimary(input: ReflowPointerInput, wasTouch: boolean): ReflowPointerInput {
+        if (wasTouch || input.isPrimary) return input;
+        return { ...input, isPrimary: true };
+    }
+
     cancelActive(): void {
         const pointerId = this.activePointerId;
         if (pointerId === null) return;
@@ -108,22 +113,25 @@ export class ReflowPointerRouter {
             this.handlers.onPointer("down", input);
             return;
         }
-        if (input.isPrimary === false || input.button !== 0) return;
+        if (input.button !== 0) return;
+        if (input.isPrimary === false && input.pointerType !== "pen") return;
         if (this.activePointerId !== null || this.multiTouchActive) return;
         if (this.pointers.has(input.pointerId)) return;
         this.expectedCaptureLoss.delete(input.pointerId);
+        const accepted = this.normalizeTrackedPrimary(input, false);
         this.activePointerId = input.pointerId;
-        this.pointers.set(input.pointerId, input);
+        this.pointers.set(input.pointerId, accepted);
         this.capturePointer(input.pointerId);
-        this.handlers.onPointer("down", input);
+        this.handlers.onPointer("down", accepted);
     };
 
     private readonly handlePointerMove = (event: PointerEvent): void => {
         const pointerId = this.readPointerId(event);
         if (!this.pointers.has(pointerId)) return;
-        const input = this.readInput(event, true);
+        const wasTouch = this.touchPointers.has(pointerId);
+        const input = this.normalizeTrackedPrimary(this.readInput(event, true), wasTouch);
         this.pointers.set(pointerId, input);
-        if (this.touchPointers.has(pointerId)) {
+        if (wasTouch) {
             this.touchPointers.set(pointerId, input);
             if (this.multiTouchActive) {
                 this.handlers.onMultiTouch?.("move", [...this.touchPointers.values()]);
@@ -176,12 +184,13 @@ export class ReflowPointerRouter {
         if (!this.pointers.has(pointerId)) return;
         const wasTouch = this.touchPointers.has(pointerId);
         const wasMultiTouch = this.multiTouchActive;
+        const normalized = this.normalizeTrackedPrimary(input, wasTouch);
         this.removeTrackedPointer(pointerId);
         if (wasTouch && wasMultiTouch) return;
         if (pointerId !== this.activePointerId) return;
         this.activePointerId = null;
         this.releaseCapture(pointerId);
-        this.handlers.onPointer(phase, input);
+        this.handlers.onPointer(phase, normalized);
     }
 
     private removeTrackedPointer(pointerId: number): ReflowPointerInput | undefined {

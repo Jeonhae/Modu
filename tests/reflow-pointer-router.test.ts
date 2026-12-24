@@ -449,4 +449,151 @@ describe("reflow pointer router", () => {
         expect(onPointer).toHaveBeenLastCalledWith("down", expect.objectContaining({ pointerId: 7 }));
         router.detach();
     });
+
+    it("accepts consecutive idle non-primary pen gestures and normalizes down/move/up to primary", () => {
+        const onPointer = vi.fn();
+        const { target } = createCapturingTarget();
+        const router = new ReflowPointerRouter({ onPointer });
+        router.attach(target);
+
+        target.dispatchEvent(pointerEvent("pointerdown", { pointerId: 11, pointerType: "pen", isPrimary: false }));
+        target.dispatchEvent(pointerEvent("pointermove", { pointerId: 11, pointerType: "pen", isPrimary: false, clientX: 30 }));
+        target.dispatchEvent(pointerEvent("pointerup", { pointerId: 11, pointerType: "pen", isPrimary: false, clientX: 40 }));
+        target.dispatchEvent(pointerEvent("pointerdown", { pointerId: 12, pointerType: "pen", isPrimary: false }));
+        target.dispatchEvent(pointerEvent("pointerup", { pointerId: 12, pointerType: "pen", isPrimary: false }));
+
+        expect(onPointer.mock.calls.map(([phase, event]) => [phase, event.pointerId, event.isPrimary])).toEqual([
+            ["down", 11, true],
+            ["move", 11, true],
+            ["up", 11, true],
+            ["down", 12, true],
+            ["up", 12, true],
+        ]);
+        expect(router.isActive()).toBe(false);
+        router.detach();
+    });
+
+    it("normalizes tracked non-touch move/up by tracked membership and leaves touch isPrimary as reported", () => {
+        const onPointer = vi.fn();
+        const { target } = createCapturingTarget();
+        const router = new ReflowPointerRouter({ onPointer });
+        router.attach(target);
+
+        target.dispatchEvent(pointerEvent("pointerdown", { pointerId: 21, pointerType: "pen", isPrimary: false }));
+        target.dispatchEvent(pointerEvent("pointermove", { pointerId: 21, pointerType: "", isPrimary: false, clientX: 30 }));
+        target.dispatchEvent(pointerEvent("pointermove", { pointerId: 21, pointerType: "mouse", isPrimary: false, clientX: 40 }));
+        target.dispatchEvent(pointerEvent("pointerup", { pointerId: 21, pointerType: "mouse", isPrimary: false, clientX: 50 }));
+
+        expect(onPointer.mock.calls.map(([phase, event]) => [phase, event.pointerId, event.isPrimary, event.pointerType])).toEqual([
+            ["down", 21, true, "pen"],
+            ["move", 21, true, "mouse"],
+            ["move", 21, true, "mouse"],
+            ["up", 21, true, "mouse"],
+        ]);
+
+        onPointer.mockClear();
+        target.dispatchEvent(pointerEvent("pointerdown", { pointerId: 22, pointerType: "touch", isPrimary: true }));
+        target.dispatchEvent(pointerEvent("pointermove", { pointerId: 22, pointerType: "touch", isPrimary: false, clientX: 30 }));
+        target.dispatchEvent(pointerEvent("pointermove", { pointerId: 22, pointerType: "touch", isPrimary: true, clientX: 40 }));
+        target.dispatchEvent(pointerEvent("pointerup", { pointerId: 22, pointerType: "touch", isPrimary: false, clientX: 50 }));
+
+        expect(onPointer.mock.calls.map(([phase, event]) => [phase, event.isPrimary])).toEqual([
+            ["down", true],
+            ["move", false],
+            ["move", true],
+            ["up", false],
+        ]);
+        expect(router.isActive()).toBe(false);
+        router.detach();
+    });
+
+    it("normalizes non-primary pen cancellation and stored-pointer cancel paths to primary", () => {
+        const onPointer = vi.fn();
+        const { target } = createCapturingTarget();
+        const router = new ReflowPointerRouter({ onPointer });
+        router.attach(target);
+
+        target.dispatchEvent(pointerEvent("pointerdown", { pointerId: 31, pointerType: "pen", isPrimary: false }));
+        target.dispatchEvent(pointerEvent("pointercancel", { pointerId: 31, pointerType: "pen", isPrimary: false }));
+        expect(onPointer).toHaveBeenLastCalledWith("cancel", expect.objectContaining({ pointerId: 31, isPrimary: true }));
+
+        target.dispatchEvent(pointerEvent("pointerdown", { pointerId: 32, pointerType: "pen", isPrimary: false }));
+        router.cancelActive();
+        expect(onPointer).toHaveBeenLastCalledWith("cancel", expect.objectContaining({ pointerId: 32, isPrimary: true }));
+
+        target.dispatchEvent(pointerEvent("pointerdown", { pointerId: 33, pointerType: "pen", isPrimary: false }));
+        target.dispatchEvent(pointerEvent("lostpointercapture", { pointerId: 33, pointerType: "pen", isPrimary: false }));
+        expect(onPointer).toHaveBeenLastCalledWith("cancel", expect.objectContaining({ pointerId: 33, isPrimary: true }));
+
+        target.dispatchEvent(pointerEvent("pointerdown", { pointerId: 34, pointerType: "pen", isPrimary: false }));
+        target.dispatchEvent(pointerEvent("pointermove", { pointerId: 34, pointerType: "", isPrimary: false, clientX: 30 }));
+        router.cancelActive();
+        expect(onPointer).toHaveBeenLastCalledWith("cancel", expect.objectContaining({ pointerId: 34, isPrimary: true }));
+
+        target.dispatchEvent(pointerEvent("pointerdown", { pointerId: 35, pointerType: "pen", isPrimary: false }));
+        target.dispatchEvent(pointerEvent("pointermove", { pointerId: 35, pointerType: "mouse", isPrimary: false, clientX: 30 }));
+        target.dispatchEvent(pointerEvent("lostpointercapture", { pointerId: 35, pointerType: "mouse", isPrimary: false }));
+        expect(onPointer).toHaveBeenLastCalledWith("cancel", expect.objectContaining({ pointerId: 35, isPrimary: true }));
+
+        target.dispatchEvent(pointerEvent("pointerdown", { pointerId: 36, pointerType: "pen", isPrimary: false }));
+        target.dispatchEvent(pointerEvent("pointermove", { pointerId: 36, pointerType: "mouse", isPrimary: false, clientX: 30 }));
+        target.dispatchEvent(pointerEvent("pointerdown", { pointerType: "touch", pointerId: 37, isPrimary: true, clientX: 60 }));
+        expect(onPointer).toHaveBeenCalledWith("cancel", expect.objectContaining({ pointerId: 36, isPrimary: true }));
+        expect(onPointer).toHaveBeenCalledWith("down", expect.objectContaining({ pointerId: 37, isPrimary: true }));
+        target.dispatchEvent(pointerEvent("pointerup", { pointerType: "touch", pointerId: 37, isPrimary: true, clientX: 60 }));
+        expect(router.isActive()).toBe(false);
+        router.detach();
+    });
+
+    it("keeps reported non-primary state on touch cancelActive and lostpointercapture", () => {
+        const onPointer = vi.fn();
+        const { target } = createCapturingTarget();
+        const router = new ReflowPointerRouter({ onPointer });
+        router.attach(target);
+
+        target.dispatchEvent(pointerEvent("pointerdown", { pointerType: "touch", pointerId: 41, isPrimary: false }));
+        target.dispatchEvent(pointerEvent("pointermove", { pointerType: "touch", pointerId: 41, isPrimary: false, clientX: 30 }));
+        router.cancelActive();
+        expect(onPointer).toHaveBeenLastCalledWith("cancel", expect.objectContaining({ pointerId: 41, isPrimary: false }));
+
+        target.dispatchEvent(pointerEvent("pointerdown", { pointerType: "touch", pointerId: 42, isPrimary: false }));
+        target.dispatchEvent(pointerEvent("pointermove", { pointerType: "touch", pointerId: 42, isPrimary: false, clientX: 30 }));
+        target.dispatchEvent(pointerEvent("lostpointercapture", { pointerType: "touch", pointerId: 42, isPrimary: false }));
+        expect(onPointer).toHaveBeenLastCalledWith("cancel", expect.objectContaining({ pointerId: 42, isPrimary: false }));
+        expect(router.isActive()).toBe(false);
+        router.detach();
+    });
+
+    it("keeps non-primary mouse/unknown, secondary buttons, and active-gesture pointers rejected", () => {
+        const onPointer = vi.fn();
+        const { target, setPointerCapture } = createCapturingTarget();
+        const router = new ReflowPointerRouter({ onPointer });
+        router.attach(target);
+
+        target.dispatchEvent(pointerEvent("pointerdown", { pointerId: 61, pointerType: "mouse", isPrimary: false }));
+        target.dispatchEvent(pointerEvent("pointerdown", { pointerId: 62, pointerType: "unknown", isPrimary: false }));
+        target.dispatchEvent(pointerEvent("pointerdown", { pointerId: 63, pointerType: "pen", isPrimary: false, button: 2 }));
+        target.dispatchEvent(pointerEvent("pointerdown", { pointerId: 64, pointerType: "mouse", isPrimary: true, button: 2 }));
+        target.dispatchEvent(pointerEvent("pointerdown", { pointerId: 65, pointerType: "pen", isPrimary: true, button: 2 }));
+        expect(onPointer).not.toHaveBeenCalled();
+        expect(setPointerCapture).not.toHaveBeenCalled();
+        expect(router.isActive()).toBe(false);
+
+        target.dispatchEvent(pointerEvent("pointerdown", { pointerId: 66, pointerType: "pen", isPrimary: false }));
+        target.dispatchEvent(pointerEvent("pointerdown", { pointerId: 67, pointerType: "pen", isPrimary: false, clientX: 50 }));
+        target.dispatchEvent(pointerEvent("pointermove", { pointerId: 67, pointerType: "pen", isPrimary: false, clientX: 60 }));
+        target.dispatchEvent(pointerEvent("pointerup", { pointerId: 67, pointerType: "pen", isPrimary: false, clientX: 60 }));
+        expect(onPointer.mock.calls.map(([phase, event]) => [phase, event.pointerId])).toEqual([["down", 66]]);
+        expect(setPointerCapture).toHaveBeenCalledTimes(1);
+        expect(setPointerCapture).toHaveBeenCalledWith(66);
+
+        target.dispatchEvent(pointerEvent("pointermove", { pointerId: 66, pointerType: "pen", isPrimary: false, clientX: 30 }));
+        target.dispatchEvent(pointerEvent("pointerup", { pointerId: 66, pointerType: "pen", isPrimary: false, clientX: 30 }));
+        expect(onPointer.mock.calls.map(([phase, event]) => [phase, event.pointerId])).toEqual([
+            ["down", 66],
+            ["move", 66],
+            ["up", 66],
+        ]);
+        router.detach();
+    });
 });

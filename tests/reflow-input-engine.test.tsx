@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FoliateEngine } from "../src/features/reader/engines/foliate-engine";
-import { INK_PREVIEW_KEY } from "../src/features/reader/engines/foliate-ink-core";
+import {
+    INK_PREVIEW_KEY,
+    buildReflowInkAnnotationV2,
+} from "../src/features/reader/engines/foliate-ink-core";
 import {
     SELECTION_CAPTURE_DELAY,
     SELECTION_TOUCH_SETTLE_DELAY,
@@ -2317,6 +2320,214 @@ describe("runtime reflow input engine integration", () => {
             expect(document.querySelector("[data-modu-reflow-input-surface]")).toBeNull();
             expect((h.doc as any).__modu_reflow_external_input).toBeUndefined();
             expect((h.engine as any).inkInteraction.externalReflowInput).toBe(false);
+        } finally {
+            h.cleanup();
+        }
+    });
+
+    it("draws and commits external ink from an idle non-primary pen across consecutive gestures", () => {
+        const h = makeEngineHarness();
+        try {
+            h.engine.setInkDrawing({
+                tool: "pen",
+                color: "blue",
+                widthLevel: 2,
+                bookId: "book-1",
+                onAdd: h.onInkAdd,
+            });
+            const surface = h.surface()!;
+            for (const pointerId of [7, 8]) {
+                dispatchPointer(surface, "pointerdown", {
+                    pointerType: "pen", pointerId, clientX: 30, clientY: 30, isPrimary: false,
+                });
+                expect((h.engine as any).inkInteraction.hasActiveGesture()).toBe(true);
+                dispatchPointer(surface, "pointermove", {
+                    pointerType: "pen", pointerId, clientX: 70, clientY: 50, isPrimary: false,
+                });
+                dispatchPointer(surface, "pointerup", {
+                    pointerType: "pen", pointerId, clientX: 90, clientY: 70, isPrimary: false,
+                });
+                expect((h.engine as any).inkInteraction.hasActiveGesture()).toBe(false);
+            }
+            expect(h.engine.getInkAnnotations()).toHaveLength(2);
+            expect(h.onInkAdd).toHaveBeenCalledTimes(2);
+        } finally {
+            h.cleanup();
+        }
+    });
+
+    it("erases an existing reflow stroke with an idle non-primary pen", () => {
+        const h = makeEngineHarness();
+        try {
+            const onRemove = vi.fn();
+            h.engine.setInkDrawing({ tool: "eraser", bookId: "book-1", onRemove });
+            const annotation = buildReflowInkAnnotationV2({
+                id: "seed-stroke",
+                bookId: "book-1",
+                sectionIndex: 0,
+                color: "blue",
+                widthLevel: 2,
+                points: [
+                    { kind: "section", fx: 0.05, fy: 0.2 },
+                    { kind: "section", fx: 0.35, fy: 0.2 },
+                ],
+            });
+            expect(annotation).not.toBeNull();
+            (h.engine as any).inkRenderer.addLocalStroke(annotation!, {
+                sectionIndex: 0,
+                doc: h.doc,
+                points: [{ x: 20, y: 20 }, { x: 100, y: 20 }],
+            });
+            expect(h.engine.getInkAnnotations()).toHaveLength(1);
+
+            const surface = h.surface()!;
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "pen", pointerId: 9, clientX: 30, clientY: 30, isPrimary: false,
+            });
+            dispatchPointer(surface, "pointermove", {
+                pointerType: "pen", pointerId: 9, clientX: 90, clientY: 30, isPrimary: false,
+            });
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "pen", pointerId: 9, clientX: 90, clientY: 30, isPrimary: false,
+            });
+
+            expect(h.engine.getInkAnnotations()).toHaveLength(0);
+            expect(onRemove).toHaveBeenCalledTimes(1);
+            expect(onRemove.mock.calls[0][0].id).toBe("seed-stroke");
+        } finally {
+            h.cleanup();
+        }
+    });
+
+    it("starts Highlight and ordinary selection from an idle non-primary pen", () => {
+        vi.useFakeTimers();
+        try {
+            for (const tool of ["highlighter", "none"] as const) {
+                const h = makeEngineHarness();
+                try {
+                    h.engine.setReflowActiveTool(tool);
+                    const controller = (h.engine as any).selectionController;
+                    const beginSpy = vi.spyOn(controller, "beginExternalSelection");
+                    const updateSpy = vi.spyOn(controller, "updateExternalSelection");
+                    const endSpy = vi.spyOn(controller, "endExternalSelection");
+                    const surface = h.surface()!;
+
+                    dispatchPointer(surface, "pointerdown", {
+                        pointerType: "pen", pointerId: 31, clientX: 30, clientY: 30, isPrimary: false,
+                    });
+                    expect(beginSpy).toHaveBeenCalledWith(expect.objectContaining({
+                        pointerId: 31,
+                        pointerType: "pen",
+                        sectionIndex: 0,
+                        x: 10,
+                        y: 20,
+                    }));
+                    dispatchPointer(surface, "pointermove", {
+                        pointerType: "pen", pointerId: 31, clientX: 130, clientY: 30, isPrimary: false,
+                    });
+                    expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({
+                        pointerType: "pen",
+                        x: 110,
+                        y: 20,
+                    }));
+                    dispatchPointer(surface, "pointerup", {
+                        pointerType: "pen", pointerId: 31, clientX: 130, clientY: 30, isPrimary: false,
+                    });
+                    expect(endSpy).toHaveBeenCalledWith(expect.objectContaining({
+                        pointerType: "pen",
+                    }));
+                    vi.advanceTimersByTime(SELECTION_CAPTURE_DELAY + 5);
+                    expect(h.onTextSelected).toHaveBeenCalledTimes(1);
+                    expect(h.onTextSelected.mock.calls[0][0]).toMatchObject({
+                        sectionIndex: 0,
+                        text: "Hello",
+                    });
+                } finally {
+                    h.cleanup();
+                }
+            }
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("handles idle non-primary pen clicks as highlight activation and viewport taps", () => {
+        const h = makeEngineHarness();
+        try {
+            const range = h.doc.createRange();
+            range.setStart(h.doc.querySelector("p")!.firstChild as Text, 0);
+            range.setEnd(h.doc.querySelector("p")!.firstChild as Text, 5);
+            h.overlayer.hitTest.mockReturnValue(["annotation-1", range] as any);
+            (h.engine as any).annotations = new Map([[
+                "a1",
+                {
+                    id: "a1",
+                    bookId: "book-1",
+                    type: "highlight",
+                    location: "annotation-1",
+                    selectedText: "Hello",
+                    color: "yellow",
+                    createdAt: new Date(),
+                },
+            ]]);
+            const surface = h.surface()!;
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "pen", pointerId: 41, clientX: 30, clientY: 30, isPrimary: false,
+            });
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "pen", pointerId: 41, clientX: 30, clientY: 30, isPrimary: false,
+            });
+            expect(h.onHighlightActivated).toHaveBeenCalledTimes(1);
+            expect(h.onViewportTap).not.toHaveBeenCalled();
+
+            h.overlayer.hitTest.mockReturnValue([]);
+            (h.doc as any).elementFromPoint = vi.fn(() => null);
+            (h.engine as any)._lastAnnotationActivatedAt = 0;
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "pen", pointerId: 42, clientX: 30, clientY: 30, isPrimary: false,
+            });
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "pen", pointerId: 42, clientX: 30, clientY: 30, isPrimary: false,
+            });
+            expect(h.onViewportTap).toHaveBeenCalledTimes(1);
+        } finally {
+            h.cleanup();
+        }
+    });
+
+    it("ignores a second idle non-primary pen while another pen gesture is active", () => {
+        const h = makeEngineHarness();
+        try {
+            h.engine.setInkDrawing({
+                tool: "pen",
+                color: "blue",
+                widthLevel: 2,
+                bookId: "book-1",
+                onAdd: h.onInkAdd,
+            });
+            const surface = h.surface()!;
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "pen", pointerId: 61, clientX: 30, clientY: 30, isPrimary: false,
+            });
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "pen", pointerId: 62, clientX: 200, clientY: 300, isPrimary: false,
+            });
+            dispatchPointer(surface, "pointermove", {
+                pointerType: "pen", pointerId: 62, clientX: 220, clientY: 320, isPrimary: false,
+            });
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "pen", pointerId: 62, clientX: 220, clientY: 320, isPrimary: false,
+            });
+            expect((h.engine as any).inkInteraction.hasActiveGesture()).toBe(true);
+            expect(h.onInkAdd).not.toHaveBeenCalled();
+            dispatchPointer(surface, "pointermove", {
+                pointerType: "pen", pointerId: 61, clientX: 70, clientY: 50, isPrimary: false,
+            });
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "pen", pointerId: 61, clientX: 90, clientY: 70, isPrimary: false,
+            });
+            expect(h.engine.getInkAnnotations()).toHaveLength(1);
+            expect(h.onInkAdd).toHaveBeenCalledTimes(1);
         } finally {
             h.cleanup();
         }
