@@ -99,6 +99,10 @@ import {
     createReaderTextSelection,
     type ReaderTextSelection,
 } from '../lib/selection-payload';
+import {
+    annotationCursorToolForReflowTool,
+    annotationToolCursorCss,
+} from "../lib/annotation-tool-cursors";
 
 const READER_SEARCH_EXACT_LIMIT = 120;
 const MIN_READER_ZOOM_LEVEL = 0.2;
@@ -921,9 +925,8 @@ export class FoliateEngine {
     }
 
     private toolCursorForActiveTool(): ReflowInputCursor {
-        if (this.reflowActiveTool === 'pen' || this.reflowActiveTool === 'eraser') return 'crosshair';
-        if (this.reflowActiveTool === 'highlighter') return 'text';
-        return 'default';
+        const tool = annotationCursorToolForReflowTool(this.reflowActiveTool);
+        return tool ? annotationToolCursorCss(tool) : 'default';
     }
 
     private setReflowDesiredCursor(cursor: ReflowInputCursor): void {

@@ -6,6 +6,10 @@ import {
     type ReflowPoint,
 } from "../lib/reflow-input-geometry";
 import type { ReflowInputCursor } from "./reflow-input-surface";
+import {
+    annotationCursorToolForReflowTool,
+    annotationToolCursorCss,
+} from "../lib/annotation-tool-cursors";
 
 export type { ReflowPoint } from "../lib/reflow-input-geometry";
 
@@ -156,8 +160,8 @@ export class ReflowInputBridge {
         target: ReflowPointTarget,
         activeTool: ReflowActiveTool = "none",
     ): ReflowInputCursor {
-        if (activeTool === "pen" || activeTool === "eraser") return "crosshair";
-        if (activeTool === "highlighter") return "text";
+        const toolCursor = annotationCursorToolForReflowTool(activeTool);
+        if (toolCursor) return annotationToolCursorCss(toolCursor);
         if (target.kind === "interactive" || target.kind === "highlight") return "pointer";
         if (target.kind === "text") return "text";
         return "default";

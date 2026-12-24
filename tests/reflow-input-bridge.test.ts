@@ -7,6 +7,7 @@ import {
     type ReflowRendererLike,
 } from "../src/features/reader/engines/reflow-input-bridge";
 import type { ReflowInputCursor } from "../src/features/reader/engines/reflow-input-surface";
+import { annotationToolCursorCss } from "../src/features/reader/lib/annotation-tool-cursors";
 
 function makeLayer(doc: Document, overlayer?: any): ReflowContentLayer {
     return {
@@ -336,9 +337,9 @@ describe("reflow input bridge", () => {
             "pointer",
             "text",
             "default",
-            "crosshair",
-            "crosshair",
-            "text",
+            annotationToolCursorCss("pen"),
+            annotationToolCursorCss("eraser"),
+            annotationToolCursorCss("highlight"),
             "default",
         ]);
     });

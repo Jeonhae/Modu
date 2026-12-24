@@ -9,6 +9,10 @@ import {
     SELECTION_CAPTURE_DELAY,
     SELECTION_TOUCH_SETTLE_DELAY,
 } from "../src/features/reader/lib/selection-lifecycle";
+import { annotationToolCursorCss } from "../src/features/reader/lib/annotation-tool-cursors";
+
+const PEN_CURSOR = annotationToolCursorCss("pen");
+const HIGHLIGHT_CURSOR = annotationToolCursorCss("highlight");
 
 function mockRect(element: Element, left: number, top: number, width: number, height: number) {
     Object.defineProperty(element, "getBoundingClientRect", {
@@ -359,9 +363,9 @@ describe("runtime reflow input engine integration", () => {
             expect(surface.style.cursor).toBe("pointer");
 
             h.engine.setInkDrawing({ tool: "pen", color: "blue", widthLevel: 2, bookId: "book-1" });
-            expect(surface.style.cursor).toBe("crosshair");
+            expect(surface.style.cursor).toBe(PEN_CURSOR);
             h.engine.setReflowActiveTool("highlighter");
-            expect(surface.style.cursor).toBe("text");
+            expect(surface.style.cursor).toBe(HIGHLIGHT_CURSOR);
             h.engine.setReflowActiveTool("none");
             expect(surface.style.cursor).toBe("default");
 
@@ -969,36 +973,36 @@ describe("runtime reflow input engine integration", () => {
 
             // Tool/flow changes show the tool cursor and clear any idle timer.
             h.engine.setReflowActiveTool("pen");
-            expect(surface.style.cursor).toBe("crosshair");
+            expect(surface.style.cursor).toBe(PEN_CURSOR);
             vi.advanceTimersByTime(2000);
-            expect(surface.style.cursor).toBe("crosshair");
+            expect(surface.style.cursor).toBe(PEN_CURSOR);
             hoverText();
             vi.advanceTimersByTime(1000);
             expect(surface.style.cursor).toBe("none");
             h.engine.setFlow("scroll");
-            expect(surface.style.cursor).toBe("crosshair");
+            expect(surface.style.cursor).toBe(PEN_CURSOR);
 
             // Loading/error disable resets and shows the cursor, then hides timer cleanly.
             hoverText();
             vi.advanceTimersByTime(1000);
             expect(surface.style.cursor).toBe("none");
             h.engine.setReflowInputEnabled(false);
-            expect(surface.style.cursor).toBe("crosshair");
+            expect(surface.style.cursor).toBe(PEN_CURSOR);
             h.engine.setReflowInputEnabled(true);
-            expect(surface.style.cursor).toBe("crosshair");
+            expect(surface.style.cursor).toBe(PEN_CURSOR);
 
             // Blur and visibility deactivation reset the cursor and clear the timer.
             hoverText();
             vi.advanceTimersByTime(1000);
             expect(surface.style.cursor).toBe("none");
             window.dispatchEvent(new Event("blur"));
-            expect(surface.style.cursor).toBe("crosshair");
+            expect(surface.style.cursor).toBe(PEN_CURSOR);
             hoverText();
             vi.advanceTimersByTime(1000);
             expect(surface.style.cursor).toBe("none");
             Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
             document.dispatchEvent(new Event("visibilitychange"));
-            expect(surface.style.cursor).toBe("crosshair");
+            expect(surface.style.cursor).toBe(PEN_CURSOR);
             Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
 
             // Section replacement resets cursor/timeout and has no stale hidden state.
@@ -1019,7 +1023,7 @@ describe("runtime reflow input engine integration", () => {
             Object.defineProperty(secondDoc, "defaultView", { configurable: true, value: h.win });
             h.setLayer({ mount: secondMount, frame: secondFrame, doc: secondDoc, overlayer: h.overlayer });
             h.engine.syncReflowInputSurface();
-            expect(surface.style.cursor).toBe("crosshair");
+            expect(surface.style.cursor).toBe(PEN_CURSOR);
 
             // Destroy clears the idle timer.
             dispatchPointer(surface, "pointermove", {

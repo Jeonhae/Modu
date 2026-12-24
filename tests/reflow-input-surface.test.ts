@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReflowInputSurface } from "../src/features/reader/engines/reflow-input-surface";
+import { annotationToolCursorCss } from "../src/features/reader/lib/annotation-tool-cursors";
 
 afterEach(() => {
     document.body.innerHTML = "";
@@ -40,11 +41,11 @@ describe("reflow input surface", () => {
         expect(surface.element.style.touchAction).toBe("none");
 
         surface.setToolCursor("pen");
-        expect(surface.element.style.cursor).toBe("crosshair");
+        expect(surface.element.style.cursor).toBe(annotationToolCursorCss("pen"));
         surface.setToolCursor("eraser");
-        expect(surface.element.style.cursor).toBe("crosshair");
+        expect(surface.element.style.cursor).toBe(annotationToolCursorCss("eraser"));
         surface.setToolCursor("highlighter");
-        expect(surface.element.style.cursor).toBe("text");
+        expect(surface.element.style.cursor).toBe(annotationToolCursorCss("highlight"));
         surface.setToolCursor("none");
         expect(surface.element.style.cursor).toBe("default");
     });

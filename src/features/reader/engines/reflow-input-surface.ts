@@ -1,9 +1,6 @@
-export type ReflowInputCursor =
-    | "default"
-    | "pointer"
-    | "text"
-    | "crosshair"
-    | "none";
+import { annotationCursorToolForReflowTool, annotationToolCursorCss } from "../lib/annotation-tool-cursors";
+
+export type ReflowInputCursor = string;
 
 export class ReflowInputSurface {
     readonly element: HTMLDivElement;
@@ -53,15 +50,8 @@ export class ReflowInputSurface {
     }
 
     setToolCursor(tool: "none" | "pen" | "eraser" | "highlighter"): void {
-        if (tool === "pen" || tool === "eraser") {
-            this.setCursor("crosshair");
-            return;
-        }
-        if (tool === "highlighter") {
-            this.setCursor("text");
-            return;
-        }
-        this.setCursor("default");
+        const cursorTool = annotationCursorToolForReflowTool(tool);
+        this.setCursor(cursorTool ? annotationToolCursorCss(cursorTool) : "default");
     }
 
     private applyPointerEvents(): void {
