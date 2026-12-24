@@ -14,6 +14,10 @@ import {
 import { cn } from "../../../core/lib/utils";
 import type { Annotation, HighlightColor, InkPagePayload } from "../../../core/types";
 import { viewRotation } from "../engines/pdf-rotation";
+import {
+    annotationCursorToolForPdfMode,
+    annotationToolCursorCss,
+} from "../lib/annotation-tool-cursors";
 import { quantize, simplifyStroke } from "../lib/ink-stroke";
 import {
     canonicalPointToDisplay,
@@ -906,17 +910,21 @@ export function PDFAnnotationLayer({
         };
     }, [canvasSize.height, canvasSize.width, scale, textNoteEditor]);
 
+    const toolCursor = mode === "pen" || mode === "text" || mode === "erase"
+        ? annotationCursorToolForPdfMode(mode)
+        : null;
+    const toolCursorCss = toolCursor ? annotationToolCursorCss(toolCursor) : undefined;
+
     return (
         <div
             ref={layerRef}
             className={cn(
                 "absolute inset-0 z-20",
-                mode === "pen" && "cursor-crosshair touch-none",
-                mode === "text" && "cursor-copy touch-none",
-                mode === "erase" && "cursor-not-allowed touch-none",
+                (mode === "pen" || mode === "text" || mode === "erase") && "touch-none",
                 (mode === "pen" || mode === "erase") && "select-none",
                 (mode === "none" || mode === "highlight") && "pointer-events-none",
             )}
+            style={toolCursorCss ? { cursor: toolCursorCss } : undefined}
             onContextMenu={handleLayerContextMenu}
             onDragStart={handleLayerDragStart}
             onPointerDown={handleLayerPointerDown}
@@ -1043,6 +1051,7 @@ export function PDFAnnotationLayer({
                                 color: "var(--color-text-inverse)",
                                 borderColor: "var(--color-overlay-medium)",
                                 pointerEvents: mode === "text" ? "auto" : "none",
+                                cursor: "pointer",
                             }}
                             onPointerDown={(event) => {
                                 event.stopPropagation();
@@ -1071,6 +1080,7 @@ export function PDFAnnotationLayer({
                         backgroundColor: "var(--color-surface)",
                         borderColor: "var(--color-border)",
                         borderRadius: "var(--radius-md, 6px)",
+                        cursor: "default",
                     }}
                     onPointerDown={(event) => {
                         event.stopPropagation();
@@ -1108,6 +1118,7 @@ export function PDFAnnotationLayer({
                             backgroundColor: "var(--color-background)",
                             borderColor: "var(--color-border)",
                             borderRadius: "var(--radius-sm, 4px)",
+                            cursor: "text",
                         }}
                     />
                     <div className="mt-3 flex items-center justify-end gap-2">
@@ -1117,6 +1128,7 @@ export function PDFAnnotationLayer({
                             style={{
                                 color: "var(--color-text-secondary)",
                                 borderRadius: "var(--radius-sm, 4px)",
+                                cursor: "pointer",
                             }}
                             onClick={() => setTextNoteEditor(null)}
                         >
@@ -1127,6 +1139,7 @@ export function PDFAnnotationLayer({
                             className="px-3 py-1.5 text-[11px] bg-[var(--color-accent)] text-[var(--color-accent-contrast)] hover:opacity-90 transition-opacity"
                             style={{
                                 borderRadius: "var(--radius-sm, 4px)",
+                                cursor: "pointer",
                             }}
                             onClick={saveTextNoteEditor}
                         >

@@ -7,6 +7,7 @@ import { getHighlightSolidColor } from "../src/core/lib/design-tokens";
 import { INK_WIDTH_VALUES } from "../src/core/lib/ink-annotation";
 import { viewRotation } from "../src/features/reader/engines/pdf-rotation";
 import { groupPdfAnnotationsByPage } from "../src/features/reader/lib/pdf-annotation-pages";
+import { annotationToolCursorCss } from "../src/features/reader/lib/annotation-tool-cursors";
 import type { Annotation, HighlightColor, InkPagePayload } from "../src/core/types";
 
 // @ts-expect-error React 19 act environment flag
@@ -1069,5 +1070,54 @@ describe("PDFAnnotationLayer eraser", () => {
         expect(harness.releasePointerCapture).toHaveBeenCalledWith(30);
         dispatchPointer(harness.layer, "pointerup", { buttons: 0, pointerId: 30 });
         expect(harness.onAnnotationAdd).not.toHaveBeenCalled();
+    });
+
+    it("uses shared icon cursors on the PDF annotation layer and clears them outside point tools", () => {
+        const harness = renderLayer({ mode: "pen" });
+        expect(harness.layer.style.cursor).toBe(annotationToolCursorCss("pen"));
+        harness.rerender({ mode: "erase" });
+        expect(harness.layer.style.cursor).toBe(annotationToolCursorCss("eraser"));
+        harness.rerender({ mode: "text" });
+        expect(harness.layer.style.cursor).toBe(annotationToolCursorCss("text"));
+        harness.rerender({ mode: "highlight" });
+        expect(harness.layer.style.cursor).toBe("");
+        harness.rerender({ mode: "pen" });
+        expect(harness.layer.style.cursor).toBe(annotationToolCursorCss("pen"));
+        harness.rerender({ mode: "none" });
+        expect(harness.layer.style.cursor).toBe("");
+    });
+
+    it("keeps pointer/default/text cursors on PDF text-note controls", () => {
+        const textNote = annotation({
+            id: "note-cursor-1",
+            type: "note",
+            location: "pdf:page:1",
+            pageNumber: 1,
+            pdfAnnotationType: "textNote",
+            textNoteContent: "My note",
+            noteContent: "My note",
+            selectedText: "My note",
+            color: "blue",
+            rect: { x: 200, y: 300, width: 18, height: 18 },
+            createdAt: new Date("2026-01-01T00:00:00.000Z"),
+        });
+        const harness = renderLayer({ mode: "text", annotations: [textNote] });
+        const marker = harness.container.querySelector<HTMLButtonElement>('button[title="My note"]');
+        expect(marker).toBeTruthy();
+        expect(marker!.style.cursor).toBe("pointer");
+        act(() => { marker!.click(); });
+        const textarea = harness.container.querySelector<HTMLTextAreaElement>("textarea");
+        expect(textarea).toBeTruthy();
+        const panel = textarea!.parentElement as HTMLElement;
+        expect(panel.style.cursor).toBe("default");
+        expect(textarea!.style.cursor).toBe("text");
+        const buttons = Array.from(harness.container.querySelectorAll<HTMLButtonElement>("button"));
+        const cancel = buttons.find((button) => button.textContent === "Cancel");
+        const save = buttons.find((button) => button.textContent === "Save");
+        expect(cancel).toBeTruthy();
+        expect(save).toBeTruthy();
+        expect(cancel!.style.cursor).toBe("pointer");
+        expect(save!.style.cursor).toBe("pointer");
+        expect(harness.layer.style.cursor).toBe(annotationToolCursorCss("text"));
     });
 });
