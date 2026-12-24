@@ -374,8 +374,11 @@ pointer or non-primary button is ignored while one interaction is active). A sho
 non-interactive, non-highlight target calls `onViewportTap` unless a multi-click selection
 occurred or an annotation activated within the last 420 ms. Hover hit-testing is
 animation-frame coalesced, ignores touch hover and active input, and sets the surface cursor
-to `pointer` over links/highlights, `text` over text (and Highlighter), `crosshair` for
-Pen/Eraser, or `default` over blank space. Cursor auto-hide is supported through
+to `pointer` over links/highlights, `text` over text, or `default` over blank space when no
+tool is active. While a tool is active the surface uses the shared inline-SVG icon cursor
+from `reader/lib/annotation-tool-cursors.ts` — Pen crosshair, Eraser leading corner,
+Highlighter chisel edge — with native fallbacks `crosshair`/`crosshair`/`text`, then returns
+to hover cursors when the tool exits. Cursor auto-hide is supported through
 `engine.setReflowCursorAutoHide(boolean)` (which sets/removes the Foliate view's
 `autohide-cursor` attribute and overrides the attribute as the default source) and hides the
 cursor after 1000 ms of inactivity when enabled, restoring it on movement/tool/state changes.
@@ -432,9 +435,8 @@ PDF.js is loaded on demand when the first PDF opens (only the reader chunk is pr
    - **Continuous (`scroll`)**: Virtualized DOM window with automatic layout measurement and smooth anchor restoration.
    - **Single Page (`paged`)**: Auto-fits page to screen (`page-fit`), centers using `m-auto` layout to prevent flex data-loss clipping, and keeps a ±2-page window pre-loaded for 0ms instant page turns.
 9. **Settings Persistence**: Zoom level, zoom mode, and presentation mode are saved per-book in `PdfViewState` within SQLite.
-10. **Canvas Theme Filters**: Dark mode (`.pdf-theme-dark` with CSS invert and hue rotation) and Sepia mode (`.pdf-theme-sepia` with warm tint) apply seamless eye-comfort filters to fixed-layout PDF canvases without re-rasterizing vector layers.
-11. **Logical Page Labels**: PDF.js `getPageLabels()` extracts publisher-defined roman numerals or appendix numbering (e.g. `iv (4 / 120)`). Labels are displayed in floating pills, formatted in titlebars, and resolved directly in page jump inputs (`goTo(target)`).
-12. **Rich Metadata**: Extracts PDF `creator`, `producer`, `pdfVersion`, and physical `pageSize` dimensions in the book info popover.
+10. **Logical Page Labels**: PDF.js `getPageLabels()` extracts publisher-defined roman numerals or appendix numbering (e.g. `iv (4 / 120)`). Labels are displayed in floating pills, formatted in titlebars, and resolved directly in page jump inputs (`goTo(target)`).
+11. **Rich Metadata**: Extracts PDF `creator`, `producer`, `pdfVersion`, and physical `pageSize` dimensions in the book info popover.
 
 **Runtime compatibility and failure diagnostics:** PDF.js is loaded from the `legacy` build (`pdfjs-dist/legacy/build/*`) for both the main module and worker; the legacy build bundles the compatibility polyfills required to run on the Windows WebView2 138.0.3351.95+ baseline (WebView2 138 lacks newer builtins). Runtime value imports in `src` (excluding the vendored `foliate-js` submodule) are guarded by `node scripts/check-pdfjs-imports.mjs` in `pnpm build`, while the worker URL, packaged worker resources, and Foliate wrapper import paths are configured separately. For a Tauri library PDF with a local path, opening tries the direct asset URL, then normalized native byte ranges, then a normalized whole-file fallback (provided-data and browser paths differ); Tauri `ArrayBuffer` responses preserve exact bytes, range failures reject promptly via the loading-task race, and failures classify into `empty`, `missing_or_unreadable`, `engine_failure`, or `data_not_provided` with stage diagnostics. Import-time and background PDF metadata/cover extraction failures are logged. CBR cover extraction, `%PDF-` header pre-validation, and the Foliate PDF wrapper's pre-existing resource/CSS paths remain out of scope; the Foliate wrapper uses legacy paths for import/path consistency only and is not the app's library PDF-open path.
 
@@ -456,6 +458,40 @@ Annotations are persisted both per-book in the `book_annotations` SQLite table a
 ### Unified panel and controller
 
 The top bar exposes a split annotation control. The primary button is named `Pen tool`, `Eraser tool`, `Highlight tool`, or `Text tool` and toggles the active annotation tool (`none -> pen`, active -> none) while staying highlighted while a tool is active; the adjacent `Annotation settings` disclosure control opens or closes the panel without changing the active tool and shows the active visual state while open. The controller owns independent `panelOpen` and `activeTool` (`none | pen | eraser | highlight | text`) states and derived `drawingMode` (`pen` or `eraser`). Only Pen/Eraser enter drawing mode; PDF Highlight/Text and reflowable Highlighter keep their text-selection behavior. With no active tool and the panel open, Color and Thickness are disabled while History and fixed-layout Page navigation remain usable. Ink colour (default blue) and width level (default medium, 1.5/3/5 CSS px at scale 1) persist as `readerSettings.inkColor` / `readerSettings.inkWidth`; highlight color (default yellow) persists separately as `readerSettings.highlightColor`. The non-modal `Annotation settings` panel is a `FloatingPanel` dialog (desktop top-right, narrow bottom sheet that leaves the reflowable `ReaderNavbar` reachable during drawing mode) with no interactive Backdrop and inert/aria-hidden closed state. Its scrollable body is grouped in order Mode, Color, Thickness, History, and fixed-layout Page. PDFs show Highlight and Text, reflowable formats show Highlight (`Highlight`, title `Highlight text`), and comics omit Highlight. Pen and PDF Text notes use the persisted ink colour; PDF Highlight and reflowable Highlighter use the persisted highlight colour; width buttons apply to Pen/Eraser and are disabled for Highlight/Text and no active tool. Closing the panel with `Close annotation settings` keeps the active tool. Escape, iframe Escape, Android back, and the top-bar Back action dismiss one annotation layer per activation in order: annotation panel, color picker/note editor/selection bubble, active tool, then the existing reader panel/mode/navigation/exit behavior. Opening another reader panel or mode closes the panel and clears the active annotation tool; the More menu is a transient overlay whose `Open annotation settings` item toggles the panel without changing the active tool, whose panel/mode items close the panel and clear the active annotation tool, and whose Fullscreen/Print items preserve annotation panel and active-tool state. Session history (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`, `Ctrl+Y`, ignored inside editable fields) covers drawn, erased and panel-deleted ink until the book or document changes.
+
+### Annotation tool cursors
+
+`src/features/reader/lib/annotation-tool-cursors.ts` is the sole resolver for the four
+32×32 two-tone inline-SVG cursors (light fill, `#141416` outline, small lime accent from
+`DEFAULT_ACCENT_COLOR`) and their action-point hotspots and native fallbacks: Pen (crosshair
+center `(6, 26)`, fallback `crosshair`), Eraser (leading corner `(6, 26)`, fallback
+`crosshair`), Highlight (compact chisel edge `(6, 26)`, fallback `text`), and PDF Text
+(top-left anchor `(5, 5)`, fallback `copy`). The resolver also owns reflow/PDF/comic tool
+mappings and final CSS values; no surface builds cursor strings locally. Inline SVG data
+URLs use safe encoding with no raw `#`, so the same value works in the main document,
+section iframes, and shadow roots.
+
+Reflow writes the icon cursor on the parent-document surface while Pen, Eraser, or
+Highlighter is active, including newly loaded/replaced sections and loading/error resets,
+and restores hover cursors on tool exit; existing auto-hide still writes `none` then restores
+the active icon. PDF Pen/Eraser/Text set the annotation-layer inline cursor (replacing the old
+Eraser `not-allowed`) and clear it for `none`/Highlight; Highlight is scoped to
+`.pdf-page-container[data-annotation-cursor="highlight"]` and inherits through `.textLayer`
+while text selection remains native, with the link layer absent while tools are active.
+Text mode keeps existing note markers and Cancel/Save `pointer`, the editor panel `default`,
+and its textarea `text`. Newly mounted or virtualized PDF pages receive the active mode's
+cursor immediately and restore after exit. Comic Pen/Eraser cursors are owned by comic
+drawing sessions only: paged iframe `documentElement`/`body` and continuous-scroll loaded
+page/image elements receive the icon, never the `.strip` scroller, blank tail, unloaded
+placeholders, or failed-page retry controls (whose shadow `.page button` keeps `pointer`).
+A per-session write-once snapshot map preserves original inline cursor values/priorities
+across Pen↔Eraser switches; originals restore on eviction/unload, tool exit, session detach,
+and teardown. Reloaded or newly loaded comic page/image elements receive the active tool
+cursor and capture their own prior cursor, and eviction restores then prunes the old target
+so no stale icon remains. Chrome, panels, popovers, scrollbars, and space outside the page keep normal
+cursors. Custom 32×32 cursors do not follow Windows pointer size, color, or high-contrast
+pointer schemes; the native keyword fallback remains usable. No precise-crosshair preference
+is added.
 
 ### Reflow anchors, rendering and coordinate space
 
@@ -489,7 +525,13 @@ Resolved point lists are cached per annotation id for the current `(section, lay
 
 CBZ/CBR comics use `ink.kind = "page"` with a persisted 1-based `pageNumber = sectionIndex + 1` (one comic image page per `comic-book.js` section), `location = ink:comic:{pageNumber}`, `type = "note"` and the ink placeholder text; the payload stores normalized `[0, 1]` image-relative points. `comic-ink-coordinates.ts` owns `comicPointToPage`/`pagePointToComic` (with explicit clamping for committed points and safe zero/negative/non-finite dimensions; raw conversion preserves out-of-bounds ratios for clipping decisions).
 
-Page ink renders only on its matching comic page in both comic flows. In paged fixed-layout mode each section's iframe page image rect is the page box; when fixed-layout supplies no overlayer the engine attaches an `Overlayer` ink group inside that section document, while a provided `content.overlayer` uses the existing frame/overlay offset conversion. The paged iframe's displayed-to-inner CSS pixel ratio (fixed-layout `fit-page`/numeric transform scale) divides path stroke widths so their on-screen thickness matches scroll/reflow ink. In continuous scroll mode (`modu-comic-strip`) each page's `<img>` element rect is the page box and each page hosts its own `Overlayer` ink group; `ComicStrip` exposes its current page elements and emits `load`/`unload` as page images arrive or are evicted so overlays are reattached, redrawn, or disposed and detached image style snapshots are pruned. Normalized points are transformed against the live image rect on every render, so resize, zoom, image load and paged↔scroll mode switches redraw strokes on their original page without moving them to another page. Malformed/unknown page payloads (including fewer than two points or invalid page numbers) are preserved in storage but skipped safely; page ink never enters text-highlight maps and the separate PDF annotation layer is unchanged.
+Page ink renders only on its matching comic page in both comic flows. In paged fixed-layout mode each section's iframe page image rect is the page box; when fixed-layout supplies no overlayer the engine attaches an `Overlayer` ink group inside that section document, while a provided `content.overlayer` uses the existing frame/overlay offset conversion. The paged iframe's displayed-to-inner CSS pixel ratio (fixed-layout `fit-page`/numeric transform scale) divides path stroke widths so their on-screen thickness matches scroll/reflow ink. In continuous scroll mode (`modu-comic-strip`) each page's `<img>` element rect is the page box and each page hosts its own `Overlayer` ink group; `ComicStrip` exposes its current page elements and emits `load`/`unload` as page images arrive or are evicted so overlays are reattached, redrawn, or disposed and detached image style snapshots are pruned. Normalized points are transformed against the live image rect on every render, so resize, zoom, image load and paged↔scroll mode switches redraw strokes on their original page without moving them to another page. Malformed/unknown page payloads (including fewer than two points or invalid page numbers) are preserved in storage but skipped safely; page ink never enters text-highlight maps and the separate PDF annotation layer is unchanged. While comic Pen or Eraser is active, the same drawing session also applies the shared icon
+cursor only to loaded paged page roots and scroll page/image elements, with native fallback:
+the write-once snapshot preserves original inline values/priorities across Pen↔Eraser
+switches, originals restore on eviction/unload, tool exit, session detach, and teardown, and
+new or reloaded page/image elements receive the active cursor and capture their own prior
+cursor while eviction restores then prunes the old target; the `.strip` scroller, blank tail,
+unloaded placeholders, and failed-page retry controls keep normal cursors.
 
 ### Drawing, erasing and cancellation
 
@@ -498,6 +540,13 @@ For reflowable documents while Pen or Eraser is active, input arrives through th
 `Reader.tsx` wires engine ink callbacks to extracted `applyReaderReflowInkAdd`/`applyReaderReflowInkRemove` helpers plus `recordInkHistory` so drawing, erasing, panel Ink-tab deletion and Undo/Redo each record exactly one session operation; the store roundtrip of an unchanged annotation is a no-op in the engine so freshly drawn strokes keep their seeded layout points until a real layout change. `useActiveDocumentAnnotations` subscribes to the active document slice keyed by `activeDocId` (a book id or `rss:{articleId}`), and `useInkEngineSync` pushes incremental add/update/remove diffs to the engine; `foliate-engine.ts` also handles direct engine navigation via `goToInkAnnotation` using the first anchor CFI/section or page identity without placeholder-text search. Shortcut handling is forwarded from a focused section iframe document (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`, `Ctrl+Y`, `Escape`, ignoring input/textarea/select/contenteditable targets) to the Reader ink controller, so the session history works while the iframe has focus; Escape closes the annotation panel or another open annotation overlay (color picker, note editor, or selection bubble) first, then exits the active annotation tool, matching the reader-level dismissal order.
 
 PDF ink uses canonical unrotated page coordinates converted through page rotation/zoom in `PDFAnnotationLayer`; new PDF strokes simplify displayed CSS-pixel points through the shared stroke rules (2 px minimum, 0.75 px tolerance, max 1024 points preserving endpoints), quantize legacy layer-local points to two decimals, and dual-write legacy `drawingData` + versioned `ink`, while legacy drawings remain best-effort under rotation (documented legacy rotation limitation). PDF Pen/Eraser modes suppress context menus, text selection/drag starts and non-primary buttons; highlight/text modes keep normal selection and context menus. Reflow strokes are enriched with the current chapter metadata (`chapterTitle`/`chapterIndex`, falling back to the article title or section) so Ink tab rows show a chapter/page location instead of a generic label. On PDFs the Eraser retains the legacy behavior (removes highlights, ink strokes and text notes touched). CBZ/CBR comics support page-anchored freehand ink in both Paged and Scroll modes with the ink-only whole-stroke Eraser; reflowable books and RSS articles use content-anchored ink. Pre-paginated (fixed-layout) EPUB remains a known limitation and stays on the reflow path. Ink remains excluded from Markdown/vault export and text annotation indexes; the `ink` payload is additive, so sync protocol and backup archive formats need no version bump (see `docs/sync.md`).
+
+While PDF Pen/Eraser/Text/Highlight is active, the page content shows the corresponding
+shared icon cursor: Pen/Eraser/Text on the annotation layer and Highlight via the
+page-container attribute and scoped CSS inheritance. Reader chrome, panels, popovers,
+scrollbars, and space outside the page keep normal cursors; PDF Text note controls (note
+markers, Cancel/Save, editor panel, and textarea) use the dedicated cursors described under
+Annotation tool cursors above.
 
 ### Browser mode and sync
 

@@ -82,6 +82,12 @@ Each new reflowable stroke is stored relative to the nearby text character, the 
 
 In CBZ/CBR comics, strokes are stored in normalized page coordinates relative to the page image. Each stroke stays on its original comic page when you resize the window, zoom, or switch between Paged and Scroll modes, and erasing affects only the page you touch. Ink in the Ink tab jumps back to the stroke's comic page without searching for placeholder text. PDFs use their own page ink behaviour, described under [Mark up a PDF](#mark-up-a-pdf).
 
+## What cursor shows the active tool?
+
+While Pen, Eraser, or Highlight is active, the pointer over reflowable book or RSS article content shows that tool's icon cursor; PDF pages show Pen, Eraser, Highlight, or PDF Text, and loaded comic pages show Pen or Eraser. Panels, toolbar controls, scrollbars, and space outside the page keep normal cursors. PDF Text shows its note cursor over page content, while existing note markers and Cancel/Save show the normal pointer, the note editor panel shows the default arrow, and the text field shows the text cursor. Comic Pen/Eraser show the icon only over loaded comic pages; blank space, unloaded pages, and failed-page retry buttons keep normal cursors. Exiting the tool restores your previous cursor.
+
+Each icon has a native fallback if the image cursor cannot be drawn. Custom 32×32 cursors do not follow Windows pointer size, colour, or high-contrast pointer schemes, so they remain fixed at 32×32; the native fallback remains usable. This change adds no precise-crosshair setting.
+
 ## Mark up a PDF
 
 PDFs use the same split top-bar controls — the active tool button (**Pen tool** / **Eraser tool** / **Highlight tool** / **Text tool**) and **Annotation settings** — and the panel's Mode group also includes **Text** for page notes. The mobile More menu entry shows **Annotation settings** and has the accessible name **Open annotation settings**.

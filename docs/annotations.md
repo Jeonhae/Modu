@@ -94,6 +94,27 @@ A primary left-click (desktop) or touch tap on an existing highlight opens `High
 4. Annotation data is saved via the same `libraryStore.addAnnotation()` path
 5. PDF-specific: rect data is stored for re-rendering highlights on reload
 
+### Annotation tool cursors
+
+Active annotation tools show a shared 32×32 two-tone icon cursor only over actionable
+content: Pen has a crosshair centered at the working tip `(6, 26)`, Eraser a sharp leading
+corner `(6, 26)`, Highlight a compact chisel edge `(6, 26)` kept above the text line, and
+PDF Text a top-left anchor `(5, 5)`. Each cursor ends with its native fallback (`crosshair`,
+`crosshair`, `text`, `copy`). Reflowable books/RSS use the parent input surface and keep
+existing hover cursors, auto-hide, and restoration; PDF Pen/Eraser/Text use the annotation
+layer inline cursor, PDF Highlight uses a page-container attribute and scoped CSS
+inheritance through `.textLayer` (the link layer is absent during tools), and comic
+Pen/Eraser cursors apply only to paged page roots and loaded continuous-scroll page/image
+elements. Chrome, panels, popovers, scrollbars, outside-page space, comic `.strip`/blank
+tail/unloaded placeholders/retry controls keep normal cursors. PDF Text note markers and
+Cancel/Save use `pointer`, the editor panel `default`, and the textarea `text`. Write-once
+snapshots preserve originals across tool switches; originals restore on tool exit, comic
+eviction/unload, session detach, and teardown. Newly loaded or replaced reflow sections and
+PDF pages receive the active cursor; new or reloaded comic page/image elements receive the
+active cursor and capture their own prior cursor, while eviction restores and prunes the old
+target, all without changing persisted annotations or input routing. Custom 32×32 cursors do not follow Windows pointer size, color, or high-contrast
+pointer schemes; the native fallback remains usable. There is no precise-crosshair setting.
+
 ### Freehand ink (PDF)
 
 New PDF pen strokes are stored twice: legacy `pdfAnnotationType: "drawing"` + `drawingData` for older clients, and a versioned `ink` page payload with normalized canonical coordinates on the unrotated page. Current builds render the `ink` payload once and transform it through the page's zoom and total rotation (`viewRotation` combines the viewer rotation with the PDF's intrinsic `/Rotate`). Historical records that only have `drawingData` still render from their original layer-local points, so those legacy strokes do not follow page rotation; old clients likewise ignore the canonical `ink` payload and render the dual-written legacy points. Unsupported or incomplete `ink` payloads fall back to legacy `drawingData` when present, and malformed legacy polylines (including point holes) are skipped rather than splicing distant segments into one stroke.

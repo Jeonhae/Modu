@@ -8,6 +8,12 @@ PDFs open in their own reader with the shared top-bar annotation controls. You c
 
 Click **Annotation settings** in the reader top bar (the **Pen tool** button beside it toggles the active annotation tool directly). The annotation panel opens with groups for Mode, Color, Thickness, History and Page; close it with **Close annotation settings** without turning off your active tool. The old lower-right floating tools button is no longer used. On mobile, the More menu also has an **Open annotation settings** entry.
 
+## What cursor shows the active PDF tool?
+
+With Pen, Eraser, or Text active, the pointer over the page shows that tool's icon cursor; Highlight shows its icon over the page. The old Eraser blocked cursor is replaced by the shared Eraser icon. Existing text-note markers and Cancel/Save show the normal pointer, the note editor panel shows the default arrow, and its text field shows the text cursor. Reader chrome, panels, popovers, buttons, and space outside the page keep their normal cursors.
+
+Each icon includes a native fallback if the image cursor cannot be drawn. Custom 32×32 cursors do not follow Windows pointer size, colour, or high-contrast pointer schemes, so they remain fixed at 32×32; the native fallback remains usable. There is no precise-crosshair preference.
+
 ## How do I highlight text in a PDF?
 
 1. Open the PDF from your Library. If it is not there yet, see [library and import](library-and-import.md#add-books).

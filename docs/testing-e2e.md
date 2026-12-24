@@ -710,9 +710,12 @@ and run one session without restarting the app:
    a 200 ms touch long-press starting inside the highlight selects text instead and does
    not open the popover.
 3. **Tool switching:** cycle Pen -> Eraser -> Highlighter -> ordinary selection (and back)
-   repeatedly without restart; confirm the cursor reflects the active tool, drawing and
-   selection paths do not interfere, and iframe text selection remains usable after
-   leaving Pen (both standalone and after opening/closing `Annotation settings`).
+   repeatedly without restart; confirm the reflow surface immediately switches among the
+   shared Pen crosshair, Eraser leading-corner, and Highlighter chisel icon cursor values,
+   each ending with its native fallback, and returns to pointer/text/default hover cursors
+   when no tool is active. Drawing and selection paths must not interfere, and iframe text
+   selection remains usable after leaving Pen (both standalone and after opening/closing
+   `Annotation settings`).
 4. **Paged/Scroll pointer-driven touch/stylus scrolling:** in Scroll flow, touch/pen drag
    scrolls naturally, releases with momentum, hands off once to the next/previous section
    at the reading-axis boundary (including from momentum), ignores cross-axis clamp jitter
@@ -740,12 +743,17 @@ and run one session without restarting the app:
    the content surface and operable without surface interception; dragging the Scroll
    content scrollbar produces an external scroll that cancels pointer momentum, while
    paged pan-scrollbar thumbs drive the runtime pan state directly.
-6. **Cursor hover and auto-hide:** hover links, highlights, text and blank space and
-   confirm pointer/text/crosshair/default cursors and tool cursors. Verify the current
+6. **Cursor hover and auto-hide:** hover links, highlights, text, and blank space and
+   confirm inactive pointer/text/default cursors and active shared icon cursors. Verify
+   the 32×32 icon hotspots align with action points and that PDF Highlight stays usable over
+   the page text layer (the link layer is absent while tools are active), PDF Text note
+   markers/Cancel/Save show `pointer`, the editor panel `default`, and the textarea `text`,
+   and comic paged/scroll page/image targets carry the icon while `.strip`, blank tail,
+   unloaded placeholders, and retry controls keep normal cursors. Verify the current
    limitation: `ReaderSettings` has no cursor-autohide field, so auto-hide is off by
    default; when testing the API/attribute path (`setReflowCursorAutoHide` or the view's
-   `autohide-cursor` attribute), confirm the cursor hides after 1000 ms of inactivity
-   and returns on hover/input/tool/flow changes.
+   `autohide-cursor` attribute), confirm the cursor hides as `none` after 1000 ms of
+   inactivity and returns as the active icon on hover/input/tool/flow changes.
 7. **Focus loss and handoff:** click a toolbar/annotation-panel control and then drag in
    content; confirm the first gesture still works and focus moves into the section
    iframe/target without cancelling an in-flight gesture. Switch app/window or hide the
@@ -780,6 +788,54 @@ and run one session without restarting the app:
    selections/handle drags (mouse/pen selections are handle-free), can be dragged by
    mouse or pen including an idle non-primary pen after focus loss, clamp inward at the
    viewport edge with the 16 px inset, and disappear on non-editable keyboard input.
+
+### Annotation tool cursor manual checklist (Windows/WebView2)
+
+> **Status: NOT EXECUTED.** Record commit SHA, app version/build type, Windows/WebView2
+> version, display scaling, reader themes, fixture files, tester/date, and pass/fail
+> evidence after running this checklist. Do not mark a row passed without observing it.
+
+Steps 1–4 run on the release desktop build (Windows/WebView2) across reflowable
+EPUB/MOBI/AZW/AZW3/FB2 and RSS articles, PDFs, and CBZ/CBR comics in both Paged and Scroll
+modes, on light, sepia, and dark reader themes, over light and dark PDF page images, at
+100%, 150%, and 200% display scaling. Steps 5–6 require a debug/devtools-enabled build:
+release builds omit Web DevTools, `ReaderSettings` has no cursor-autohide field, and
+Windows pointer settings alone do not trigger the native fallback. If only a release build
+is available, mark rows 5–6 blocked.
+
+1. **Icon appearance and hotspots:** confirm Pen/Eraser/Highlight/PDF Text show their shared
+   32×32 two-tone icon cursors at the action hotspot; drawing/click coordinates agree with
+   the Pen crosshair center, Eraser leading corner, Highlight chisel edge, and PDF Text
+   top-left anchor respectively. Confirm each icon is legible on light, sepia, and dark
+   backgrounds and at all three display scalings.
+2. **Highlight selection usability:** with PDF Highlight active, drag-select long English,
+   CJK, and RTL text lines; confirm selection still commits highlights and the compact
+   highlighter glyph above the line causes minimal occlusion of upcoming text.
+3. **Switches, exit, and new pages:** switch every tool pair (including PDF
+   Highlight↔Text) and exit to no tool; confirm cursors update immediately and pre-existing
+   cursors restore. While a tool is active, load a new reflow section, mount virtualized PDF
+   pages, and load/evict/reload comic pages; confirm each new or reloaded target gets the
+   active cursor, and evicted targets restore their original cursor with no stale icon left
+   behind.
+4. **Content-only scope:** confirm reader chrome, toolbar/annotation panels, popovers,
+   scrollbars, and space outside the page keep normal cursors. In continuous-scroll comics,
+   confirm the `.strip` scroller, blank tail, unloaded page placeholders, and failed-page
+   retry controls keep normal cursors, with retry showing a normal `pointer`; in PDFs,
+   confirm Text note markers/Cancel/Save show `pointer`, editor panel `default`, and
+   textarea `text`.
+5. **Reflow auto-hide (debug/devtools build):** in DevTools, call
+   `setReflowCursorAutoHide(true)` on the engine (the engine sets/removes the view's
+   `autohide-cursor` attribute) or set/inspect the view's `autohide-cursor` attribute, then
+   confirm the cursor hides to `none` after 1000 ms of inactivity and restores the active
+   icon on hover/input/tool/flow changes.
+6. **Fallback and accessibility (debug/devtools build):** in DevTools, override or block
+   the data-URL image cursor (for example rewrite the element's `cursor` CSS to drop the
+   `url(...)` term while keeping the native keyword, or reject the data-URL request), then
+   confirm each tool falls back to its native keyword (`crosshair`/`crosshair`/`text`/`copy`)
+   with the native cursor visible. With Windows large-pointer and high-contrast pointer
+   settings, confirm the custom icons remain fixed at 32×32 and legible, the native fallback
+   remains usable, and the documented limitation holds. Confirm there is no
+   precise-crosshair preference in the UI.
 
 ### Browser and Android WebView touch/stylus regression
 
