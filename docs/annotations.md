@@ -96,11 +96,19 @@ A primary left-click (desktop) or touch tap on an existing highlight opens `High
 
 ### Annotation tool cursors
 
-Active annotation tools show a shared 32×32 two-tone icon cursor only over actionable
-content: Pen has a crosshair centered at the working tip `(6, 26)`, Eraser a sharp leading
-corner `(6, 26)`, Highlight a compact chisel edge `(6, 26)` kept above the text line, and
-PDF Text a top-left anchor `(5, 5)`. Each cursor ends with its native fallback (`crosshair`,
-`crosshair`, `text`, `copy`). Reflowable books/RSS use the parent input surface and keep
+Active annotation tools show a shared 32×32 Precision Ink outline icon cursor only over
+actionable content: unfilled, panel-aligned glyphs in ink `#141416`, paper `#f7f7f2`, and
+lime `#c6f135` (from `DEFAULT_ACCENT_COLOR`). Every glyph path is drawn once in a 5px paper
+halo pass (all halo paths first) and once in a 2.25px ink pass (all ink paths second) with
+round caps/joins. Pen (`Pencil`) maps its rounded lower-left tip to `(6, 26)`, Eraser
+(`Eraser`) keeps both paths including its mid-body divider and maps its fixed base-line
+endpoint to `(6, 26)`, Highlight (`Highlighter`) maps its lower-left working-edge vertex to
+`(6, 26)`, and PDF Text (`Type`) maps its top-left bounding-box corner to `(5, 5)`.
+Pen/Eraser/Highlight draw three concentric filled action-dot circles after the ink pass at
+the hotspot — paper r=3.0, ink r=2.2, lime r=1.3 in paper → ink → lime order,
+`stroke="none"`, ~6px total diameter; lime is used only in that core. PDF Text has no action
+dot, no circles, and uses ink and paper only with no lime. Each cursor ends with its native
+fallback (`crosshair`, `crosshair`, `text`, `copy`). Reflowable books/RSS use the parent input surface and keep
 existing hover cursors, auto-hide, and restoration; PDF Pen/Eraser/Text use the annotation
 layer inline cursor, PDF Highlight uses a page-container attribute and scoped CSS
 inheritance through `.textLayer` (the link layer is absent during tools), and comic

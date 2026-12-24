@@ -10,7 +10,7 @@ Click **Annotation settings** in the reader top bar (the **Pen tool** button bes
 
 ## What cursor shows the active PDF tool?
 
-With Pen, Eraser, or Text active, the pointer over the page shows that tool's icon cursor; Highlight shows its icon over the page. The old Eraser blocked cursor is replaced by the shared Eraser icon. Existing text-note markers and Cancel/Save show the normal pointer, the note editor panel shows the default arrow, and its text field shows the text cursor. Reader chrome, panels, popovers, buttons, and space outside the page keep their normal cursors.
+With Pen, Eraser, or Text active, the pointer over the page shows that tool's icon cursor; Highlight shows its icon over the page. The cursors use panel-aligned unfilled outline glyphs in ink and paper with a light halo behind the dark outline; Pen, Eraser, and Highlight also have a small lime action dot, while PDF Text is a plain ink/paper-only `T` with no lime or action dot. The old Eraser blocked cursor is replaced by the shared Eraser icon. Existing text-note markers and Cancel/Save show the normal pointer, the note editor panel shows the default arrow, and its text field shows the text cursor. Reader chrome, panels, popovers, buttons, and space outside the page keep their normal cursors.
 
 Each icon includes a native fallback if the image cursor cannot be drawn. Custom 32×32 cursors do not follow Windows pointer size, colour, or high-contrast pointer schemes, so they remain fixed at 32×32; the native fallback remains usable. There is no precise-crosshair preference.
 

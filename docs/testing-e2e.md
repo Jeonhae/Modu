@@ -711,8 +711,9 @@ and run one session without restarting the app:
    not open the popover.
 3. **Tool switching:** cycle Pen -> Eraser -> Highlighter -> ordinary selection (and back)
    repeatedly without restart; confirm the reflow surface immediately switches among the
-   shared Pen crosshair, Eraser leading-corner, and Highlighter chisel icon cursor values,
-   each ending with its native fallback, and returns to pointer/text/default hover cursors
+   shared Precision Ink pen, eraser, and highlighter outline icon cursor values (unfilled
+   panel-aligned glyphs with a light halo and small lime action dot), each ending with its
+   native fallback, and returns to pointer/text/default hover cursors
    when no tool is active. Drawing and selection paths must not interfere, and iframe text
    selection remains usable after leaving Pen (both standalone and after opening/closing
    `Annotation settings`).
@@ -804,13 +805,24 @@ Windows pointer settings alone do not trigger the native fallback. If only a rel
 is available, mark rows 5–6 blocked.
 
 1. **Icon appearance and hotspots:** confirm Pen/Eraser/Highlight/PDF Text show their shared
-   32×32 two-tone icon cursors at the action hotspot; drawing/click coordinates agree with
-   the Pen crosshair center, Eraser leading corner, Highlight chisel edge, and PDF Text
-   top-left anchor respectively. Confirm each icon is legible on light, sepia, and dark
-   backgrounds and at all three display scalings.
-2. **Highlight selection usability:** with PDF Highlight active, drag-select long English,
-   CJK, and RTL text lines; confirm selection still commits highlights and the compact
-   highlighter glyph above the line causes minimal occlusion of upcoming text.
+   32×32 Precision Ink panel-aligned unfilled outline icon cursors in the ink/paper/lime
+   palette, with a light halo behind the dark outline, a small lime action dot for
+   Pen/Eraser/Highlight, and a plain ink/paper-only PDF Text `T` with no lime or action dot,
+   at the action hotspot — Pen/Eraser/Highlight `(6, 26)`, PDF Text `(5, 5)`. Confirm
+   drawing/click coordinates agree with the Pen rounded tip, Eraser lower-left leading edge,
+   Highlight working edge, and PDF Text top-left anchor respectively. For Eraser, confirm
+   its anchor dot sits on the visible lower-left leading edge and the recorded centerline
+   bbox lower-left is within 1 px of `(6, 26)` on each axis. Confirm every glyph's halo and
+   any action dot (Pen/Eraser/Highlight have three action-dot circles; PDF Text has none)
+   stay fully inside the 32×32 canvas without edge clipping and with transparent margin,
+   each glyph reads proportionate to its panel icon (fills most of the 32×32 canvas clearly
+   without crowding or looking tiny, with visible transparent margin), and each is legible
+   on light, sepia, and dark reader themes, over light and dark page images, and at
+   100%/150%/200% display scaling.
+2. **Highlight selection usability:** with PDF Highlight and reflowable/RSS Highlighter
+   active, drag-select long English, CJK, and RTL text lines; confirm selection still commits
+   highlights and the compact unfilled highlighter glyph above the line causes minimal
+   occlusion of upcoming text.
 3. **Switches, exit, and new pages:** switch every tool pair (including PDF
    Highlight↔Text) and exit to no tool; confirm cursors update immediately and pre-existing
    cursors restore. While a tool is active, load a new reflow section, mount virtualized PDF

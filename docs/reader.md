@@ -375,10 +375,12 @@ non-interactive, non-highlight target calls `onViewportTap` unless a multi-click
 occurred or an annotation activated within the last 420 ms. Hover hit-testing is
 animation-frame coalesced, ignores touch hover and active input, and sets the surface cursor
 to `pointer` over links/highlights, `text` over text, or `default` over blank space when no
-tool is active. While a tool is active the surface uses the shared inline-SVG icon cursor
-from `reader/lib/annotation-tool-cursors.ts` — Pen crosshair, Eraser leading corner,
-Highlighter chisel edge — with native fallbacks `crosshair`/`crosshair`/`text`, then returns
-to hover cursors when the tool exits. Cursor auto-hide is supported through
+tool is active. While a tool is active the surface uses the shared Precision Ink inline-SVG icon cursor
+from `reader/lib/annotation-tool-cursors.ts` — unfilled panel-aligned outline glyphs in ink
+`#141416`/paper `#f7f7f2`/lime `#c6f135`, with every 5px paper halo path drawn before every
+2.25px ink path and a ~6px three-ring lime action dot in paper → ink → lime order at
+`(6, 26)` — with native fallbacks `crosshair`/`crosshair`/`text`, then returns to hover
+cursors when the tool exits. Cursor auto-hide is supported through
 `engine.setReflowCursorAutoHide(boolean)` (which sets/removes the Foliate view's
 `autohide-cursor` attribute and overrides the attribute as the default source) and hides the
 cursor after 1000 ms of inactivity when enabled, restoring it on movement/tool/state changes.
@@ -462,12 +464,19 @@ The top bar exposes a split annotation control. The primary button is named `Pen
 ### Annotation tool cursors
 
 `src/features/reader/lib/annotation-tool-cursors.ts` is the sole resolver for the four
-32×32 two-tone inline-SVG cursors (light fill, `#141416` outline, small lime accent from
-`DEFAULT_ACCENT_COLOR`) and their action-point hotspots and native fallbacks: Pen (crosshair
-center `(6, 26)`, fallback `crosshair`), Eraser (leading corner `(6, 26)`, fallback
-`crosshair`), Highlight (compact chisel edge `(6, 26)`, fallback `text`), and PDF Text
-(top-left anchor `(5, 5)`, fallback `copy`). The resolver also owns reflow/PDF/comic tool
-mappings and final CSS values; no surface builds cursor strings locally. Inline SVG data
+32×32 Precision Ink inline-SVG cursors and their action-point hotspots and native fallbacks:
+unfilled, panel-aligned outline glyphs use the existing ink `#141416`, paper `#f7f7f2`, and
+lime accent `#c6f135` palette (from `DEFAULT_ACCENT_COLOR`); every glyph path is drawn once
+in a 5px paper halo pass (all halo paths first) and once in a 2.25px ink pass (all ink paths
+second) with round caps/joins. Pen (`Pencil`, hotspot `(6, 26)`, fallback `crosshair`) has a
+rounded-tip pencil; Eraser (`Eraser`, hotspot `(6, 26)`, fallback `crosshair`) keeps both
+Lucide paths including its mid-body divider; Highlight (`Highlighter`, hotspot `(6, 26)`,
+fallback `text`) is a compact highlighter above the line. Those three add three concentric
+filled action-dot circles after the ink pass — paper r=3.0, ink r=2.2, lime r=1.3,
+`stroke="none"`, ~6px total diameter — in that order; lime appears only in the dot core. PDF
+Text (`Type`, hotspot `(5, 5)`, fallback `copy`) is a dot-free outline `T` using ink and
+paper only with no lime or action dot. The resolver also owns reflow/PDF/comic tool mappings
+and final CSS values; no surface builds cursor strings locally. Inline SVG data
 URLs use safe encoding with no raw `#`, so the same value works in the main document,
 section iframes, and shadow roots.
 
