@@ -4,13 +4,13 @@
 
 ### Requirement: Panel-aligned annotation tool cursor glyphs
 
-While active over book content, annotation-tool cursors SHALL show an unfilled outline matching their panel tool: pencil, eraser, highlighter, or `T`. Glyphs SHALL use only ink (`#141416`), paper (`#f7f7f2`), and lime (`#c6f135`), with a wide light halo behind a thinner dark stroke and no fill, gradients, or shadows. Pen, Eraser, and Highlight SHALL mark the action point with a concentric light/dark-ringed lime dot; PDF Text SHALL use ink and paper only, with no dot.
+While an annotation tool is active over book content where available, its cursor SHALL use a 32×32 canvas with an unfilled outline matching the panel tool (pencil, eraser, highlighter, or `T`). Outline paths SHALL use ink (`#141416`) and paper (`#f7f7f2`); lime (`#c6f135`) SHALL appear only in Pen/Eraser/Highlight action dots, and PDF Text SHALL use ink and paper only with no dot.
 
 #### Scenario: Each active tool shows its panel-aligned outline cursor
 
-- **WHEN** Pen, Eraser, Highlight, or PDF Text is active and the pointer is over reflowable, PDF, or comic page content
-- **THEN** the cursor shows the corresponding annotation-panel outline motif with no interior fill, using only the ink, paper, and lime palette, with a wide light outer halo behind a thinner dark inner stroke and no gradients or shadows
-- **AND** Pen, Eraser, and Highlight include a compact concentric action dot with a light outer ring, dark middle ring, and lime core
+- **WHEN** Pen, Eraser, or Highlight is active over reflowable book or RSS content, Pen, Eraser, Highlight, or PDF Text is active over a PDF page, or Pen or Eraser is active over a comic page
+- **THEN** the cursor shows the corresponding annotation-panel outline motif on a 32×32 canvas with `fill="none"` outline paths, round caps/joins, a 5px paper halo beneath a 2.25px ink stroke, and no gradients or filters
+- **AND** Pen, Eraser, and Highlight draw three concentric filled action-dot circles after the outline — paper r=3.0, ink r=2.2, lime r=1.3 — centred on their hotspot
 - **AND** PDF Text uses ink and paper only and shows a plain outline `T` with no action dot
 
 #### Scenario: Panel-aligned glyphs stay legible over page content
