@@ -407,6 +407,29 @@ describe("shared annotation tool cursors", () => {
         }
     });
 
+    it("emits direct ungrouped outline paths with literal halo and ink stroke widths", () => {
+        for (const tool of tools) {
+            const svg = decodeCursorSvg(annotationToolCursorCss(tool));
+            const root = parseSvgDocument(svg);
+            expect(root.querySelectorAll("g").length).toBe(0);
+            expect(root.hasAttribute("transform")).toBe(false);
+            expect(root.querySelectorAll("[transform]").length).toBe(0);
+            const paths = Array.from(root.querySelectorAll("path"));
+            const sourceCount = SOURCE_PATH_COUNTS[tool];
+            expect(paths).toHaveLength(sourceCount * 2);
+            for (const path of paths) {
+                expect(path.parentElement).toBe(root);
+                expect(path.hasAttribute("transform")).toBe(false);
+            }
+            for (const path of paths.slice(0, sourceCount)) {
+                expect(path.getAttribute("stroke-width")).toBe("5");
+            }
+            for (const path of paths.slice(sourceCount)) {
+                expect(path.getAttribute("stroke-width")).toBe("2.25");
+            }
+        }
+    });
+
     it("uses the approved action-point hotspots and native fallbacks", () => {
         expect(ANNOTATION_CURSOR_SIZE).toBe(32);
         expect(ANNOTATION_TOOL_CURSORS.pen.hotspot).toEqual({ x: 6, y: 26 });
