@@ -9,8 +9,8 @@ While an annotation tool is active over book content where available, its cursor
 #### Scenario: Each active tool shows its panel-aligned outline cursor
 
 - **WHEN** Pen, Eraser, or Highlight is active over reflowable book or RSS content, Pen, Eraser, Highlight, or PDF Text is active over a PDF page, or Pen or Eraser is active over a comic page
-- **THEN** the cursor shows the corresponding annotation-panel outline motif on a 32×32 canvas with `fill="none"` outline paths, round caps/joins, a 5px paper halo beneath a 2.25px ink stroke, and no gradients or filters
-- **AND** Pen, Eraser, and Highlight draw three concentric filled action-dot circles after the outline — paper r=3.0, ink r=2.2, lime r=1.3 — centred on their hotspot
+- **THEN** the cursor shows the corresponding annotation-panel outline motif on a 32×32 canvas with `fill="none"` outline paths, round caps/joins, all 5px paper halo paths drawn before all 2.25px ink paths, and no gradients or filters
+- **AND** Pen, Eraser, and Highlight draw, after the outline, three concentric filled action-dot circles in order — paper r=3.0, ink r=2.2, lime r=1.3 — centred on their hotspot
 - **AND** PDF Text uses ink and paper only and shows a plain outline `T` with no action dot
 
 #### Scenario: Panel-aligned glyphs stay legible over page content
