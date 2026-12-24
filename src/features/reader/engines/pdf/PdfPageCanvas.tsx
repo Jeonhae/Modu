@@ -4,6 +4,7 @@ import type { PDFPageProxy } from "pdfjs-dist";
 import type { Annotation, HighlightColor } from "../../../../core/types";
 import { PDFAnnotationLayer } from "../../components/PDFAnnotationLayer";
 import { PDFLinkLayer } from "../../components/PDFLinkLayer";
+import { annotationToolCursorCss } from "../../lib/annotation-tool-cursors";
 import { viewRotation } from "../pdf-rotation";
 import {
     applySearchHighlights,
@@ -71,6 +72,18 @@ export const PageCanvas = memo(function PageCanvas({
     const [isNearViewport, setIsNearViewport] = useState(() => isRenderActive || forceRenderActive || page.pageNumber <= 3);
     const shouldRenderAnnotationLayer = annotationMode !== "none" || annotations.length > 0;
     const shouldRender = isNearViewport || isRenderActive || forceRenderActive;
+
+    useLayoutEffect(() => {
+        const container = containerRef.current;
+        if (!container) return;
+        if (annotationMode === "highlight") {
+            container.dataset.annotationCursor = "highlight";
+            container.style.setProperty("--pdf-annotation-tool-cursor", annotationToolCursorCss("highlight"));
+        } else {
+            delete container.dataset.annotationCursor;
+            container.style.removeProperty("--pdf-annotation-tool-cursor");
+        }
+    }, [annotationMode]);
 
     useLayoutEffect(() => {
         const host = canvasHostRef.current;

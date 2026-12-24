@@ -25,6 +25,20 @@
     margin: 0;
 }
 
+.pdf-page-container[data-annotation-cursor="highlight"] {
+    cursor: var(--pdf-annotation-tool-cursor);
+}
+
+.pdf-page-container[data-annotation-cursor="highlight"] :is(
+    .textLayer,
+    .textLayer span,
+    .textLayer br,
+    .textLayer .endOfContent,
+    .pdf-link
+) {
+    cursor: inherit !important;
+}
+
 
 .textLayer {
     position: absolute;
