@@ -9,6 +9,7 @@ import {
 } from "../src/features/reader/engines/foliate-ink-core";
 import { INK_PLACEHOLDER_TEXT } from "../src/core/lib/ink-annotation";
 import type { Annotation, InkPagePayload } from "../src/core/types";
+import { annotationToolCursorCss } from "../src/features/reader/lib/annotation-tool-cursors";
 
 interface RectInit {
     left: number;
@@ -539,6 +540,67 @@ describe("comic fixed-layout page ink rendering", () => {
         expect(view.goTo).toHaveBeenLastCalledWith(1);
         expect(view.search).not.toHaveBeenCalled();
     });
+
+    it("applies comic cursors to paged page roots, updates on tool switch, and restores originals", () => {
+        const { engine, contents } = makePagedComic();
+        const doc = contents[0].doc;
+        doc.body.style.setProperty("cursor", "grab", "important");
+        const pen = annotationToolCursorCss("pen");
+        const eraser = annotationToolCursorCss("eraser");
+        try {
+            engine.setInkDrawing({ tool: "pen", bookId: "book-1" });
+            expect(doc.documentElement.style.getPropertyValue("cursor")).toBe(pen);
+            expect(doc.documentElement.style.getPropertyPriority("cursor")).toBe("important");
+            expect(doc.body.style.getPropertyValue("cursor")).toBe(pen);
+            expect(doc.body.style.getPropertyPriority("cursor")).toBe("important");
+
+            engine.setInkDrawing({ tool: "eraser", bookId: "book-1" });
+            expect(doc.documentElement.style.getPropertyValue("cursor")).toBe(eraser);
+            expect(doc.body.style.getPropertyValue("cursor")).toBe(eraser);
+
+            engine.setInkDrawing({ tool: "none" });
+            expect(doc.documentElement.style.getPropertyValue("cursor")).toBe("");
+            expect(doc.body.style.getPropertyValue("cursor")).toBe("grab");
+            expect(doc.body.style.getPropertyPriority("cursor")).toBe("important");
+
+            // Re-enter Pen, then tear the engine down: destroy must restore the originals.
+            engine.setInkDrawing({ tool: "pen", bookId: "book-1" });
+            expect(doc.body.style.getPropertyValue("cursor")).toBe(pen);
+        } finally {
+            engine.destroy();
+        }
+        expect(doc.documentElement.style.getPropertyValue("cursor")).toBe("");
+        expect(doc.body.style.getPropertyValue("cursor")).toBe("grab");
+        expect(doc.body.style.getPropertyPriority("cursor")).toBe("important");
+    });
+
+    it("applies the active cursor to a newly loaded paged comic document and restores on teardown", () => {
+        const { engine, contents } = makePagedComic();
+        const pen = annotationToolCursorCss("pen");
+        try {
+            engine.setInkDrawing({ tool: "pen", bookId: "book-1" });
+            expect(contents[0].doc.documentElement.style.getPropertyValue("cursor")).toBe(pen);
+            const nextDoc = document.implementation.createHTMLDocument("comic-page-1-new");
+            nextDoc.body.innerHTML = '<img src="blob:comic-new">';
+            const nextImage = nextDoc.querySelector("img") as HTMLImageElement;
+            mockRect(nextImage, { left: 10, top: 20, width: 200, height: 300 });
+            mockRect(nextDoc.documentElement, { left: 0, top: 0, width: 400, height: 800 });
+            contents.push({
+                index: 1,
+                doc: nextDoc,
+                image: nextImage,
+                content: { index: 1, doc: nextDoc },
+            });
+            (engine as unknown as { handleComicSurfaceChange(index?: number): void }).handleComicSurfaceChange(1);
+            expect(nextDoc.documentElement.style.getPropertyValue("cursor")).toBe(pen);
+            expect(nextDoc.body.style.getPropertyValue("cursor")).toBe(pen);
+            engine.setInkDrawing({ tool: "none" });
+            expect(nextDoc.documentElement.style.getPropertyValue("cursor")).toBe("");
+            expect(nextDoc.body.style.getPropertyValue("cursor")).toBe("");
+        } finally {
+            engine.destroy();
+        }
+    });
 });
 
 function mockOverlayer(content: { overlayer?: any }) {
@@ -991,5 +1053,77 @@ describe("comic continuous scroll page ink", () => {
         expect(engine.getInkAnnotations().map((annotation) => annotation.id).sort())
             .toEqual(["page-1-stroke", "page-2-stroke", freshStroke.id].sort());
         expect(pages[1].querySelector('[data-ink-id="page-2-stroke"]')).not.toBeNull();
+    });
+
+    it("applies scroll comic cursors only to page/image surfaces and keeps the strip scroller clean", async () => {
+        const { pages, images } = await openStripWithTwoPages();
+        const scroller = strip.shadowRoot.querySelector<HTMLElement>(".strip")!;
+        images[0].style.setProperty("cursor", "zoom-in", "important");
+        pages[0].style.setProperty("cursor", "default");
+        const { engine } = makeScrollEngine({ pages, images });
+        const pen = annotationToolCursorCss("pen");
+        const eraser = annotationToolCursorCss("eraser");
+        try {
+            engine.setInkDrawing({ tool: "pen", bookId: "book-1" });
+            expect(pages[0].style.getPropertyValue("cursor")).toBe(pen);
+            expect(images[0].style.getPropertyValue("cursor")).toBe(pen);
+            expect(pages[1].style.getPropertyValue("cursor")).toBe(pen);
+            expect(images[1].style.getPropertyValue("cursor")).toBe(pen);
+            expect(scroller.style.getPropertyValue("cursor")).toBe("");
+
+            engine.setInkDrawing({ tool: "eraser", bookId: "book-1" });
+            expect(pages[0].style.getPropertyValue("cursor")).toBe(eraser);
+            expect(images[0].style.getPropertyValue("cursor")).toBe(eraser);
+            expect(scroller.style.getPropertyValue("cursor")).toBe("");
+
+            engine.setInkDrawing({ tool: "none" });
+            expect(images[0].style.getPropertyValue("cursor")).toBe("zoom-in");
+            expect(images[0].style.getPropertyPriority("cursor")).toBe("important");
+            expect(pages[0].style.getPropertyValue("cursor")).toBe("default");
+            expect(pages[1].style.getPropertyValue("cursor")).toBe("");
+            expect(images[1].style.getPropertyValue("cursor")).toBe("");
+            expect(scroller.style.getPropertyValue("cursor")).toBe("");
+            const shadowStyle = strip.shadowRoot.querySelector("style")?.textContent ?? "";
+            expect(shadowStyle).toMatch(/\.page button\s*\{[^}]*cursor:\s*pointer/);
+        } finally {
+            engine.destroy();
+        }
+    });
+
+    it("prunes evicted scroll cursors, reapplies on reload, and restores on destroy", async () => {
+        const { pages, images } = await openStripWithTwoPages();
+        const { engine } = makeScrollEngine({ pages, images });
+        const oldImage = images[0];
+        const pen = annotationToolCursorCss("pen");
+        try {
+            engine.setInkDrawing({ tool: "pen", bookId: "book-1" });
+            expect(oldImage.style.getPropertyValue("cursor")).toBe(pen);
+            expect(pages[0].style.getPropertyValue("cursor")).toBe(pen);
+
+            oldImage.remove();
+            pages[0].replaceChildren();
+            strip.dispatchEvent(new CustomEvent("unload", { detail: { index: 0 } }));
+            expect(oldImage.style.getPropertyValue("cursor")).toBe("");
+            expect(pages[0].style.getPropertyValue("cursor")).toBe("");
+            const interaction = (engine as unknown as {
+                inkInteraction: { comicScopeSessions: Map<EventTarget, { cursors: Map<Element, unknown> }> };
+            }).inkInteraction;
+            const cursorKeys = Array.from(interaction.comicScopeSessions.get(strip.shadowRoot)!.cursors.keys());
+            expect(cursorKeys.includes(oldImage)).toBe(false);
+
+            const newImage = document.createElement("img");
+            newImage.alt = "Comic page 1 reloaded";
+            mockRect(newImage, { left: 0, top: 10, width: 300, height: 400 });
+            pages[0].appendChild(newImage);
+            strip.dispatchEvent(new CustomEvent("load", { detail: { index: 0, image: newImage } }));
+            expect(newImage.style.getPropertyValue("cursor")).toBe(pen);
+            expect(pages[0].style.getPropertyValue("cursor")).toBe(pen);
+            expect(cursorKeys.includes(newImage)).toBe(false); // cursorKeys was captured before reload
+            const reloadedKeys = Array.from(interaction.comicScopeSessions.get(strip.shadowRoot)!.cursors.keys());
+            expect(reloadedKeys.includes(newImage)).toBe(true);
+        } finally {
+            engine.destroy();
+        }
+        expect(pages[0].style.getPropertyValue("cursor")).toBe("");
     });
 });

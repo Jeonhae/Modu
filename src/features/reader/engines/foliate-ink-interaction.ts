@@ -38,6 +38,10 @@ import {
 } from "./foliate-ink-core";
 import type { FoliateInkRenderer } from "./foliate-ink-render-cache";
 import { resolveEraserTolerance } from "../lib/reader-view-scale";
+import {
+    annotationCursorToolForComicTool,
+    annotationToolCursorCss,
+} from "../lib/annotation-tool-cursors";
 
 export type FoliateInkTool = "none" | "pen" | "eraser";
 
@@ -94,12 +98,19 @@ interface InkStyleSnapshot {
     aliasSnapshots?: InkStyleAliasSnapshot[];
 }
 
+interface InkCursorSnapshot {
+    value: string;
+    priority: string;
+}
+
 interface InkDocSession {
     scopeTarget: EventTarget;
     doc: Document | null;
     win: Window | null;
     sectionIndex: number | null;
     styles: Map<Element, Map<string, InkStyleSnapshot>>;
+    /** Original inline cursor declarations for comic page targets only. */
+    cursors: Map<Element, InkCursorSnapshot>;
     cleanup: () => void;
 }
 
@@ -316,6 +327,7 @@ export class FoliateInkInteractionController {
             win: doc.defaultView ?? null,
             sectionIndex,
             styles: new Map(),
+            cursors: new Map(),
             cleanup: () => {},
         };
     }
@@ -455,6 +467,7 @@ export class FoliateInkInteractionController {
             win,
             sectionIndex,
             styles: new Map(),
+            cursors: new Map(),
             cleanup: () => undefined,
         };
 
@@ -748,6 +761,68 @@ export class FoliateInkInteractionController {
             const userSelect = this.resolveUserSelectProperty(element);
             this.suppressStyle(session, element, userSelect.property, "none", userSelect.aliases);
         }
+        this.applyComicToolCursors(session);
+    }
+
+    private applyComicToolCursors(session: InkDocSession): void {
+        if (this.host.isComic?.() !== true) {
+            this.restoreComicToolCursors(session);
+            return;
+        }
+        const cursorTool = annotationCursorToolForComicTool(this.tool);
+        if (!cursorTool || !this.isDrawingSupported()) {
+            this.restoreComicToolCursors(session);
+            return;
+        }
+        const cursor = annotationToolCursorCss(cursorTool);
+        const targets = new Set<Element>();
+        for (const surface of this.getComicSurfaces()) {
+            if (!surface || surface.eventRoot !== session.scopeTarget) continue;
+            for (const element of surface.cursorElements) {
+                if (element) targets.add(element);
+            }
+        }
+        for (const [element, snapshot] of Array.from(session.cursors.entries())) {
+            if (targets.has(element)) continue;
+            this.restoreElementComicCursor(element, snapshot);
+            session.cursors.delete(element);
+        }
+        for (const element of targets) {
+            const style = (element as HTMLElement).style;
+            if (!style) continue;
+            if (!session.cursors.has(element)) {
+                session.cursors.set(element, {
+                    value: style.getPropertyValue("cursor"),
+                    priority: style.getPropertyPriority("cursor"),
+                });
+            }
+            try {
+                style.setProperty("cursor", cursor, "important");
+            } catch {
+                // Ignore unsupported style properties on minimal test DOMs.
+            }
+        }
+    }
+
+    private restoreElementComicCursor(element: Element, snapshot: InkCursorSnapshot): void {
+        const style = (element as HTMLElement).style;
+        if (!style) return;
+        try {
+            if (snapshot.value) {
+                style.setProperty("cursor", snapshot.value, snapshot.priority);
+            } else {
+                style.removeProperty("cursor");
+            }
+        } catch {
+            // Ignore restore errors on detached elements.
+        }
+    }
+
+    private restoreComicToolCursors(session: InkDocSession): void {
+        for (const [element, snapshot] of session.cursors) {
+            this.restoreElementComicCursor(element, snapshot);
+        }
+        session.cursors.clear();
     }
 
     private restoreElementDrawingStyles(
@@ -847,6 +922,7 @@ export class FoliateInkInteractionController {
             this.restoreElementDrawingStyles(element, properties);
         }
         session.styles.clear();
+        this.restoreComicToolCursors(session);
     }
 
     private stopEvent(event: Event): void {

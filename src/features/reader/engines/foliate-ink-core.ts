@@ -294,6 +294,8 @@ export interface ComicPageSurface {
     eventRoot: EventTarget;
     /** Elements whose touch-action/user-select are suppressed while drawing. */
     styleElements: Element[];
+    /** Elements that receive the active comic tool cursor; never the scroll scroller. */
+    cursorElements: Element[];
     getImageRect(): Rect | null;
     /**
      * Ratio of displayed CSS pixels to overlay/event CSS pixels (for example

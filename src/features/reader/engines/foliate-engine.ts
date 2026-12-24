@@ -4071,6 +4071,9 @@ export class FoliateEngine {
             const styleElements: Element[] = [];
             if (doc.documentElement) styleElements.push(doc.documentElement);
             if (doc.body) styleElements.push(doc.body);
+            const cursorElements: Element[] = [];
+            if (doc.documentElement) cursorElements.push(doc.documentElement);
+            if (doc.body) cursorElements.push(doc.body);
             surfaces.push({
                 sectionIndex: index,
                 pageNumber: index + 1,
@@ -4079,6 +4082,7 @@ export class FoliateEngine {
                 overlayer,
                 eventRoot: doc,
                 styleElements,
+                cursorElements,
                 getImageRect,
                 getDisplayScale: () => getComicDisplayScale(doc),
                 normalizedToOverlay: (normalized: ComicPoint) => {
@@ -4126,6 +4130,13 @@ export class FoliateEngine {
             if (scroller && scroller !== page && typeof (scroller as unknown as { style?: unknown }).style === 'object') {
                 styleElements.push(scroller);
             }
+            const cursorElements: Element[] = [];
+            if (page && typeof (page as unknown as { style?: unknown }).style === 'object') {
+                cursorElements.push(page);
+            }
+            if (image && typeof (image as unknown as { style?: unknown }).style === 'object') {
+                cursorElements.push(image);
+            }
             surfaces.push({
                 sectionIndex: index,
                 pageNumber: index + 1,
@@ -4134,6 +4145,7 @@ export class FoliateEngine {
                 overlayer,
                 eventRoot: this.getComicPageEventRoot(page),
                 styleElements,
+                cursorElements,
                 getImageRect,
                 getDisplayScale: () => 1,
                 normalizedToOverlay: (normalized: ComicPoint) => {
@@ -4209,6 +4221,7 @@ export class FoliateEngine {
      */
     public setInkDrawing(options: FoliateInkDrawingOptions = {}): void {
         this.ensureGlobalInkListeners();
+        this.attachComicRendererEvents();
         const previousTool = this.reflowActiveTool;
         if (options.tool === "pen" || options.tool === "eraser") {
             this.reflowActiveTool = options.tool;

@@ -426,6 +426,8 @@ describe("FoliateInkInteractionController extracted state", () => {
         const { doc, paragraph } = makeSectionDoc();
         doc.documentElement.style.setProperty("touch-action", "pan-y");
         doc.body.style.setProperty("user-select", "text");
+        doc.documentElement.style.setProperty("cursor", "text");
+        doc.body.style.setProperty("cursor", "zoom-in");
         paragraph.style.fontSize = "18px";
         const mock = makeOverlayerMock();
         const contents = [{ index: 0, doc, overlayer: mock.overlayer }];
@@ -462,6 +464,8 @@ describe("FoliateInkInteractionController extracted state", () => {
 
         expect(doc.documentElement.style.getPropertyValue("touch-action")).toBe("none");
         expect(doc.body.style.getPropertyValue("user-select")).toBe("none");
+        expect(doc.documentElement.style.cursor).toBe("text");
+        expect(doc.body.style.cursor).toBe("zoom-in");
 
         dispatchPointer(doc, "pointerdown", { clientX: 10, clientY: 20, pointerId: 1 });
         dispatchPointer(doc, "pointermove", { clientX: 50, clientY: 20, pointerId: 1 });
@@ -499,6 +503,8 @@ describe("FoliateInkInteractionController extracted state", () => {
         interaction.configure({ tool: "none" });
         expect(doc.documentElement.style.getPropertyValue("touch-action")).toBe("pan-y");
         expect(doc.body.style.getPropertyValue("user-select")).toBe("text");
+        expect(doc.documentElement.style.cursor).toBe("text");
+        expect(doc.body.style.cursor).toBe("zoom-in");
         // Listeners are detached on exit.
         dispatchPointer(doc, "pointerdown", { clientX: 10, clientY: 20, pointerId: 2 });
         dispatchPointer(doc, "pointermove", { clientX: 60, clientY: 20, pointerId: 2 });

@@ -547,6 +547,9 @@ export class FoliateInkRenderer {
         const styleElements: Element[] = [];
         if (doc.documentElement) styleElements.push(doc.documentElement);
         if (doc.body) styleElements.push(doc.body);
+        const cursorElements: Element[] = [];
+        if (doc.documentElement) cursorElements.push(doc.documentElement);
+        if (doc.body) cursorElements.push(doc.body);
         return {
             sectionIndex,
             pageNumber: sectionIndex + 1,
@@ -555,6 +558,7 @@ export class FoliateInkRenderer {
             overlayer,
             eventRoot: doc,
             styleElements,
+            cursorElements,
             getImageRect,
             getDisplayScale: () => getComicDisplayScale(doc),
             normalizedToOverlay: (normalized: ComicPoint) => {

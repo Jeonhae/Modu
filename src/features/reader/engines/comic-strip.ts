@@ -30,7 +30,7 @@ export class ComicStrip extends HTMLElement {
             .strip { position:relative; height:100%; overflow:auto; overflow-anchor:none; touch-action:pan-y pinch-zoom; }
             .page { position:relative; width:100%; aspect-ratio:0.70710678; padding:0; margin:0; border:0; }
             .page img { position:absolute; inset:0; display:block; width:100%; height:100%; margin:0; padding:0; border:0; }
-            .page button { position:absolute; inset:40% 10%; color:inherit; background:transparent; }`;
+            .page button { position:absolute; inset:40% 10%; color:inherit; background:transparent; cursor:pointer; }`;
         this.scroller.className = 'strip';
         this.scroller.setAttribute('aria-label', 'Continuous comic strip');
         this.root.append(style, this.scroller);
