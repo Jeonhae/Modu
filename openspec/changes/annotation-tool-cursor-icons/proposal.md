@@ -25,6 +25,6 @@ None.
 
 ## Impact
 
-Affected frontend code: `src/features/reader/lib/annotation-tool-cursors.ts`; cursor tests under `tests/`; documentation in `docs/reader.md`, `docs/annotations.md`, `docs/modules.md`, `docs/testing-e2e.md`, `docs/user/highlights-and-notes.md`, `docs/user/annotate-pdfs.md`, and `CHANGELOG.md`.
+Affected frontend code: `src/features/reader/lib/annotation-tool-cursors.ts` and `vite.config.ts` (only `build.rolldownOptions.output.comments` legal-comment retention); cursor tests under `tests/`; documentation in `docs/reader.md`, `docs/annotations.md`, `docs/modules.md`, `docs/testing-e2e.md`, `docs/user/highlights-and-notes.md`, `docs/user/annotate-pdfs.md`, and `CHANGELOG.md`.
 
 No interaction routing, annotation data, input handling, Rust/backend, dependency, CSP, persisted/settings schema, or sync/backup format changes. Touch behavior has no cursor and is unchanged.
