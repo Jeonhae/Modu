@@ -7,14 +7,14 @@ function pointerEvent(
     pointerId = 1,
     clientX = 0,
     clientY = 0,
-    options: { button?: number; isPrimary?: boolean } = {},
+    options: { button?: number; isPrimary?: boolean; pointerType?: string } = {},
 ): Event {
     const event = new Event(type, { bubbles: true, cancelable: true });
     Object.assign(event, {
         pointerId,
         clientX,
         clientY,
-        pointerType: "touch",
+        pointerType: options.pointerType ?? "touch",
         button: options.button ?? 0,
         isPrimary: options.isPrimary ?? true,
     });
@@ -593,5 +593,105 @@ describe("reflow selection handles", () => {
         expect(() => layer.destroy()).not.toThrow();
         expect(host.contains(layer.element)).toBe(false);
         expect(layer.element.querySelectorAll("button")).toHaveLength(0);
+    });
+
+    it("starts a drag from an idle non-primary pen and matches pointer events by pointerId", () => {
+        const callbacks = {
+            onDragStart: vi.fn(),
+            onDragMove: vi.fn(),
+            onDragEnd: vi.fn(),
+            onDragCancel: vi.fn(),
+        };
+        const layer = new ReflowSelectionHandleLayer(callbacks);
+        layer.show([
+            { x: 10, y: 20, role: "start" },
+            { x: 80, y: 20, role: "end" },
+        ]);
+        const start = layer.element.querySelector<HTMLButtonElement>('[data-role="start"]')!;
+        const capture = pointerCaptureMock(start);
+
+        const down = pointerEvent("pointerdown", 71, 0, 0, { pointerType: "pen", isPrimary: false });
+        start.dispatchEvent(down);
+        expect(callbacks.onDragStart).toHaveBeenCalledWith("start", down);
+        expect(capture.set).toHaveBeenCalledWith(71);
+
+        const move = pointerEvent("pointermove", 71, 15, 25, { pointerType: "pen", isPrimary: false });
+        start.dispatchEvent(move);
+        expect(callbacks.onDragMove).toHaveBeenCalledWith("start", move);
+
+        // Wrong pointerId events do not move, finish, cancel, or end the drag.
+        start.dispatchEvent(pointerEvent("pointermove", 72, 50, 50, { pointerType: "pen", isPrimary: false }));
+        start.dispatchEvent(pointerEvent("pointerup", 72, 50, 50, { pointerType: "pen", isPrimary: false }));
+        start.dispatchEvent(pointerEvent("pointercancel", 72, 50, 50, { pointerType: "pen", isPrimary: false }));
+        start.dispatchEvent(pointerEvent("lostpointercapture", 72, 50, 50, { pointerType: "pen", isPrimary: false }));
+        expect(callbacks.onDragMove).toHaveBeenCalledTimes(1);
+        expect(callbacks.onDragEnd).not.toHaveBeenCalled();
+        expect(callbacks.onDragCancel).not.toHaveBeenCalled();
+        expect(capture.release).not.toHaveBeenCalled();
+
+        const up = pointerEvent("pointerup", 71, 15, 25, { pointerType: "pen", isPrimary: false });
+        start.dispatchEvent(up);
+        expect(callbacks.onDragEnd).toHaveBeenCalledWith("start", up);
+        expect(capture.release).toHaveBeenCalledWith(71);
+
+        // pointercancel and lostpointercapture also match by pointerId for non-primary pen drags.
+        start.dispatchEvent(pointerEvent("pointerdown", 73, 0, 0, { pointerType: "pen", isPrimary: false }));
+        const cancel = pointerEvent("pointercancel", 73, 0, 0, { pointerType: "pen", isPrimary: false });
+        start.dispatchEvent(cancel);
+        expect(callbacks.onDragCancel).toHaveBeenCalledWith("start", cancel);
+
+        start.dispatchEvent(pointerEvent("pointerdown", 74, 0, 0, { pointerType: "pen", isPrimary: false }));
+        const lost = pointerEvent("lostpointercapture", 74, 0, 0, { pointerType: "pen", isPrimary: false });
+        start.dispatchEvent(lost);
+        expect(callbacks.onDragCancel).toHaveBeenCalledWith("start", lost);
+        expect(callbacks.onDragEnd).toHaveBeenCalledTimes(1);
+        layer.destroy();
+    });
+
+    it("rejects non-primary mouse/unknown, right-button pen, and a second pen down during a pen drag", () => {
+        const callbacks = {
+            onDragStart: vi.fn(),
+            onDragMove: vi.fn(),
+            onDragEnd: vi.fn(),
+            onDragCancel: vi.fn(),
+        };
+        const layer = new ReflowSelectionHandleLayer(callbacks);
+        layer.show([
+            { x: 10, y: 20, role: "start" },
+            { x: 80, y: 20, role: "end" },
+        ]);
+        const start = layer.element.querySelector<HTMLButtonElement>('[data-role="start"]')!;
+        const end = layer.element.querySelector<HTMLButtonElement>('[data-role="end"]')!;
+        const startCapture = pointerCaptureMock(start);
+        const endCapture = pointerCaptureMock(end);
+
+        start.dispatchEvent(pointerEvent("pointerdown", 81, 0, 0, { pointerType: "mouse", isPrimary: false }));
+        start.dispatchEvent(pointerEvent("pointerdown", 82, 0, 0, { pointerType: "unknown", isPrimary: false }));
+        start.dispatchEvent(pointerEvent("pointerdown", 83, 0, 0, { pointerType: "touch", isPrimary: false }));
+        start.dispatchEvent(pointerEvent("pointerdown", 84, 0, 0, { pointerType: "pen", isPrimary: false, button: 2 }));
+        expect(callbacks.onDragStart).not.toHaveBeenCalled();
+        expect(startCapture.set).not.toHaveBeenCalled();
+
+        const down = pointerEvent("pointerdown", 85, 0, 0, { pointerType: "pen", isPrimary: false });
+        start.dispatchEvent(down);
+        expect(callbacks.onDragStart).toHaveBeenCalledTimes(1);
+        expect(callbacks.onDragStart).toHaveBeenCalledWith("start", down);
+        expect(startCapture.set).toHaveBeenCalledTimes(1);
+
+        end.dispatchEvent(pointerEvent("pointerdown", 86, 0, 0, { pointerType: "pen", isPrimary: false }));
+        start.dispatchEvent(pointerEvent("pointerdown", 87, 0, 0, { pointerType: "pen", isPrimary: false }));
+        expect(callbacks.onDragStart).toHaveBeenCalledTimes(1);
+        expect(startCapture.set).toHaveBeenCalledWith(85);
+        expect(startCapture.set).toHaveBeenCalledTimes(1);
+        expect(endCapture.set).not.toHaveBeenCalled();
+
+        const move = pointerEvent("pointermove", 85, 20, 20, { pointerType: "pen", isPrimary: false });
+        start.dispatchEvent(move);
+        expect(callbacks.onDragMove).toHaveBeenCalledWith("start", move);
+        const up = pointerEvent("pointerup", 85, 20, 20, { pointerType: "pen", isPrimary: false });
+        start.dispatchEvent(up);
+        expect(callbacks.onDragEnd).toHaveBeenCalledWith("start", up);
+        expect(callbacks.onDragEnd).toHaveBeenCalledTimes(1);
+        layer.destroy();
     });
 });

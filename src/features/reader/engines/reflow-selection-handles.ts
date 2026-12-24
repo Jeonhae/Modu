@@ -166,7 +166,7 @@ export class ReflowSelectionHandleLayer {
 
     private handleDown(button: HTMLButtonElement, role: ReflowSelectionHandleRole, event: PointerEvent): void {
         if (this.drag !== null) return;
-        if (event.isPrimary === false) return;
+        if (event.isPrimary === false && event.pointerType !== "pen") return;
         if (typeof event.button === "number" && event.button !== 0) return;
         const pointerId = this.readPointerId(event);
         event.preventDefault();

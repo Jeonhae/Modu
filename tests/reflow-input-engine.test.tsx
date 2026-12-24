@@ -2532,4 +2532,63 @@ describe("runtime reflow input engine integration", () => {
             h.cleanup();
         }
     });
+
+    it("drags a visible touch-origin handle with an idle non-primary pen and commits via the non-touch delay", () => {
+        vi.useFakeTimers();
+        const h = makeEngineHarness();
+        try {
+            const surface = h.surface()!;
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "touch", pointerId: 50, clientX: 30, clientY: 30,
+            });
+            vi.advanceTimersByTime(200);
+            expect(h.layerMount.querySelectorAll("button")).toHaveLength(2);
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "touch", pointerId: 50, clientX: 30, clientY: 30,
+            });
+            vi.advanceTimersByTime(SELECTION_TOUCH_SETTLE_DELAY + 5);
+            expect(h.onTextSelected).toHaveBeenCalledTimes(1);
+            h.onTextSelected.mockClear();
+
+            const startHandle = h.layerMount.querySelector<HTMLButtonElement>('[data-role="start"]')!;
+            expect(startHandle).not.toBeNull();
+            const controller = (h.engine as any).selectionController;
+            const beginSpy = vi.spyOn(controller, "beginExternalSelection");
+            const updateSpy = vi.spyOn(controller, "updateExternalSelection");
+            const endSpy = vi.spyOn(controller, "endExternalSelection");
+
+            dispatchPointer(startHandle, "pointerdown", {
+                pointerType: "pen", pointerId: 51, clientX: 30, clientY: 40, isPrimary: false,
+            });
+            expect(beginSpy).toHaveBeenCalledWith(expect.objectContaining({
+                pointerType: "pen",
+                preserveSelection: true,
+                anchorCaret: expect.objectContaining({ offset: 5 }),
+            }));
+            dispatchPointer(startHandle, "pointermove", {
+                pointerType: "pen", pointerId: 51, clientX: 60, clientY: 40, isPrimary: false,
+            });
+            expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({
+                pointerType: "pen",
+                x: 40,
+                y: 30,
+            }));
+            expect(h.onTextSelected).not.toHaveBeenCalled();
+
+            dispatchPointer(startHandle, "pointerup", {
+                pointerType: "pen", pointerId: 51, clientX: 60, clientY: 40, isPrimary: false,
+            });
+            expect(endSpy).toHaveBeenCalledWith(expect.objectContaining({
+                pointerType: "pen",
+            }));
+            expect(h.onTextSelected).not.toHaveBeenCalled();
+            vi.advanceTimersByTime(SELECTION_CAPTURE_DELAY - 1);
+            expect(h.onTextSelected).not.toHaveBeenCalled();
+            vi.advanceTimersByTime(2);
+            expect(h.onTextSelected).toHaveBeenCalledTimes(1);
+        } finally {
+            h.cleanup();
+            vi.useRealTimers();
+        }
+    });
 });
