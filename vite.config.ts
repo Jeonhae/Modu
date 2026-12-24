@@ -99,6 +99,7 @@ export default defineConfig(async () => ({
         // Vite 8 uses rolldown — manualChunks must be a function
         rolldownOptions: {
             output: {
+                comments: { legal: true },
                 manualChunks(id: string) {
                     // PDF.js is deliberately NOT a manual chunk. Forcing it into one made the
                     // bundler fold Vite's dynamic-import helper into it, so every lazy import in
