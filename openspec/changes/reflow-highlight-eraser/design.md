@@ -33,13 +33,13 @@ For each touched location key with one or more live text records, remove every m
 
 `eraseAlongSegment` keeps its ink behavior and then calls `eraseReflowHighlights` with the section-coordinate points, reporting non-empty results once through `FoliateInkDrawingOptions.onHighlightRemove` (wired through `ReaderViewport` with a ref like `onInkAnnotationRemove`). Comic paths never call it. Gesture cancellation keeps annotations already erased; later segments stop.
 
-`FoliateEngine.removeHighlightCore(id)` may be a small synchronous helper shared by the eraser's removals, but no broader deletion refactor is required. `removeHighlight` may keep its existing behavior for non-Eraser callers; the Eraser path never awaits it.
+`removeHighlight` keeps its existing behavior for non-Eraser callers; the Eraser path never awaits it and does not change non-Eraser deletion flows.
 
 ### 3. Reader batch callback handles store duplicates
 
 `Reader.handleReflowHighlightRemove(removed)` takes one fresh `getBookAnnotations(activeDocId)` snapshot. It builds a set of removed ids and exact locations, sweeps text annotations whose `location === location` (strict equality), dedupes ids, and for each id present as a text annotation in the snapshot: calls `removeAnnotation(id)` once (store deletion/tombstone), filters local `annotations`, and clears `lastCreatedHighlightRef` if it names the id. Store-absent or non-text ids are skipped. It never calls engine removal, History, search, or bookmark logic again.
 
-For UI, if the open popover/note editor targets an erased id (`editingHighlightId` or `activeAnnotation?.id`), Reader closes that matching popover/editor (discarding an unsaved draft) using the existing hook close actions. Unrelated popovers, selections, and the new-highlight editor remain untouched. No new target-slot registry or session system is introduced.
+For UI, if `editingHighlightId` matches an erased id, Reader closes the note editor and popover (discarding an unsaved draft) using the existing hook close actions; if only `activeAnnotation?.id` matches, it closes the popover. Unrelated popovers, selections, and the new-highlight editor remain untouched. No new target-slot registry or session system is introduced.
 
 ### 4. Tests, docs, and gates
 

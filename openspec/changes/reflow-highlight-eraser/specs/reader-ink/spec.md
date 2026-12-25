@@ -61,11 +61,15 @@ The engine SHALL report each segment's non-empty sorted removals once. Reader SH
 - **THEN** Reader creates no store deletion, tombstone, or UI cleanup for that id
 
 ### Requirement: Eraser matching UI cleanup
-When an erased id matches the open highlight popover or note editor target (`editingHighlightId` or `activeAnnotation?.id`), Reader SHALL close that matching UI and discard its unsaved draft. Unrelated UI, selections, and a non-bound new-highlight editor SHALL stay open.
+When an erased id matches `editingHighlightId`, Reader SHALL close the matching note editor and highlight popover without saving. When it matches only `activeAnnotation?.id`, Reader SHALL close the popover without saving. Unrelated UI, selections, and a non-bound new-highlight editor SHALL stay open.
 
 #### Scenario: Matching open editor closes without saving
-- **WHEN** the open popover or note editor targets the erased annotation and has an unsaved note draft
-- **THEN** that matching UI closes and discards the draft
+- **WHEN** the open popover or note editor targets the erased annotation (`editingHighlightId`) and has an unsaved note draft
+- **THEN** both the matching editor and popover close and discard the draft
+
+#### Scenario: Active annotation-only match closes the popover
+- **WHEN** only `activeAnnotation?.id` matches the erased annotation while the popover is open
+- **THEN** the popover closes and unrelated UI stays untouched
 
 #### Scenario: Unrelated UI stays open
 - **WHEN** another annotation, selection, or non-bound new-highlight editor is open while the Eraser removes a different annotation

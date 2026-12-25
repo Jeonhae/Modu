@@ -46,7 +46,7 @@ In `tests/reflow-input-engine.test.tsx` and `tests/ink-browser.test.tsx` add: ex
 
 - [ ] **Step 1.4: Implement bridge, engine, and gesture**
 
-`ReflowOverlayerLike` adds optional `hitTestPath` and `remove`. `FoliateInkInteractionHost` adds `eraseReflowHighlights({ doc, sectionIndex, points }): Annotation[]`; `FoliateInkDrawingOptions` adds `onHighlightRemove?: (removed: Annotation[]) => void`.
+`ReflowOverlayerLike` adds optional `hitTestPath` and `remove`; feature-check both with `typeof` before use. `FoliateInkInteractionHost` adds `eraseReflowHighlights({ doc, sectionIndex, points }): Annotation[]`; `FoliateInkDrawingOptions` adds `onHighlightRemove?: (removed: Annotation[]) => void`.
 
 In `FoliateEngine` add the host method and constructor wiring. Core behavior:
 
@@ -64,6 +64,11 @@ public eraseReflowHighlights(input: {
     if (!content) return [];
     const overlayer = content.overlayer;
     if (!overlayer || typeof overlayer.hitTestPath !== 'function') return [];
+    const loadedOverlayers = new Set<any>();
+    for (const entry of contents) {
+        if (entry?.overlayer) loadedOverlayers.add(entry.overlayer);
+    }
+    loadedOverlayers.add(overlayer);
     const scale = bridgeMatches ? this.reflowInputBridge.getGeometry()?.scale : undefined;
     const padding = typeof scale === 'number' && Number.isFinite(scale) && scale > 0
         ? 4 / scale
@@ -89,8 +94,7 @@ public eraseReflowHighlights(input: {
         if (sibling) this.annotationLocations.set(key, sibling);
         else {
             this.annotationLocations.delete(key);
-            for (const entry of contents) {
-                const target = entry?.overlayer;
+            for (const target of loadedOverlayers) {
                 if (target && typeof target.remove === 'function') {
                     try { target.remove(key); } catch {}
                 }
@@ -195,4 +199,13 @@ pnpm foliate:check
 node --test scripts/check-pdfjs-imports.test.mjs
 ```
 
-Run Rust gates only if any Rust file changed. Verify `git status --short` contains only planned files, then commit atomically with `-s` and the AI co-author line. Report what was verified and any E2E/risk caveat.
+Run the remaining repository gates required by `AGENTS.md` before commit:
+
+```powershell
+cd src-tauri
+cargo fmt --check
+cargo clippy --all-features --all-targets -- -D warnings
+cargo test --workspace --lib --tests
+```
+
+Verify `git status --short` contains only planned files, then commit atomically with `-s` and the AI co-author line. Report what was verified and any E2E/risk caveat.
