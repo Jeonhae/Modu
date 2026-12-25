@@ -10,6 +10,14 @@
 
 **Commits:** Every commit is conventional, `git commit -s`, and ends with `Co-Authored-By: deepseek-v4.1-flash-1214 <noreply@opencode.ai>`. Do not modify unrelated dirty files. Never weaken tests.
 
+**Out of scope / guardrails (match the design spec):**
+- No UI session/token/target-slot rewrite, NoteEditor/HighlightPopover reset rewrite, or annotation-controller document reset.
+- No PDF selection ownership/viewport-tap changes.
+- No engine epoch/guarded-draw/overlay `update` rewrite and no concurrent-write race hardening (documented residual risk: an in-flight highlight write can still race the Eraser).
+- No non-Eraser duplicate sweep or confirmation UX changes; no annotation schema, sync protocol, or storage changes.
+- No change to PDF Eraser behavior, CBZ/CBR ink-only Eraser behavior, or ink History behavior.
+- Erasing the target of an open note draft discards that draft by design.
+
 ---
 
 ## Task 1: Runtime path hit testing and engine erasure
@@ -42,7 +50,7 @@ Expected: pass; patch contains `hitTestPath` and detached-safe `remove`.
 
 - [ ] **Step 1.3: Add failing engine/gesture tests**
 
-In `tests/reflow-input-engine.test.tsx` and `tests/ink-browser.test.tsx` add: exact `doc`/section matching; click/drag erase highlight + note-bearing highlight + ink; duplicate records at exact location all removed; prefix-related record preserved; overlay key removed only when no live text sibling remains; `annotationLocations` repointed/deleted; no `redraw()`/`view.deleteAnnotation`; stable return order; cancellation after one segment keeps erased highlight; no ink History for text; comic Eraser never calls `eraseReflowHighlights`/`onHighlightRemove`. Run focused tests; expected fail.
+In `tests/reflow-input-engine.test.tsx` and `tests/ink-browser.test.tsx` add: exact `doc`/section matching; click/drag erase highlight + note-bearing highlight + ink; duplicate records at exact location all removed; prefix-related record preserved; overlay key removed synchronously from every loaded overlayer (including bridge fallback) only when no live text sibling remains; `annotationLocations` repointed/deleted; no `redraw()`/`view.deleteAnnotation`/`removeHighlight` call or await; stable return order; cancellation after one segment keeps erased highlight; no ink History for text; comic Eraser never calls `eraseReflowHighlights`/`onHighlightRemove` (PDF behavior stays unchanged). Run focused tests; expected fail.
 
 - [ ] **Step 1.4: Implement bridge, engine, and gesture**
 
@@ -105,7 +113,7 @@ public eraseReflowHighlights(input: {
 }
 ```
 
-`normalizeViewScale` is already imported by `foliate-engine.ts`. The bridge-fallback content must expose the same `overlayer` shape used by loaded `getContents()` entries; use the existing engine fields/methods only.
+`normalizeViewScale` is already imported by `foliate-engine.ts`. The bridge-fallback content must expose the same `overlayer` shape used by loaded `getContents()` entries; use the existing engine fields/methods only. The Eraser path never calls or awaits `removeHighlight`; non-Eraser deletion behavior is unchanged.
 
 In `eraseAlongSegment`, after the ink loop, collect finite `eraserPoints`, call `this.host.eraseReflowHighlights?.({ doc, sectionIndex: gesture.sectionIndex, points })`, dedupe/sort by id, and if non-empty call `this.onHighlightRemove?.(batch)` inside the existing try/catch style. Keep `eraseComicAlongSegment` untouched. Run:
 
@@ -124,7 +132,7 @@ Expected: pass.
 
 - [ ] **Step 2.1: Add failing Reader wiring tests**
 
-In `tests/reader-ink-wiring.test.tsx` / `tests/reader-ink-live-sync.test.tsx`: batch callback removes each present text id once (`removeAnnotation` + local filter); sweeps unloaded exact-location store duplicate; dedupes repeated ids/locations; skips absent/non-text ids; preserves prefix-related annotations; closes matching popover/note editor and discards draft; leaves unrelated UI/selection/non-bound editor open; clears matching `lastCreatedHighlightRef`; no History/search/engine removal. Run focused tests; expected fail.
+In `tests/reader-ink-wiring.test.tsx` / `tests/reader-ink-live-sync.test.tsx`: batch callback removes each present text id once (`removeAnnotation` + local filter); sweeps unloaded exact-location store duplicate; dedupes repeated ids/locations; skips absent/non-text ids; preserves prefix-related annotations; `editingHighlightId` match closes NoteEditor and popover and discards the draft; `activeAnnotation?.id`-only match closes only the popover and discards its draft; leaves unrelated UI/selection/non-bound editor open; clears matching `lastCreatedHighlightRef`; no History/search/engine removal. Run focused tests; expected fail.
 
 - [ ] **Step 2.2: Implement Reader callback and prop**
 
