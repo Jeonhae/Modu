@@ -34,6 +34,6 @@ None.
 ## Impact
 
 - Reader runtime/engine: `src/features/reader/foliate-js-runtime/overlayer.js` (and refreshed runtime patch), `src/features/reader/engines/reflow-input-bridge.ts`, `src/features/reader/engines/foliate-ink-interaction.ts`, `src/features/reader/engines/foliate-engine.ts`.
-- Reader wiring/UI: `src/features/reader/components/ReaderViewport.tsx`, `src/features/reader/Reader.tsx`, and a minimal `clearSelection` option on the hook's existing popover-close action in `src/features/reader/hooks/useReaderAnnotationsAndDictionary.ts` (no hook state rewrite).
+- Reader wiring/UI: `src/features/reader/components/ReaderViewport.tsx`, `src/features/reader/Reader.tsx`, and a minimal `closeHighlightPopover(options?: { clearSelection?: boolean })` option on the hook's existing popover-close action in `src/features/reader/hooks/useReaderAnnotationsAndDictionary.ts` (no hook state rewrite).
 - Tests: `tests/foliate-ink-overlay.test.ts`, `tests/reflow-input-engine.test.tsx`, `tests/ink-browser.test.tsx`, `tests/reader-ink-wiring.test.tsx`, `tests/reader-ink-live-sync.test.tsx`, plus a focused real-app E2E spec.
 - Docs: user highlight/format docs, `docs/annotations.md`, `docs/reader.md`, `docs/modules.md`, and the `Unreleased` `CHANGELOG.md` entry.
