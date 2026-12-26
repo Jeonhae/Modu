@@ -33,7 +33,7 @@ All five reflowable formats (EPUB, MOBI, AZW, AZW3 and FB2) open in the same rea
 | :--- | :--- | :--- | :--- | :--- |
 | Highlights | Yes, six colours, merged when they overlap in a chapter | Not applicable: pages are images with no text to select | Yes, with the Highlight tool; per page and not merged | Yes |
 | Notes | Yes, on any highlight | Not applicable | Text notes placed on the page, and notes on a highlight from the Annotations panel | Yes |
-| Pen and eraser | Yes: freehand ink anchored to text, content blocks or the section, with an ink-only Eraser | Yes: page-image ink in Paged and Scroll modes, with an ink-only Eraser | Yes: freehand page ink that follows zoom and rotation; Highlight, Text and an Eraser that also removes highlights and notes | Yes: the same content-anchored freehand ink as reflowable books, with an ink-only Eraser |
+| Pen and eraser | Yes: freehand ink anchored to text, content blocks or the section; the Eraser removes touched ink strokes, text highlights and notes whole and immediately without confirmation (History Undo/Redo covers ink only) | Yes: page-image ink in Paged and Scroll modes, with an ink-only Eraser | Yes: freehand page ink that follows zoom and rotation; Highlight, Text and an Eraser that also removes highlights and notes | Yes: the same content-anchored freehand ink as reflowable books, and the same Eraser that removes touched ink, highlights and notes whole (History Undo/Redo covers ink only) |
 | Bookmarks | Yes | Yes | Yes | Yes |
 | Search inside the book | Yes: exact text, match case, whole word | Not applicable | Yes, on text the PDF contains | Yes |
 | Dictionary lookup (Define) | Yes | Not applicable | Yes, from the Copy and Define pop-up | Yes |
