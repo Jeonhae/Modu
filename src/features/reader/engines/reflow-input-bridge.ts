@@ -16,6 +16,8 @@ export type { ReflowPoint } from "../lib/reflow-input-geometry";
 export interface ReflowOverlayerLike {
     element?: Element | null;
     hitTest?: (point: ReflowPoint) => [string, Range] | [];
+    hitTestPath?: (points: ReflowPoint[], padding: number) => string[];
+    remove?: (key: string) => void;
 }
 
 export interface ReflowContentLayer {

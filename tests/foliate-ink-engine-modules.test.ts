@@ -6,7 +6,9 @@ import { INK_PLACEHOLDER_TEXT } from "../src/core/lib/ink-annotation";
 import {
     FoliateInkInteractionController,
     type FoliateInkDrawingOptions,
+    type FoliateInkInteractionHost,
 } from "../src/features/reader/engines/foliate-ink-interaction";
+import type { ComicPageSurface } from "../src/features/reader/engines/foliate-ink-core";
 import {
     FoliateInkRenderer,
     type FoliateInkRenderHost,
@@ -124,7 +126,22 @@ function makeRendererHarness(options: { resolveNavigation?: (target: string) => 
     return { renderer, view, doc, paragraph, mock, contents, resolveNavigation };
 }
 
-function makeInteractionHarness(options: { capture?: boolean; tool?: "pen" | "eraser" } = {}) {
+function makeInteractionHarness(options: {
+    capture?: boolean;
+    tool?: "pen" | "eraser";
+    configure?: boolean;
+    eraseReflowHighlights?: FoliateInkInteractionHost["eraseReflowHighlights"];
+    isComic?: boolean;
+    comicSurfaces?: ComicPageSurface[];
+    annotations?: Annotation[];
+    removeLocalStroke?: (id: string) => Annotation | undefined;
+    resolvePointsForAnnotation?: (
+        annotation: Annotation,
+        payload: unknown,
+        sectionIndex: number,
+        doc: Document,
+    ) => Array<{ x: number; y: number }>;
+} = {}) {
     const { doc, paragraph } = makeSectionDoc();
     const mock = makeOverlayerMock();
     const contents = [{ index: 0, doc, overlayer: mock.overlayer }];
@@ -136,6 +153,13 @@ function makeInteractionHarness(options: { capture?: boolean; tool?: "pen" | "er
             Object.defineProperty(element, "releasePointerCapture", { configurable: true, value: releasePointerCapture });
         }
     }
+    const removeLocalStroke = vi.fn((id: string) => options.removeLocalStroke?.(id));
+    const resolvePointsForAnnotation = vi.fn((
+        annotation: Annotation,
+        payload: unknown,
+        sectionIndex: number,
+        targetDoc: Document,
+    ) => options.resolvePointsForAnnotation?.(annotation, payload, sectionIndex, targetDoc) ?? []);
     const renderer = {
         getContents: () => contents,
         findContent: (sectionIndex: number, targetDoc?: Document | null) =>
@@ -143,21 +167,29 @@ function makeInteractionHarness(options: { capture?: boolean; tool?: "pen" | "er
         getAnchorCache: () => ({ generation: 0, clear: vi.fn() }),
         getV2MeasurementCache: () => new ReflowV2MeasurementCache(),
         addLocalStroke: vi.fn(),
-        removeLocalStroke: vi.fn(),
-        getAnnotations: () => [],
-        resolvePointsForAnnotation: vi.fn(() => []),
+        removeLocalStroke,
+        getAnnotations: () => options.annotations ?? [],
+        resolvePointsForAnnotation,
     };
     const view = {
         renderer: { getContents: () => contents },
         getCFI: vi.fn(() => "block-cfi"),
         resolveNavigation: vi.fn(),
     };
-    const interaction = new FoliateInkInteractionController({
+    const host: FoliateInkInteractionHost = {
         getView: () => view,
         getRenderScale: () => 1,
         isFixedLayout: () => false,
-    }, renderer as never);
-    interaction.configure({ tool: options.tool ?? "pen", bookId: "book-1" });
+        ...(options.eraseReflowHighlights
+            ? { eraseReflowHighlights: options.eraseReflowHighlights }
+            : {}),
+        ...(options.isComic !== undefined ? { isComic: () => options.isComic === true } : {}),
+        ...(options.comicSurfaces ? { getComicSurfaces: () => options.comicSurfaces! } : {}),
+    };
+    const interaction = new FoliateInkInteractionController(host, renderer as never);
+    if (options.configure !== false) {
+        interaction.configure({ tool: options.tool ?? "pen", bookId: "book-1" });
+    }
     return {
         interaction,
         renderer,
@@ -168,6 +200,20 @@ function makeInteractionHarness(options: { capture?: boolean; tool?: "pen" | "er
         view,
         setPointerCapture,
         releasePointerCapture,
+        removeLocalStroke,
+        resolvePointsForAnnotation,
+    };
+}
+
+function makeHighlightAnnotation(id: string, location: string): Annotation {
+    return {
+        id,
+        bookId: "book-1",
+        type: "highlight",
+        location,
+        selectedText: "Highlighted text",
+        color: "yellow",
+        createdAt: new Date(2026, 0, 1),
     };
 }
 
@@ -950,6 +996,398 @@ describe("FoliateInkInteractionController extracted state", () => {
         expect(second.doc.body.style.getPropertyValue("user-select")).toBe("");
         expect(second.doc.body.style.getPropertyValue("-webkit-user-select")).toBe("");
         expect(second.doc.body.style.getPropertyValue("touch-action")).toBe("");
+    });
+
+    it("configures onHighlightRemove and calls host.eraseReflowHighlights after ink erasing with segment points", () => {
+        const stroke = makeAnnotation("stroke-1", [
+            { kind: "section", fx: 0.1, fy: 0.5 },
+            { kind: "section", fx: 0.75, fy: 0.5 },
+        ]);
+        const highlight = makeHighlightAnnotation("a-highlight", "loc-a");
+        const order: string[] = [];
+        let inkRemoved = false;
+        const removeLocalStroke = vi.fn((id: string) => {
+            if (inkRemoved || id !== stroke.id) return undefined;
+            inkRemoved = true;
+            order.push(`ink:${id}`);
+            return stroke;
+        });
+        const eraseReflowHighlights = vi.fn((
+            _input: { doc: Document; sectionIndex: number; points: Array<{ x: number; y: number }> },
+        ) => {
+            order.push("highlight");
+            return eraseReflowHighlights.mock.calls.length === 2 ? [highlight] : [];
+        });
+        const firstCallback = vi.fn();
+        const secondCallback = vi.fn();
+        const h = makeInteractionHarness({
+            tool: "eraser",
+            annotations: [stroke],
+            removeLocalStroke,
+            resolvePointsForAnnotation: () => [{ x: 40, y: 400 }, { x: 300, y: 400 }],
+            eraseReflowHighlights: eraseReflowHighlights as FoliateInkInteractionHost["eraseReflowHighlights"],
+        });
+        h.interaction.configure({
+            tool: "eraser",
+            bookId: "book-1",
+            onRemove: vi.fn(),
+            onHighlightRemove: firstCallback,
+        });
+        h.interaction.configure({ onHighlightRemove: secondCallback });
+
+        dispatchPointer(h.doc, "pointerdown", { clientX: 50, clientY: 400, pointerId: 1 });
+        expect(order).toEqual(["ink:stroke-1", "highlight"]);
+        expect(eraseReflowHighlights).toHaveBeenNthCalledWith(1, {
+            doc: h.doc,
+            sectionIndex: 0,
+            points: [{ x: 50, y: 400 }],
+        });
+        expect(firstCallback).not.toHaveBeenCalled();
+        expect(secondCallback).not.toHaveBeenCalled();
+
+        dispatchPointer(h.doc, "pointermove", { clientX: 70, clientY: 420, pointerId: 1 });
+        expect(order).toEqual(["ink:stroke-1", "highlight", "highlight"]);
+        expect(eraseReflowHighlights).toHaveBeenNthCalledWith(2, {
+            doc: h.doc,
+            sectionIndex: 0,
+            points: [{ x: 50, y: 400 }, { x: 70, y: 420 }],
+        });
+        expect(secondCallback).toHaveBeenCalledTimes(1);
+        expect(secondCallback).toHaveBeenCalledWith([highlight]);
+        expect(firstCallback).not.toHaveBeenCalled();
+        h.interaction.destroy();
+    });
+
+    it("reports one deduped id-sorted highlight batch per non-empty result and skips empty results or a missing host method", () => {
+        const highlightC = makeHighlightAnnotation("c-hl", "loc-c");
+        const highlightA = makeHighlightAnnotation("a-hl", "loc-a");
+        const highlightB = makeHighlightAnnotation("b-hl", "loc-b");
+        const onHighlightRemove = vi.fn();
+        const eraseReflowHighlights = vi.fn()
+            .mockReturnValueOnce([highlightC, highlightA, highlightC, highlightB, highlightA])
+            .mockReturnValue([]);
+        const h = makeInteractionHarness({
+            tool: "eraser",
+            eraseReflowHighlights,
+        });
+        h.interaction.configure({ tool: "eraser", bookId: "book-1", onHighlightRemove });
+
+        dispatchPointer(h.doc, "pointerdown", { clientX: 10, clientY: 20, pointerId: 1 });
+        expect(eraseReflowHighlights).toHaveBeenCalledTimes(1);
+        expect(onHighlightRemove).toHaveBeenCalledTimes(1);
+        expect(onHighlightRemove).toHaveBeenCalledWith([highlightA, highlightB, highlightC]);
+
+        dispatchPointer(h.doc, "pointermove", { clientX: 30, clientY: 20, pointerId: 1 });
+        expect(eraseReflowHighlights).toHaveBeenCalledTimes(2);
+        expect(onHighlightRemove).toHaveBeenCalledTimes(1);
+
+        dispatchPointer(h.doc, "pointerup", { clientX: 30, clientY: 20, pointerId: 1, button: 0 });
+        expect(eraseReflowHighlights).toHaveBeenCalledTimes(3);
+        expect(onHighlightRemove).toHaveBeenCalledTimes(1);
+        h.interaction.destroy();
+
+        const missingCallback = vi.fn();
+        const missing = makeInteractionHarness({ tool: "eraser" });
+        missing.interaction.configure({
+            tool: "eraser",
+            bookId: "book-1",
+            onHighlightRemove: missingCallback,
+        });
+        expect(() => {
+            dispatchPointer(missing.doc, "pointerdown", { clientX: 10, clientY: 20, pointerId: 1 });
+            dispatchPointer(missing.doc, "pointermove", { clientX: 30, clientY: 20, pointerId: 1 });
+            dispatchPointer(missing.doc, "pointerup", { clientX: 30, clientY: 20, pointerId: 1, button: 0 });
+        }).not.toThrow();
+        expect(missingCallback).not.toHaveBeenCalled();
+        missing.interaction.destroy();
+
+        const emptyCallback = vi.fn();
+        const empty = makeInteractionHarness({
+            tool: "eraser",
+            eraseReflowHighlights: vi.fn(() => []),
+        });
+        empty.interaction.configure({
+            tool: "eraser",
+            bookId: "book-1",
+            onHighlightRemove: emptyCallback,
+        });
+        dispatchPointer(empty.doc, "pointerdown", { clientX: 10, clientY: 20, pointerId: 1 });
+        expect(emptyCallback).not.toHaveBeenCalled();
+        empty.interaction.destroy();
+    });
+
+    it("contains host.eraseReflowHighlights failures to the segment while ink erasing and later segments continue", () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+        const stroke = makeAnnotation("stroke-1", [
+            { kind: "section", fx: 0.1, fy: 0.5 },
+            { kind: "section", fx: 0.75, fy: 0.5 },
+        ]);
+        let inkRemoved = false;
+        const removeLocalStroke = vi.fn((id: string) => {
+            if (inkRemoved || id !== stroke.id) return undefined;
+            inkRemoved = true;
+            return stroke;
+        });
+        const laterHighlight = makeHighlightAnnotation("a-later", "loc-later");
+        const hostError = new Error("host erase failed");
+        const eraseReflowHighlights = vi.fn()
+            .mockImplementationOnce(() => {
+                throw hostError;
+            })
+            .mockReturnValueOnce([laterHighlight])
+            .mockReturnValue([]);
+        const onRemove = vi.fn();
+        const onHighlightRemove = vi.fn();
+        const h = makeInteractionHarness({
+            tool: "eraser",
+            annotations: [stroke],
+            resolvePointsForAnnotation: () => [{ x: 40, y: 400 }, { x: 300, y: 400 }],
+            removeLocalStroke,
+            eraseReflowHighlights,
+        });
+        h.interaction.configure({
+            tool: "eraser",
+            bookId: "book-1",
+            onRemove,
+            onHighlightRemove,
+        });
+
+        expect(() => {
+            dispatchPointer(h.doc, "pointerdown", { clientX: 50, clientY: 400, pointerId: 1 });
+        }).not.toThrow();
+        expect(onRemove).toHaveBeenCalledTimes(1);
+        expect(onRemove).toHaveBeenCalledWith(stroke);
+        expect(onHighlightRemove).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(String(warn.mock.calls[0][0])).toContain("[foliate]");
+        expect(warn.mock.calls[0][1]).toBe(hostError);
+        expect(errorSpy).not.toHaveBeenCalled();
+        expect(h.interaction.hasActiveGesture()).toBe(true);
+
+        expect(() => {
+            dispatchPointer(h.doc, "pointermove", { clientX: 70, clientY: 400, pointerId: 1 });
+        }).not.toThrow();
+        expect(eraseReflowHighlights).toHaveBeenCalledTimes(2);
+        expect(onHighlightRemove).toHaveBeenCalledTimes(1);
+        expect(onHighlightRemove).toHaveBeenCalledWith([laterHighlight]);
+        expect(h.interaction.hasActiveGesture()).toBe(true);
+
+        dispatchPointer(h.doc, "pointerup", { clientX: 70, clientY: 400, pointerId: 1, button: 0 });
+        expect(eraseReflowHighlights).toHaveBeenCalledTimes(3);
+        expect(onHighlightRemove).toHaveBeenCalledTimes(1);
+        expect(h.interaction.hasActiveGesture()).toBe(false);
+        h.interaction.destroy();
+    });
+
+    it("contains onHighlightRemove failures to the segment and keeps later segments and the gesture alive", () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const first = makeHighlightAnnotation("a-first", "loc-1");
+        const second = makeHighlightAnnotation("b-second", "loc-2");
+        const received: Annotation[][] = [];
+        const callbackError = new Error("callback failed");
+        let callbackCalls = 0;
+        const onHighlightRemove = vi.fn((removed: Annotation[]) => {
+            callbackCalls += 1;
+            if (callbackCalls === 1) throw callbackError;
+            received.push(removed);
+        });
+        const eraseReflowHighlights = vi.fn()
+            .mockReturnValueOnce([first])
+            .mockReturnValueOnce([second])
+            .mockReturnValue([]);
+        const h = makeInteractionHarness({
+            tool: "eraser",
+            eraseReflowHighlights,
+        });
+        h.interaction.configure({
+            tool: "eraser",
+            bookId: "book-1",
+            onHighlightRemove,
+        });
+
+        expect(() => {
+            dispatchPointer(h.doc, "pointerdown", { clientX: 10, clientY: 20, pointerId: 1 });
+        }).not.toThrow();
+        expect(onHighlightRemove).toHaveBeenCalledTimes(1);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(String(warn.mock.calls[0][0])).toContain("[foliate]");
+        expect(warn.mock.calls[0][1]).toBe(callbackError);
+        expect(h.interaction.hasActiveGesture()).toBe(true);
+
+        expect(() => {
+            dispatchPointer(h.doc, "pointermove", { clientX: 30, clientY: 20, pointerId: 1 });
+        }).not.toThrow();
+        expect(onHighlightRemove).toHaveBeenCalledTimes(2);
+        expect(received).toEqual([[second]]);
+        expect(h.interaction.hasActiveGesture()).toBe(true);
+
+        dispatchPointer(h.doc, "pointerup", { clientX: 30, clientY: 20, pointerId: 1, button: 0 });
+        expect(eraseReflowHighlights).toHaveBeenCalledTimes(3);
+        expect(onHighlightRemove).toHaveBeenCalledTimes(2);
+        expect(h.interaction.hasActiveGesture()).toBe(false);
+        h.interaction.destroy();
+    });
+
+    it("keeps already-erased text on pointer cancellation, stops later segment erasures, and preserves capture release", () => {
+        const first = makeHighlightAnnotation("a-first", "loc-1");
+        const second = makeHighlightAnnotation("b-second", "loc-2");
+        const remaining = new Map<string, Annotation>([
+            [first.id, first],
+            [second.id, second],
+        ]);
+        const eraseReflowHighlights = vi.fn(() => {
+            const next = remaining.values().next().value;
+            if (!next) return [];
+            remaining.delete(next.id);
+            return [next];
+        });
+        const onHighlightRemove = vi.fn();
+        const h = makeInteractionHarness({
+            capture: true,
+            tool: "eraser",
+            eraseReflowHighlights,
+        });
+        h.interaction.configure({
+            tool: "eraser",
+            bookId: "book-1",
+            onHighlightRemove,
+        });
+
+        dispatchPointer(h.doc, "pointerdown", { clientX: 10, clientY: 20, pointerId: 7 });
+        expect(h.setPointerCapture).toHaveBeenCalledWith(7);
+        expect(eraseReflowHighlights).toHaveBeenCalledTimes(1);
+        expect(onHighlightRemove).toHaveBeenCalledWith([first]);
+        expect(remaining.has("a-first")).toBe(false);
+        expect(remaining.has("b-second")).toBe(true);
+
+        dispatchPointer(h.doc, "pointercancel", { pointerId: 7 });
+        expect(h.releasePointerCapture).toHaveBeenCalledWith(7);
+        expect(h.interaction.hasActiveGesture()).toBe(false);
+        dispatchPointer(h.doc, "pointermove", { clientX: 30, clientY: 20, pointerId: 7 });
+        dispatchPointer(h.doc, "pointerup", { clientX: 30, clientY: 20, pointerId: 7, button: 0 });
+        expect(eraseReflowHighlights).toHaveBeenCalledTimes(1);
+        expect(onHighlightRemove).toHaveBeenCalledTimes(1);
+        expect(remaining.has("a-first")).toBe(false);
+        expect(remaining.has("b-second")).toBe(true);
+        h.interaction.destroy();
+    });
+
+    it("keeps reflow eraser ink filtering and highlight host section identity limited to the gesture's loaded section", () => {
+        const stroke0 = makeAnnotation("stroke-s0", [
+            { kind: "section", fx: 0.1, fy: 0.5 },
+            { kind: "section", fx: 0.75, fy: 0.5 },
+        ]);
+        const stroke1 = makeAnnotation("stroke-s1", [
+            { kind: "section", fx: 0.1, fy: 0.5 },
+            { kind: "section", fx: 0.75, fy: 0.5 },
+        ], {
+            ink: {
+                version: 1,
+                kind: "reflow",
+                color: "blue",
+                widthLevel: 2,
+                sectionIndex: 1,
+                points: [
+                    { kind: "section", fx: 0.1, fy: 0.5 },
+                    { kind: "section", fx: 0.75, fy: 0.5 },
+                ],
+            },
+        });
+        const eraseReflowHighlights = vi.fn(() => [] as Annotation[]);
+        const resolvePointsForAnnotation = vi.fn(() => [{ x: 40, y: 400 }, { x: 300, y: 400 }]);
+        const removeLocalStroke = vi.fn((id: string) => id === stroke0.id ? stroke0 : undefined);
+        const h = makeInteractionHarness({
+            tool: "eraser",
+            annotations: [stroke0, stroke1],
+            removeLocalStroke,
+            resolvePointsForAnnotation,
+            eraseReflowHighlights,
+        });
+
+        dispatchPointer(h.doc, "pointerdown", { clientX: 50, clientY: 400, pointerId: 1 });
+        expect(resolvePointsForAnnotation).toHaveBeenCalledTimes(1);
+        expect(resolvePointsForAnnotation.mock.calls[0][0]).toBe(stroke0);
+        expect(removeLocalStroke).toHaveBeenCalledTimes(1);
+        expect(removeLocalStroke).toHaveBeenCalledWith("stroke-s0");
+        expect(eraseReflowHighlights).toHaveBeenCalledWith({
+            doc: h.doc,
+            sectionIndex: 0,
+            points: [{ x: 50, y: 400 }],
+        });
+        h.interaction.destroy();
+    });
+
+    it("never invokes reflow highlight erasure or onHighlightRemove on comic eraser paths", () => {
+        const pageStroke = makeAnnotation("comic-stroke", [
+            { kind: "section", fx: 0.25, fy: 0.5 },
+            { kind: "section", fx: 0.75, fy: 0.5 },
+        ], {
+            ink: {
+                version: 1,
+                kind: "page",
+                color: "blue",
+                widthLevel: 2,
+                pageNumber: 1,
+                points: [{ x: 0.25, y: 0.5 }, { x: 0.75, y: 0.5 }],
+            },
+            pageNumber: 1,
+            location: "ink:comic:1",
+        });
+        const eraseReflowHighlights = vi.fn(() => [] as Annotation[]);
+        const onHighlightRemove = vi.fn();
+        const onRemove = vi.fn();
+        const comicSurfaces: ComicPageSurface[] = [];
+        const h = makeInteractionHarness({
+            configure: false,
+            isComic: true,
+            comicSurfaces,
+            annotations: [pageStroke],
+            removeLocalStroke: vi.fn((id: string) => id === pageStroke.id ? pageStroke : undefined),
+            eraseReflowHighlights,
+        });
+        const image = h.doc.createElement("img");
+        h.doc.body.appendChild(image);
+        const rect = { left: 10, top: 20, width: 200, height: 300 };
+        const surface: ComicPageSurface = {
+            sectionIndex: 0,
+            pageNumber: 1,
+            doc: h.doc,
+            image,
+            overlayer: h.mock.overlayer as any,
+            eventRoot: h.doc,
+            styleElements: [],
+            cursorElements: [],
+            getImageRect: () => rect,
+            getDisplayScale: () => 1,
+            normalizedToOverlay: (point) => ({
+                x: rect.left + point.x * rect.width,
+                y: rect.top + point.y * rect.height,
+            }),
+            normalizedToDisplay: (point) => ({
+                x: rect.left + point.x * rect.width,
+                y: rect.top + point.y * rect.height,
+            }),
+            pointerToNormalized: (point) => ({
+                x: (point.x - rect.left) / rect.width,
+                y: (point.y - rect.top) / rect.height,
+            }),
+        };
+        comicSurfaces.push(surface);
+        h.interaction.configure({
+            tool: "eraser",
+            bookId: "book-1",
+            onRemove,
+            onHighlightRemove,
+        });
+
+        dispatchPointer(h.doc, "pointerdown", { clientX: 60, clientY: 170, pointerId: 1 });
+        expect(onRemove).toHaveBeenCalledWith(pageStroke);
+        dispatchPointer(h.doc, "pointermove", { clientX: 80, clientY: 170, pointerId: 1 });
+        dispatchPointer(h.doc, "pointerup", { clientX: 80, clientY: 170, pointerId: 1, button: 0 });
+        expect(eraseReflowHighlights).not.toHaveBeenCalled();
+        expect(onHighlightRemove).not.toHaveBeenCalled();
+        h.interaction.destroy();
     });
 });
 

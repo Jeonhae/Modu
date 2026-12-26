@@ -94,6 +94,10 @@ function makeOverlayerMock() {
     const clearInk = vi.fn(() => strokes.clear());
     const redraw = vi.fn();
     const hitTest = vi.fn(() => []);
+    const hitTestPath = vi.fn(
+        (_points: Array<{ x: number; y: number }>, _padding: number) => [] as string[],
+    );
+    const remove = vi.fn((_key: string) => {});
     return {
         overlayer: {
             addInk,
@@ -101,12 +105,16 @@ function makeOverlayerMock() {
             clearInk,
             redraw,
             hitTest,
+            hitTestPath,
+            remove,
         },
         addInk,
         removeInk,
         clearInk,
         redraw,
         hitTest,
+        hitTestPath,
+        remove,
         strokes,
     };
 }
@@ -820,6 +828,59 @@ describe("reflowable eraser", () => {
         expect(onRemove.mock.calls[0][0].id).toBe("stroke-1");
         dispatchPointer(section.doc, "pointerup", { clientX: 200, clientY: 750, pointerId: 2, buttons: 0 });
         expect(mock.strokes.size).toBe(0);
+    });
+
+    it("erases loaded reflow highlight records synchronously without redraw, view deletion, search, or removeHighlight", async () => {
+        const section = makeSectionDoc({ index: 0 });
+        const { engine, view, mock } = makeHarness({ section });
+        const location = "epubcfi(/6/2!/4/2)";
+        const highlight: Annotation = {
+            id: "hl-1",
+            bookId: "book-1",
+            type: "highlight",
+            location,
+            selectedText: "Hello reflow world",
+            color: "yellow",
+            createdAt: new Date(2026, 0, 1),
+        };
+        const noteBearing: Annotation = {
+            id: "hl-2",
+            bookId: "book-1",
+            type: "highlight",
+            location,
+            selectedText: "Hello reflow world",
+            noteContent: "A note",
+            color: "yellow",
+            createdAt: new Date(2026, 0, 2),
+        };
+        await engine.loadAnnotations([highlight, noteBearing]);
+        expect(engine.getAnnotations().map((annotation) => annotation.id)).toEqual(["hl-1", "hl-2"]);
+        mock.redraw.mockClear();
+        view.addAnnotation.mockClear();
+        view.deleteAnnotation.mockClear();
+        const removeHighlight = vi.spyOn(engine, "removeHighlight");
+        const locationDelete = vi.spyOn((engine as any).annotationLocations, "delete");
+        mock.hitTestPath.mockReturnValue([location]);
+        const points = [{ x: 10, y: 20 }];
+
+        const result = engine.eraseReflowHighlights({
+            doc: section.doc,
+            sectionIndex: 0,
+            points,
+        });
+
+        expect(Array.isArray(result)).toBe(true);
+        expect(result.map((annotation) => annotation.id)).toEqual(["hl-1", "hl-2"]);
+        expect(engine.getAnnotations()).toEqual([]);
+        expect(locationDelete).toHaveBeenCalledWith(location);
+        expect((engine as any).annotationLocations.has(location)).toBe(false);
+        expect(mock.remove).toHaveBeenCalledWith(location);
+        expect(mock.hitTestPath).toHaveBeenCalledWith(points, 4);
+        expect(mock.redraw).not.toHaveBeenCalled();
+        expect(view.addAnnotation).not.toHaveBeenCalled();
+        expect(view.deleteAnnotation).not.toHaveBeenCalled();
+        expect(removeHighlight).not.toHaveBeenCalled();
+        expect(view.search).not.toHaveBeenCalled();
     });
 });
 

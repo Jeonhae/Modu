@@ -74,6 +74,7 @@ export interface FoliateInkDrawingOptions {
     bookId?: string;
     onAdd?: (annotation: Annotation) => void;
     onRemove?: (annotation: Annotation) => void;
+    onHighlightRemove?: (removed: Annotation[]) => void;
 }
 
 export interface FoliateInkInteractionHost {
@@ -84,6 +85,11 @@ export interface FoliateInkInteractionHost {
     /** Whether the active format is a CBZ/CBR comic (paged or scroll). */
     isComic?(): boolean;
     getComicSurfaces?(): ComicPageSurface[];
+    eraseReflowHighlights?(input: {
+        doc: Document;
+        sectionIndex: number;
+        points: Array<{ x: number; y: number }>;
+    }): Annotation[];
 }
 
 interface InkStyleAliasSnapshot {
@@ -199,6 +205,7 @@ export class FoliateInkInteractionController {
     private bookId = "";
     private onAdd: ((annotation: Annotation) => void) | null = null;
     private onRemove: ((annotation: Annotation) => void) | null = null;
+    private onHighlightRemove: ((removed: Annotation[]) => void) | null = null;
     private readonly docSessions: Map<Document, InkDocSession> = new Map();
     private readonly comicScopeSessions: Map<EventTarget, InkDocSession> = new Map();
     private gesture: InkGesture | null = null;
@@ -232,6 +239,9 @@ export class FoliateInkInteractionController {
         }
         if (options.onRemove !== undefined) {
             this.onRemove = options.onRemove;
+        }
+        if (options.onHighlightRemove !== undefined) {
+            this.onHighlightRemove = options.onHighlightRemove;
         }
 
         const toolChanged = nextTool !== this.tool;
@@ -1692,6 +1702,34 @@ export class FoliateInkInteractionController {
                 this.onRemove?.(removed);
             } catch (error) {
                 if (import.meta.env.DEV) console.warn('[foliate] ink remove callback failed', error);
+            }
+        }
+
+        let removedHighlights: Annotation[] | null = null;
+        try {
+            const result = this.host.eraseReflowHighlights?.({
+                doc,
+                sectionIndex: gesture.sectionIndex,
+                points: eraserPoints,
+            });
+            if (Array.isArray(result) && result.length > 0) {
+                removedHighlights = result;
+            }
+        } catch (error) {
+            if (import.meta.env.DEV) console.warn('[foliate] reflow highlight erase failed', error);
+        }
+        if (removedHighlights) {
+            const unique = new Map<string, Annotation>();
+            for (const annotation of removedHighlights) {
+                unique.set(annotation.id, annotation);
+            }
+            const batch = Array.from(unique.values()).sort((a, b) =>
+                a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+            );
+            try {
+                this.onHighlightRemove?.(batch);
+            } catch (error) {
+                if (import.meta.env.DEV) console.warn('[foliate] highlight remove callback failed', error);
             }
         }
     }

@@ -10,6 +10,8 @@ import {
     SELECTION_TOUCH_SETTLE_DELAY,
 } from "../src/features/reader/lib/selection-lifecycle";
 import { annotationToolCursorCss } from "../src/features/reader/lib/annotation-tool-cursors";
+import { isTextAnnotation } from "../src/core/lib/ink-annotation";
+import type { Annotation } from "../src/core/types";
 
 const PEN_CURSOR = annotationToolCursorCss("pen");
 const HIGHLIGHT_CURSOR = annotationToolCursorCss("highlight");
@@ -73,6 +75,10 @@ function makeSelectionMock(doc: Document, textNode: Text) {
 function makeOverlayerMock() {
     const addInk = vi.fn();
     const removeInk = vi.fn();
+    const hitTestPath = vi.fn(
+        (_points: Array<{ x: number; y: number }>, _padding: number) => [] as string[],
+    );
+    const remove = vi.fn((_key: string) => {});
     const overlayer = {
         element: null,
         addInk,
@@ -80,8 +86,40 @@ function makeOverlayerMock() {
         clearInk: vi.fn(),
         redraw: vi.fn(),
         hitTest: vi.fn((_point: { x: number; y: number }) => [] as unknown[]),
+        hitTestPath,
+        remove,
     };
-    return { overlayer, addInk, removeInk };
+    return { overlayer, addInk, removeInk, hitTestPath, remove };
+}
+
+function makeTextAnnotation(
+    id: string,
+    location: string,
+    overrides: Partial<Annotation> = {},
+): Annotation {
+    return {
+        id,
+        bookId: "book-1",
+        type: "highlight",
+        location,
+        selectedText: "Hello",
+        color: "yellow",
+        createdAt: new Date(2026, 0, 1),
+        ...overrides,
+    };
+}
+
+function seedEngineAnnotations(engine: FoliateEngine, annotations: Annotation[]) {
+    (engine as any).annotations = new Map(
+        annotations.map((annotation) => [annotation.id, annotation]),
+    );
+    const locations = new Map<string, Annotation>();
+    for (const annotation of annotations) {
+        if (annotation.location && isTextAnnotation(annotation)) {
+            locations.set(annotation.location, annotation);
+        }
+    }
+    (engine as any).annotationLocations = locations;
 }
 
 function dispatchPointer(
@@ -190,7 +228,7 @@ function makeEngineHarness(options: {
         return caret;
     });
     (doc as any).elementFromPoint = vi.fn(() => paragraph);
-    const { overlayer, addInk, removeInk } = makeOverlayerMock();
+    const { overlayer, addInk, removeInk, hitTestPath, remove } = makeOverlayerMock();
     const contents: Array<{ index: number; doc: Document; overlayer: any }> = [
         { index: 0, doc, overlayer },
     ];
@@ -303,6 +341,8 @@ function makeEngineHarness(options: {
         overlayer,
         addInk,
         removeInk,
+        hitTestPath,
+        remove,
         selection,
         range,
         setSelection,
@@ -2593,6 +2633,451 @@ describe("runtime reflow input engine integration", () => {
         } finally {
             h.cleanup();
             vi.useRealTimers();
+        }
+    });
+});
+
+describe("reflow highlight eraser engine", () => {
+    it("resolves exact loaded content, ignores missing or mismatched bridge layers without mutating state, and keeps ink erasing working", () => {
+        const h = makeEngineHarness();
+        try {
+            const highlight = makeTextAnnotation("hl-a", "loc-a");
+            seedEngineAnnotations(h.engine, [highlight]);
+            h.overlayer.hitTestPath.mockReturnValue(["loc-a"]);
+
+            const originalHitTestPath = h.overlayer.hitTestPath;
+            (h.overlayer as any).hitTestPath = undefined;
+            expect(h.engine.eraseReflowHighlights({
+                doc: h.doc,
+                sectionIndex: 0,
+                points: [{ x: 10, y: 20 }],
+            })).toEqual([]);
+            expect(h.engine.getAnnotations()).toEqual([highlight]);
+            (h.overlayer as any).hitTestPath = originalHitTestPath;
+
+            const foreignDoc = document.implementation.createHTMLDocument("foreign");
+            expect(h.engine.eraseReflowHighlights({
+                doc: foreignDoc,
+                sectionIndex: 0,
+                points: [{ x: 10, y: 20 }],
+            })).toEqual([]);
+            expect(h.engine.eraseReflowHighlights({
+                doc: h.doc,
+                sectionIndex: 2,
+                points: [{ x: 10, y: 20 }],
+            })).toEqual([]);
+            expect(h.overlayer.hitTestPath).not.toHaveBeenCalled();
+            expect(h.overlayer.remove).not.toHaveBeenCalled();
+            expect(h.engine.getAnnotations()).toEqual([highlight]);
+            expect((h.engine as any).annotationLocations.get("loc-a")).toBe(highlight);
+
+            const removed = h.engine.eraseReflowHighlights({
+                doc: h.doc,
+                sectionIndex: 0,
+                points: [{ x: 10, y: 20 }],
+            });
+            expect(removed).toEqual([highlight]);
+            expect(h.overlayer.remove).toHaveBeenCalledWith("loc-a");
+
+            const secondDoc = document.implementation.createHTMLDocument("second");
+            secondDoc.body.innerHTML = "<p>Second</p>";
+            const secondText = secondDoc.querySelector("p")!.firstChild as Text;
+            makeSelectionMock(secondDoc, secondText);
+            Object.defineProperty(secondDoc, "defaultView", { configurable: true, value: h.win });
+            const secondOverlayer = makeOverlayerMock();
+            h.setLayer({
+                doc: secondDoc,
+                frame: h.frame,
+                mount: h.layerMount,
+                overlayer: secondOverlayer.overlayer,
+            });
+            h.engine.syncReflowInputSurface();
+
+            const untouched = makeTextAnnotation("hl-untouched", "loc-b");
+            seedEngineAnnotations(h.engine, [untouched]);
+            h.overlayer.hitTestPath.mockClear();
+            h.overlayer.remove.mockClear();
+            secondOverlayer.overlayer.hitTestPath.mockReturnValue(["loc-b"]);
+            expect(h.engine.eraseReflowHighlights({
+                doc: h.doc,
+                sectionIndex: 0,
+                points: [{ x: 10, y: 20 }],
+            })).toEqual([]);
+            expect(h.overlayer.hitTestPath).not.toHaveBeenCalled();
+            expect(secondOverlayer.overlayer.hitTestPath).not.toHaveBeenCalled();
+            expect(h.overlayer.remove).not.toHaveBeenCalled();
+            expect(secondOverlayer.overlayer.remove).not.toHaveBeenCalled();
+            expect((h.engine as any).annotations.get("hl-untouched")).toBe(untouched);
+            expect((h.engine as any).annotationLocations.get("loc-b")).toBe(untouched);
+
+            const stroke = buildReflowInkAnnotationV2({
+                id: "second-stroke",
+                bookId: "book-1",
+                sectionIndex: 1,
+                color: "blue",
+                widthLevel: 2,
+                points: [
+                    { kind: "section", fx: 0.05, fy: 0.025 },
+                    { kind: "section", fx: 0.25, fy: 0.025 },
+                ],
+            })!;
+            (h.engine as any).inkRenderer.addLocalStroke(stroke, {
+                sectionIndex: 1,
+                doc: secondDoc,
+                points: [{ x: 20, y: 20 }, { x: 100, y: 20 }],
+            });
+            const onRemove = vi.fn();
+            h.engine.setInkDrawing({ tool: "eraser", bookId: "book-1", onRemove });
+            const surface = h.surface()!;
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "pen", pointerId: 9, clientX: 30, clientY: 30, isPrimary: false,
+            });
+            dispatchPointer(surface, "pointermove", {
+                pointerType: "pen", pointerId: 9, clientX: 90, clientY: 30, isPrimary: false,
+            });
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "pen", pointerId: 9, clientX: 90, clientY: 30, isPrimary: false,
+            });
+            expect(onRemove).toHaveBeenCalledTimes(1);
+            expect(onRemove.mock.calls[0][0].id).toBe("second-stroke");
+            expect(h.engine.getInkAnnotations()).toEqual([]);
+        } finally {
+            h.cleanup();
+        }
+    });
+
+    it("falls back to the bridge layer only when doc and index both match and removes the key from loaded and bridge overlayers", () => {
+        const h = makeEngineHarness();
+        try {
+            const otherDoc = document.implementation.createHTMLDocument("other-content");
+            const otherOverlayer = makeOverlayerMock();
+            const bridgeOverlayer = makeOverlayerMock();
+            h.contents.splice(0, h.contents.length, {
+                index: 0,
+                doc: otherDoc,
+                overlayer: otherOverlayer.overlayer,
+            });
+            const layer = h.getLayer();
+            layer.doc = h.doc;
+            layer.index = 0;
+            layer.overlayer = bridgeOverlayer.overlayer;
+
+            const highlight = makeTextAnnotation("hl-bridge", "loc-bridge");
+            seedEngineAnnotations(h.engine, [highlight]);
+            bridgeOverlayer.overlayer.hitTestPath.mockReturnValue(["loc-bridge"]);
+
+            layer.index = 1;
+            expect(h.engine.eraseReflowHighlights({
+                doc: h.doc,
+                sectionIndex: 0,
+                points: [{ x: 10, y: 20 }],
+            })).toEqual([]);
+            expect(bridgeOverlayer.overlayer.hitTestPath).not.toHaveBeenCalled();
+
+            layer.index = 0;
+            layer.doc = otherDoc;
+            expect(h.engine.eraseReflowHighlights({
+                doc: h.doc,
+                sectionIndex: 0,
+                points: [{ x: 10, y: 20 }],
+            })).toEqual([]);
+            expect(bridgeOverlayer.overlayer.hitTestPath).not.toHaveBeenCalled();
+            expect(otherOverlayer.overlayer.hitTestPath).not.toHaveBeenCalled();
+            expect((h.engine as any).annotations.get("hl-bridge")).toBe(highlight);
+            expect(bridgeOverlayer.overlayer.remove).not.toHaveBeenCalled();
+            expect(otherOverlayer.overlayer.remove).not.toHaveBeenCalled();
+
+            layer.doc = h.doc;
+            layer.index = 0;
+            const removed = h.engine.eraseReflowHighlights({
+                doc: h.doc,
+                sectionIndex: 0,
+                points: [{ x: 10, y: 20 }],
+            });
+            expect(removed).toEqual([highlight]);
+            expect(bridgeOverlayer.overlayer.hitTestPath).toHaveBeenCalledWith(
+                [{ x: 10, y: 20 }],
+                4,
+            );
+            expect(otherOverlayer.overlayer.hitTestPath).not.toHaveBeenCalled();
+            expect(bridgeOverlayer.overlayer.remove).toHaveBeenCalledWith("loc-bridge");
+            expect(otherOverlayer.overlayer.remove).toHaveBeenCalledWith("loc-bridge");
+            expect(h.engine.getAnnotations()).toEqual([]);
+        } finally {
+            h.cleanup();
+        }
+    });
+
+    it("computes path hit padding from matching bridge geometry scale and falls back to normalized view scale", () => {
+        const capturePadding = (
+            setup: (h: ReturnType<typeof makeEngineHarness>) => void,
+            points = [{ x: 10, y: 20 }, { x: 30, y: 40 }],
+        ): unknown => {
+            const h = makeEngineHarness();
+            try {
+                setup(h);
+                h.overlayer.hitTestPath.mockReturnValue([]);
+                h.engine.eraseReflowHighlights({
+                    doc: h.doc,
+                    sectionIndex: 0,
+                    points,
+                });
+                expect(h.overlayer.hitTestPath).toHaveBeenCalledTimes(1);
+                expect(h.overlayer.hitTestPath.mock.calls[0][0]).toEqual(points);
+                return h.overlayer.hitTestPath.mock.calls[0][1];
+            } finally {
+                h.cleanup();
+            }
+        };
+
+        // Matching loaded content with a mismatched bridge uses view scale, not geometry scale.
+        expect(capturePadding((h) => {
+            mockRect(h.frame, 20, 10, 1600, 800);
+            h.engine.syncReflowInputSurface();
+            const layer = h.getLayer();
+            layer.doc = document.implementation.createHTMLDocument("bridge-mismatch");
+            layer.index = 7;
+        })).toBe(4);
+
+        // Bridge fallback uses the bridge geometry scale (4 / 4 = 1).
+        expect(capturePadding((h) => {
+            mockRect(h.frame, 20, 10, 1600, 800);
+            h.engine.syncReflowInputSurface();
+            h.contents.splice(0, h.contents.length, {
+                index: 0,
+                doc: document.implementation.createHTMLDocument("other-content"),
+                overlayer: makeOverlayerMock().overlayer,
+            });
+        })).toBe(1);
+
+        const baseHarness = makeEngineHarness();
+        const baseGeometry = baseHarness.bridge().getGeometry()!;
+        baseHarness.cleanup();
+        const invalidGeometries: unknown[] = [
+            null,
+            { ...baseGeometry, scale: 0 },
+            { ...baseGeometry, scale: -2 },
+            { ...baseGeometry, scale: Number.NaN },
+            { ...baseGeometry, scale: Number.POSITIVE_INFINITY },
+        ];
+        for (const geometry of invalidGeometries) {
+            expect(capturePadding((h) => {
+                h.contents.splice(0, h.contents.length, {
+                    index: 0,
+                    doc: document.implementation.createHTMLDocument("other-content"),
+                    overlayer: makeOverlayerMock().overlayer,
+                });
+                (h.engine as any).zoom_level = 2;
+                vi.spyOn(h.bridge(), "getGeometry").mockReturnValue(geometry as any);
+            }), `geometry ${String((geometry as any)?.scale)}`).toBe(2);
+        }
+        expect(capturePadding((h) => {
+            h.contents.splice(0, h.contents.length, {
+                index: 0,
+                doc: document.implementation.createHTMLDocument("other-content"),
+                overlayer: makeOverlayerMock().overlayer,
+            });
+            (h.engine as any).zoom_level = Number.NaN;
+            vi.spyOn(h.bridge(), "getGeometry").mockReturnValue({ ...baseGeometry, scale: 0 });
+        })).toBe(4);
+    });
+
+    it("removes only exact-location live text duplicates, sorts removed records by id, and cleans every overlayer synchronously without redraw or view calls", () => {
+        for (const reverse of [false, true]) {
+            const h = makeEngineHarness();
+            try {
+                const secondDoc = document.implementation.createHTMLDocument("second");
+                const secondOverlayer = makeOverlayerMock();
+                h.contents.push({
+                    index: 1,
+                    doc: secondDoc,
+                    overlayer: secondOverlayer.overlayer,
+                });
+                const inkSource = buildReflowInkAnnotationV2({
+                    id: "ink-at-location",
+                    bookId: "book-1",
+                    sectionIndex: 0,
+                    color: "blue",
+                    widthLevel: 2,
+                    points: [
+                        { kind: "section", fx: 0.1, fy: 0.1 },
+                        { kind: "section", fx: 0.2, fy: 0.2 },
+                    ],
+                })!;
+                const definitions: Annotation[] = [
+                    makeTextAnnotation("z-hl", "loc-a", { noteContent: "A note" }),
+                    makeTextAnnotation("a-dup", "loc-a"),
+                    makeTextAnnotation("m-note", "loc-a", { type: "note", noteContent: "Note" }),
+                    makeTextAnnotation("b-hl", "loc-b"),
+                    makeTextAnnotation("d-note", "loc-b", { type: "note" }),
+                    makeTextAnnotation("prefix", "loc-a/suffix"),
+                    makeTextAnnotation("bookmark", "loc-a", { type: "bookmark" }),
+                    { ...inkSource, id: "x-ink", location: "loc-a" },
+                    makeTextAnnotation("other", "loc-c"),
+                ];
+                const ordered = reverse ? [...definitions].reverse() : definitions;
+                seedEngineAnnotations(h.engine, ordered);
+                (h.engine as any).annotationLocations.set("unknown-key", ordered[0]);
+                const deleteSpy = vi.spyOn((h.engine as any).annotationLocations, "delete");
+                const addAnnotation = vi.fn(async () => undefined);
+                const deleteAnnotation = vi.fn(async () => undefined);
+                Object.assign(h.view, { addAnnotation, deleteAnnotation });
+                const removeHighlightSpy = vi.spyOn(h.engine, "removeHighlight");
+
+                h.overlayer.hitTestPath.mockReturnValue(["loc-b", "loc-a", "loc-a", "unknown-key"]);
+                const result = h.engine.eraseReflowHighlights({
+                    doc: h.doc,
+                    sectionIndex: 0,
+                    points: [{ x: 10, y: 20 }],
+                });
+
+                expect(Array.isArray(result)).toBe(true);
+                expect(result.map((annotation) => annotation.id)).toEqual([
+                    "a-dup",
+                    "b-hl",
+                    "d-note",
+                    "m-note",
+                    "z-hl",
+                ]);
+                expect(h.engine.getAnnotations().map((annotation) => annotation.id).sort()).toEqual([
+                    "bookmark",
+                    "other",
+                    "prefix",
+                    "x-ink",
+                ]);
+                expect((h.engine as any).annotationLocations.has("loc-a")).toBe(false);
+                expect((h.engine as any).annotationLocations.has("loc-b")).toBe(false);
+                expect((h.engine as any).annotationLocations.has("unknown-key")).toBe(true);
+                expect(deleteSpy.mock.calls.map((call) => call[0]).sort()).toEqual(["loc-a", "loc-b"]);
+                expect(h.overlayer.remove.mock.calls.map((call) => call[0]).sort()).toEqual(["loc-a", "loc-b"]);
+                expect(secondOverlayer.overlayer.remove.mock.calls.map((call) => call[0]).sort()).toEqual(["loc-a", "loc-b"]);
+                expect(h.overlayer.redraw).not.toHaveBeenCalled();
+                expect(secondOverlayer.overlayer.redraw).not.toHaveBeenCalled();
+                expect(addAnnotation).not.toHaveBeenCalled();
+                expect(deleteAnnotation).not.toHaveBeenCalled();
+                expect(removeHighlightSpy).not.toHaveBeenCalled();
+            } finally {
+                h.cleanup();
+            }
+        }
+    });
+
+    it("contains one overlayer remove failure and skips overlayers without remove while cleaning the rest", () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const h = makeEngineHarness();
+        try {
+            const secondOverlayer = makeOverlayerMock();
+            h.contents.push({
+                index: 1,
+                doc: document.implementation.createHTMLDocument("second"),
+                overlayer: secondOverlayer.overlayer,
+            });
+            const missingRemove = makeOverlayerMock().overlayer as Record<string, unknown>;
+            delete missingRemove.remove;
+            h.contents.push({
+                index: 2,
+                doc: document.implementation.createHTMLDocument("third"),
+                overlayer: missingRemove,
+            });
+            const highlight = makeTextAnnotation("hl-a", "loc-a");
+            seedEngineAnnotations(h.engine, [highlight]);
+            h.overlayer.remove.mockImplementationOnce(() => {
+                throw new Error("remove failed");
+            });
+            h.overlayer.hitTestPath.mockReturnValue(["loc-a"]);
+
+            const result = h.engine.eraseReflowHighlights({
+                doc: h.doc,
+                sectionIndex: 0,
+                points: [{ x: 10, y: 20 }],
+            });
+
+            expect(result).toEqual([highlight]);
+            expect(h.overlayer.remove).toHaveBeenCalledWith("loc-a");
+            expect(secondOverlayer.overlayer.remove).toHaveBeenCalledWith("loc-a");
+            expect((h.engine as any).annotations.has("hl-a")).toBe(false);
+            expect((h.engine as any).annotationLocations.has("loc-a")).toBe(false);
+            expect(warn).toHaveBeenCalledTimes(1);
+            expect(String(warn.mock.calls[0][0])).toContain("[foliate]");
+        } finally {
+            h.cleanup();
+        }
+    });
+
+    it("erases touched ink and highlight text through the reflow eraser gesture without ink callbacks for text", () => {
+        const h = makeEngineHarness();
+        try {
+            const onRemove = vi.fn();
+            const onHighlightRemove = vi.fn();
+            h.engine.setInkDrawing({
+                tool: "eraser",
+                bookId: "book-1",
+                onRemove,
+                onHighlightRemove,
+            });
+            const stroke1 = buildReflowInkAnnotationV2({
+                id: "ink-1",
+                bookId: "book-1",
+                sectionIndex: 0,
+                color: "blue",
+                widthLevel: 2,
+                points: [
+                    { kind: "section", fx: 0.05, fy: 0.025 },
+                    { kind: "section", fx: 0.25, fy: 0.025 },
+                ],
+            })!;
+            const stroke2 = buildReflowInkAnnotationV2({
+                id: "ink-2",
+                bookId: "book-1",
+                sectionIndex: 0,
+                color: "blue",
+                widthLevel: 2,
+                points: [
+                    { kind: "section", fx: 0.05, fy: 0.15 },
+                    { kind: "section", fx: 0.25, fy: 0.15 },
+                ],
+            })!;
+            (h.engine as any).inkRenderer.addLocalStroke(stroke1, {
+                sectionIndex: 0,
+                doc: h.doc,
+                points: [{ x: 20, y: 20 }, { x: 100, y: 20 }],
+            });
+            (h.engine as any).inkRenderer.addLocalStroke(stroke2, {
+                sectionIndex: 0,
+                doc: h.doc,
+                points: [{ x: 20, y: 120 }, { x: 100, y: 120 }],
+            });
+            seedEngineAnnotations(h.engine, [
+                makeTextAnnotation("txt-z", "loc-a", { noteContent: "note" }),
+                makeTextAnnotation("txt-a", "loc-a"),
+                makeTextAnnotation("txt-keep", "loc-b"),
+            ]);
+            h.overlayer.hitTestPath.mockReturnValue(["loc-a"]);
+            const surface = h.surface()!;
+
+            dispatchPointer(surface, "pointerdown", {
+                pointerType: "pen", pointerId: 9, clientX: 30, clientY: 30, isPrimary: false,
+            });
+            dispatchPointer(surface, "pointermove", {
+                pointerType: "pen", pointerId: 9, clientX: 90, clientY: 30, isPrimary: false,
+            });
+            dispatchPointer(surface, "pointerup", {
+                pointerType: "pen", pointerId: 9, clientX: 90, clientY: 30, isPrimary: false,
+            });
+
+            expect(h.engine.getInkAnnotations().map((annotation) => annotation.id)).toEqual(["ink-2"]);
+            expect(onRemove).toHaveBeenCalledTimes(1);
+            expect(onRemove.mock.calls[0][0].id).toBe("ink-1");
+            expect(onHighlightRemove).toHaveBeenCalledTimes(1);
+            expect(onHighlightRemove.mock.calls[0][0].map((annotation: Annotation) => annotation.id)).toEqual([
+                "txt-a",
+                "txt-z",
+            ]);
+            expect(h.engine.getAnnotations().map((annotation) => annotation.id)).toEqual(["txt-keep"]);
+            expect(h.overlayer.hitTestPath).toHaveBeenCalledWith([{ x: 10, y: 20 }], 4);
+            expect(h.overlayer.remove).toHaveBeenCalledWith("loc-a");
+        } finally {
+            h.cleanup();
         }
     });
 });

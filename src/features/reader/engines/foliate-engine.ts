@@ -551,6 +551,7 @@ export class FoliateEngine {
             isFixedLayout: () => this.isFixedLayoutFormat,
             isComic: () => this.isComicInkContext(),
             getComicSurfaces: () => this.getComicInkSurfaces(),
+            eraseReflowHighlights: (input) => this.eraseReflowHighlights(input),
         }, this.inkRenderer);
         this.selectionController = new FoliateSelectionController({
             getView: () => this.view,
@@ -3802,6 +3803,96 @@ export class FoliateEngine {
             }
         } catch (e) {
         }
+    }
+
+    /**
+     * Erase text highlights and notes whose rendered overlay lies along a path
+     * in the given section document. Removes matching records synchronously
+     * without redrawing, awaiting storage, or touching foliate's annotation
+     * model; callers persist the returned records.
+     */
+    public eraseReflowHighlights(input: {
+        doc: Document;
+        sectionIndex: number;
+        points: Array<{ x: number; y: number }>;
+    }): Annotation[] {
+        const contents = this.view?.renderer?.getContents?.() || [];
+        const matchedContent = contents.find(
+            (content: any) => content?.doc === input.doc && content?.index === input.sectionIndex,
+        );
+        const bridgeLayer = this.reflowInputBridge.getLayer();
+        const bridgeMatches = Boolean(
+            bridgeLayer
+            && bridgeLayer.doc === input.doc
+            && bridgeLayer.index === input.sectionIndex,
+        );
+        const content = matchedContent ?? (bridgeMatches ? bridgeLayer : null);
+        const overlayer = content?.overlayer;
+        if (!overlayer || typeof overlayer.hitTestPath !== 'function') {
+            return [];
+        }
+
+        const geometry = bridgeMatches ? this.reflowInputBridge.getGeometry() : null;
+        const geometryScale = geometry?.scale;
+        const padding = bridgeMatches
+            && typeof geometryScale === 'number'
+            && Number.isFinite(geometryScale)
+            && geometryScale > 0
+            ? 4 / geometryScale
+            : 4 / normalizeViewScale(this.getViewScale());
+
+        let keys: unknown;
+        try {
+            keys = overlayer.hitTestPath(input.points, padding);
+        } catch (error) {
+            if (import.meta.env.DEV) console.warn('[foliate] reflow highlight hit test failed', error);
+            return [];
+        }
+        if (!Array.isArray(keys) || keys.length === 0) {
+            return [];
+        }
+
+        const overlayers = new Set<any>();
+        for (const loaded of contents) {
+            if (loaded?.overlayer) overlayers.add(loaded.overlayer);
+        }
+        if (content?.overlayer) overlayers.add(content.overlayer);
+        if (bridgeMatches && bridgeLayer?.overlayer) overlayers.add(bridgeLayer.overlayer);
+
+        const removed: Annotation[] = [];
+        const touchedKeys = new Set<string>();
+        for (const key of keys) {
+            if (typeof key !== 'string' || touchedKeys.has(key)) continue;
+            const matching: Annotation[] = [];
+            for (const annotation of this.annotations.values()) {
+                if (annotation.location === key && isTextAnnotation(annotation)) {
+                    matching.push(annotation);
+                }
+            }
+            if (matching.length === 0) continue;
+            for (const annotation of matching) {
+                this.annotations.delete(annotation.id);
+                removed.push(annotation);
+            }
+            touchedKeys.add(key);
+        }
+        if (touchedKeys.size === 0) {
+            return [];
+        }
+
+        for (const key of touchedKeys) {
+            this.annotationLocations.delete(key);
+            for (const target of overlayers) {
+                if (!target || typeof target.remove !== 'function') continue;
+                try {
+                    target.remove(key);
+                } catch (error) {
+                    if (import.meta.env.DEV) console.warn('[foliate] reflow highlight overlayer remove failed', error);
+                }
+            }
+        }
+
+        return removed.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     }
 
     /** The text a CFI covers in a currently loaded section ('' when it cannot be resolved). */
