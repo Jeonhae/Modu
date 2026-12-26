@@ -38,6 +38,17 @@ PDF Eraser SHALL remove touched highlights, ink strokes, and text notes as befor
 - **WHEN** the point polyline contains an invalid coordinate between two valid points
 - **THEN** segments are tested only inside contiguous valid runs and the invalid point never creates a false bridging hit
 
+### Requirement: Eraser targeting and overlay removal
+Reflow erasure SHALL resolve content by exact `doc`/`sectionIndex`, falling back to the bridge layer only on matching doc/index and returning no hits on mismatch. Hit padding SHALL be `4 / geometry.scale` for a matching current bridge layer with finite positive scale, otherwise `4 / normalizeViewScale(viewScale)`. `Overlayer.remove(key)` SHALL NOT throw for a detached element.
+
+#### Scenario: Exact doc/section and bridge fallback guards
+- **WHEN** an eraser gesture's loaded content is from another document or section, or the bridge layer's doc/index does not match the gesture
+- **THEN** no highlights are removed; a matching bridge layer is used as fallback and computes padding as `4 / geometry.scale` when scale is finite positive, otherwise `4 / normalizeViewScale(viewScale)`
+
+#### Scenario: Detached overlay removal is safe
+- **WHEN** `Overlayer.remove(key)` is called for an entry whose element is already detached (or the key is missing)
+- **THEN** it deletes the map entry if present and does not throw
+
 ### Requirement: Eraser exact-location engine removal
 Reflow erasure SHALL resolve hit keys by exact location from live text annotations only, remove every duplicate at that exact location, preserve prefix-related annotations, remove overlay keys synchronously from all loaded overlayers, and delete the location index entry. It SHALL NOT call async `view.deleteAnnotation` or routine `redraw()`.
 
