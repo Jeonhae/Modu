@@ -2,15 +2,15 @@
 
 ## Goal
 
-Make the existing reflowable/RSS Eraser remove touched text highlights and notes immediately, without confirmation, using the existing store deletion/tombstone path. Keep the implementation small and defer UI-state-machine/PDF-selection/epoch hardening.
+Make the existing reflowable/RSS Eraser remove touched text highlights and notes immediately, without confirmation, using the existing store deletion/tombstone path. Keep the implementation small and defer UI-state-machine, PDF-selection, and epoch hardening.
 
 ## Scope
 
 **In scope**
 - `Overlayer.hitTestPath(points, padding)` and detached-safe `remove(key)` in the Foliate runtime; refresh its runtime patch.
-- Engine `eraseReflowHighlights({ doc, sectionIndex, points })` hit resolution, exact-location duplicate removal, synchronous overlay removal, derived location-index update.
-- Existing reflow Eraser gesture calls the engine remover after ink removal and reports one sorted batch via `onHighlightRemove`; comic paths unchanged.
-- Reader batch callback sweeps unloaded exact-location store duplicates, removes each present text annotation once, updates local state, and closes a matching open popover/note editor.
+- Engine `eraseReflowHighlights({ doc, sectionIndex, points })` exact-doc/section resolution, exact-location duplicate removal, synchronous all-overlayer key/index cleanup, and failure isolation.
+- Existing reflow Eraser gesture calls the engine remover after ink removal and reports one sorted non-empty batch via `onHighlightRemove`; comic paths unchanged.
+- Reader batch callback sweeps unloaded exact-location store duplicates, removes each present text annotation once, updates local state, and closes matching open popover/note editor while preserving the current selection.
 - Focused tests, docs, CHANGELOG, and one real-app E2E spec.
 
 **Out of scope**
@@ -23,32 +23,37 @@ Make the existing reflowable/RSS Eraser remove touched text highlights and notes
 
 ## Design
 
-### Runtime hit testing
+### 1. Runtime hit testing and safe removal
 
-`Overlayer.hitTestPath(points, padding)` returns deduped non-search keys whose cached rects intersect the polyline. Each rect is expanded by closed padding (`padding` finite positive else `0`); points/segments at exactly the boundary count. Invalid points split the polyline into contiguous valid runs so segments are never bridged across an invalid point. Invalid/empty rects are skipped. `hitTest(point)` stays unchanged.
+`Overlayer.hitTestPath(points, padding)` returns every unique non-`foliate-search:` key whose cached rects intersect the point/segment polyline. Rect intersections use closed four-sided padding (Chebyshev/L∞ distance); boundary points and corners count. Invalid points split the polyline into contiguous valid runs so segments are never bridged across an invalid point. Invalid/empty rects are skipped, non-positive or non-finite padding acts as `0`, and `hitTest(point)` stays unchanged.
 
 `remove(key)` checks `element.parentNode` before removing and always deletes the `#map` entry, so repeated or detached cleanup cannot throw. No `update` or same-key add ordering change is needed.
 
-### Engine removal
+### 2. Engine removal
 
-Engine padding is `4 / geometry.scale` when the gesture's content matches the bridge layer's doc/index and scale is finite positive; otherwise `4 / normalizeViewScale(viewScale)`. Ink tolerance is untouched.
+Engine hit padding is `4 / geometry.scale` when the gesture's content matches the current bridge layer with a finite positive scale; otherwise it is `4 / normalizeViewScale(viewScale)`. Ink tolerance is untouched.
 
-`eraseReflowHighlights` resolves loaded content by exact `doc`/`sectionIndex` from `view.renderer.getContents()`, falls back to the bridge layer only on matching doc/index, and returns `[]` on mismatch. It feature-checks `hitTestPath` and `remove` with `typeof`, calls `hitTestPath`, resolves keys by exact `annotation.location === key` over live `isTextAnnotation` records (no prefix matching), removes every duplicate record at that location from `annotations`, removes overlay keys synchronously from every loaded overlayer (including the bridge fallback layer) when no live text sibling remains, and keeps `annotationLocations[location]` pointing at a remaining live record or deletes it. No `view.deleteAnnotation`, no routine `redraw()`, no History. Returns removals sorted by id. `removeHighlight` keeps its existing behavior for non-Eraser callers; the Eraser path never awaits it.
+`eraseReflowHighlights` resolves loaded content from `view.renderer.getContents()` by exact `doc`/`sectionIndex`, falling back to the bridge layer only on matching doc/index, and returns `[]` on mismatch. It feature-checks `hitTestPath` and `remove` with `typeof`, calls `hitTestPath`, resolves hit keys by exact `annotation.location === key` from live `isTextAnnotation` records (no prefix matching), and removes every duplicate text record at that location from `annotations`. Because every text record at that exact location is removed, it synchronously removes the overlay key from all loaded overlayers via `overlayer.remove(key)` (including the bridge fallback layer) and deletes `annotationLocations[key]`. It does not call `view.deleteAnnotation`, routine `redraw()`, or History. Removals are returned in stable id order. `removeHighlight` keeps its existing behavior for non-Eraser callers; the Eraser path never awaits it.
 
-### Gesture and Reader
+`FoliateInkInteractionController.eraseAlongSegment` keeps its ink loop, then calls `host.eraseReflowHighlights` with the segment's section-coordinate points and invokes `onHighlightRemove` once for a non-empty deduped/sorted batch; empty batches do not invoke the callback. Both the host call and callback invocation are wrapped in try/catch so a failure is contained to that segment (DEV warning only, no exception escaping the gesture, ink and later segments continue). Pointer capture, cancellation, coalesced samples, ink tolerance, and cross-section boundaries stay unchanged; comic eraser code is untouched. Gesture cancellation keeps annotations already erased.
 
-`FoliateInkInteractionController.eraseAlongSegment` keeps its ink loop, then invokes `host.eraseReflowHighlights` with the segment points and calls `onHighlightRemove` once with a deduped/sorted non-empty batch. Pointer capture, cancellation, coalesced samples, and cross-section boundaries stay unchanged. Comic eraser code is untouched.
+### 3. Gesture wiring and Reader cleanup
 
-`ReaderViewport` forwards `onHighlightRemove` through a latest ref into `setInkDrawing`. `Reader.handleReflowHighlightRemove` reads one fresh `getBookAnnotations(activeDocId)` snapshot, collects engine ids plus text records whose `location` exactly matches a removed location, dedupes, skips absent/non-text ids, and for each present text record calls `removeAnnotation(id)` (tombstone), filters local state, and clears `lastCreatedHighlightRef` if matching. If `editingHighlightId` matches an erased id, close the matching note editor and highlight popover without saving; if only `activeAnnotation?.id` matches, close the popover without saving. Leave unrelated UI/selection/new-highlight editor alone.
+`FoliateInkDrawingOptions` gains `onHighlightRemove`. `FoliateInkInteractionController` stores it in a field like `onRemove` and assigns it in `configure(options)`. `ReaderViewportProps` gains `onHighlightRemove`, forwarded through a latest ref into `setInkDrawing`, and `Reader.tsx` wires `<ReaderViewport ... onHighlightRemove={(removed) => handleReflowHighlightRemove(removed)} />` on the reflow viewport.
 
-### Residual risks
+`Reader.handleReflowHighlightRemove` reads one fresh `getBookAnnotations(activeDocId)` snapshot, collects engine ids plus text records whose `location === location` (strict equality) matches a removed location, dedupes ids, skips store-absent or non-text ids, and for each present text record calls `removeAnnotation(id)` once (existing deletion/tombstone path), filters local `annotations`, and clears `lastCreatedHighlightRef` if it names the id. It never calls engine removal, History, or search again.
 
-- A highlight created/updated by an in-flight async engine operation could still race an eraser gesture; guarded epochs are explicitly deferred.
-- Erasing the target of an open draft discards the draft by design.
+For UI, if `editingHighlightId` matches an erased id, Reader closes the matching note editor and highlight popover without saving (discarding an unsaved draft); if only `activeAnnotation?.id` matches, it closes the popover without saving. The existing hook popover-close action becomes `closeHighlightPopover(options?: { clearSelection?: boolean })` (default `clearSelection: true` for existing callers); Eraser cleanup passes `{ clearSelection: false }` so the current engine selection is preserved. Unrelated popovers, selections, and true new-highlight editors remain untouched. No new target-slot registry or session system is introduced.
+
+### 4. Residual risks
+
+- No epoch/token/guarded-draw pass is included: any in-flight async highlight write, `renderAnnotationsForSection`/`loadAnnotations`, or self-heal completion can still re-add an overlay for an annotation erased concurrently. This is a documented residual risk and a follow-up if observed.
+- Erasing the target of an open NoteEditor draft discards that draft by design; there is no autosave or text undo for erased annotations.
 
 ## Test plan
 
-- `tests/foliate-ink-overlay.test.ts`: path hits, invalid middle point, padding boundary, search exclusion, dedupe, redraw refresh, detached remove.
-- `tests/reflow-input-engine.test.tsx` / `tests/ink-browser.test.tsx`: exact doc/section, highlight/note whole removal, duplicates, prefix preservation, mixed ink+highlight drag, cancellation keeps erased text, no History, comic exclusion.
-- `tests/reader-ink-wiring.test.tsx` / `tests/reader-ink-live-sync.test.tsx`: store duplicate sweep/dedupe, absent skip, one tombstone, matching open UI closes, unrelated UI stays.
-- `e2e/specs/reflow-highlight-eraser.test.mjs`: real-app erase + persistence + ink History Undo.
+- `tests/foliate-ink-overlay.test.ts`: empty/single-point/fast-drag paths, padding boundary in/out, invalid/non-positive padding (`0`, negative, `NaN`, `Infinity`) acting as 0, invalid middle/invalid-only points, overlapping/multiple rects, deduped keys, search exclusion, refreshed rects after redraw, and detached `remove`.
+- `tests/reflow-input-engine.test.tsx` / `tests/ink-browser.test.tsx`: update `makeOverlayerMock()` with `hitTestPath`/`remove`; exact doc/section mismatch returns `[]`, bridge fallback only on matching doc/index, all-overlayer key/index removal (including bridge fallback), stable id return order, no `view.addAnnotation`/`view.deleteAnnotation`/`redraw()` call, hit/erase of highlights and notes, mixed ink+highlight drag, duplicates, prefix preservation, empty batch no callback, host/callback throw isolation (ink and later segments continue), cancellation keeping erased text, no text History, and comic exclusion.
+- `tests/reader-ink-wiring.test.tsx` / `tests/reader-ink-live-sync.test.tsx`: store duplicate sweep, dedupe ids, absent/non-text skip, one tombstone, prefix preservation, matching `lastCreatedHighlightRef` clearing, `editingHighlightId` close (NoteEditor + popover) with selection preserved, `activeAnnotation?.id`-only close (popover only) with selection preserved, unrelated UI/selection/new-highlight editor staying open, and default `clearSelection: true` existing-call behavior not regressing.
+- `e2e/specs/reflow-highlight-eraser.test.mjs`: real-app highlight + note + ink erase, no confirmation/popover, persisted removal, ink History Undo restores ink only, restart persistence in store/Workbench Notes.
+- Update docs and run all gates/Workflow follow-up listed in `openspec/changes/reflow-highlight-eraser/tasks.md`.
