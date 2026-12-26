@@ -43,7 +43,7 @@ For UI, if `editingHighlightId` matches an erased id, Reader closes the note edi
 
 ### 4. Tests, docs, and gates
 
-Tests cover overlay path hits/invalid runs/padding boundary/invalid-or-non-positive padding/search exclusion/detached remove; engine exact-doc/section hit, whole-note/duplicate removal, all-overlayer key/index removal, stable order, no prefix match, no redraw; gesture ink+highlight mix, empty batch no callback, cancellation, no History, comic exclusion; Reader store duplicate sweep/dedup/absent skip/one tombstone/UI matching close with selection preserved; and one real-app E2E flow. Update user/developer docs and unreleased CHANGELOG. Verify with focused Vitest suites, typecheck, `pnpm foliate:check` after refreshing the runtime patch, and all repository gates required by `AGENTS.md` (including `pnpm install --frozen-lockfile` and Rust gates) before commit.
+Tests cover overlay path hits/invalid runs/padding boundary/invalid-or-non-positive padding/search exclusion/detached remove; engine exact-doc/section hit, whole-note/duplicate removal, all-overlayer key/index removal, stable order, no prefix match, no `view.addAnnotation`/`view.deleteAnnotation`/`redraw`; gesture ink+highlight mix, empty batch no callback, failure isolation, cancellation, no History, comic exclusion; Reader store duplicate sweep/dedup/absent skip/one tombstone/UI matching close with selection preserved; and one real-app E2E flow. Update user/developer docs and unreleased CHANGELOG. Verify with focused Vitest suites, typecheck, `pnpm foliate:check` after refreshing the runtime patch, and all repository gates required by `AGENTS.md` (including `pnpm install --frozen-lockfile` and Rust gates) before commit.
 
 ## Risks
 

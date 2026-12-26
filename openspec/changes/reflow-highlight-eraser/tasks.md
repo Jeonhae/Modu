@@ -16,3 +16,8 @@
 
 - [ ] 3.1 Update `docs/user/highlights-and-notes.md`, `docs/user/supported-formats.md`, `docs/annotations.md`, `docs/reader.md`, `docs/modules.md`, and the `Unreleased` `CHANGELOG.md` entry: reflowable/RSS Eraser removes touched text highlights/notes immediately without confirmation or History undo; PDF/comic behavior unchanged; overlay path hit testing, exact-location duplicate cleanup, Reader batch callback, and matching UI close preserving the current selection. Search current docs for stale “ink only” reflow Eraser wording and confirm none remain.
 - [ ] 3.2 Run all repository quality gates required by `AGENTS.md` before commit: focused tests, `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm check:design`, `pnpm test`, `pnpm build`, `pnpm foliate:check`, `node --test scripts/check-pdfjs-imports.test.mjs`, and Rust `cargo fmt --check`, `cargo clippy --all-features --all-targets -- -D warnings`, `cargo test --workspace --lib --tests`. Commit atomically (`git commit -s`, ending with `Co-Authored-By: deepseek-v4.1-flash-1214 <noreply@opencode.ai>`) without sweeping unrelated worktree changes.
+
+## Workflow follow-up
+
+- [ ] Archive the change with the project's OpenSpec workflow after implementation and review.
+- [ ] Sync the accepted behavior into the main specs and verify the archived result.

@@ -28,7 +28,7 @@ PDF Eraser SHALL remove touched highlights, ink strokes, and text notes as befor
 - **THEN** PDF keeps its existing highlight/ink/text-note deletion behavior and comics remain ink-only without invoking reflow highlight removal
 
 ### Requirement: Eraser path hit testing
-`Overlayer.hitTestPath(points, padding)` SHALL return every unique non-search range key whose cached rects intersect the point or segment polyline using closed padding (`padding` finite positive else `0`). Invalid points SHALL split the polyline into valid runs; invalid or empty rects and `foliate-search:` keys SHALL be excluded; non-positive or non-finite padding SHALL act as `0`; `hitTest(point)` SHALL be unchanged.
+`Overlayer.hitTestPath(points, padding)` SHALL return every unique non-search range key whose cached rects intersect the point or segment polyline using closed four-sided padding (Chebyshev/L∞ distance; boundary points and corners count). Invalid points SHALL split the polyline into valid runs; invalid or empty rects and `foliate-search:` keys SHALL be excluded; non-positive or non-finite padding SHALL act as `0`; `hitTest(point)` SHALL be unchanged.
 
 #### Scenario: Fast drag and padding boundaries erase
 - **WHEN** a drag segment crosses a highlight cached rect or a point/corner lies exactly at the padding boundary
@@ -43,7 +43,7 @@ Reflow erasure SHALL resolve content by exact `doc`/`sectionIndex`, falling back
 
 #### Scenario: No exact content and mismatched bridge removes nothing
 - **WHEN** an eraser gesture has no loaded content matching its exact `doc`/`sectionIndex` and the bridge layer's doc/index also does not match the gesture
-- **THEN** no highlights are removed and no overlay or annotation map entry is mutated
+- **THEN** no text-highlight annotations are removed and no highlight annotation map entry or highlight overlay key is mutated, while ink erasing behavior remains unchanged
 
 #### Scenario: Matching bridge layer fallback and padding
 - **WHEN** an eraser gesture has no exact loaded content match but the bridge layer's doc/index matches the gesture
