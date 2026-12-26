@@ -257,20 +257,101 @@ New strokes SHALL use the currently selected color and one of six colors and thr
 - **WHEN** the user taps or drags a distance too short to be a mark
 - **THEN** no ink annotation is committed
 
-### Requirement: Eraser behavior by format
-On PDFs, the Eraser SHALL preserve legacy behavior: remove highlights, ink strokes, and text notes touched by a click or drag. On reflowable books, the Eraser SHALL remove only ink strokes, never splitting a stroke; text highlights and notes keep their existing HighlightPopover deletion with confirmation. Ink erasing SHALL be an undoable session operation. Eraser drags SHALL use pointer capture on the active input surface, which is the parent-document input surface for reflowable content.
+### Requirement: Eraser removes touched text highlights and ink by format
+PDF Eraser SHALL remove touched highlights, ink strokes, and text notes as before. CBZ/CBR Eraser SHALL remain ink-only. On reflowable books and RSS articles, the Eraser SHALL remove every touched text annotation (`highlight` or `note`, including attached notes) and ink stroke whole, immediately and without confirmation. Only ink erasing SHALL be undoable in session History.
 
-#### Scenario: PDF Eraser keeps legacy mark deletion
-- **WHEN** the PDF Eraser is active and the user clicks or drags across highlights, ink strokes, or text notes
-- **THEN** each touched mark is removed as under the previous PDF toolbar behavior
+#### Scenario: Reflowable and RSS Eraser removes highlights and ink whole
+- **WHEN** the reflowable or RSS Eraser clicks or drags across highlights, note-bearing highlights, and ink strokes, including overlapping marks
+- **THEN** every touched text annotation and ink stroke is removed whole with its attached note, untouched marks remain, and no highlight popover or confirmation appears
 
-#### Scenario: Reflowable Eraser removes only ink strokes
-- **WHEN** the reflowable Eraser is active and the user clicks or drags across ink strokes and text highlights
-- **THEN** the touched ink strokes are removed whole and text highlights or notes are not deleted by the Eraser
+#### Scenario: Reflowable highlight erasing stays outside ink history
+- **WHEN** a reflowable/RSS highlight is erased and the user invokes History Undo or Redo
+- **THEN** the erased highlight and note stay deleted while ink erasures remain undoable and redoable
+
+#### Scenario: Cancellation keeps earlier text erasures
+- **WHEN** an eraser drag removes a highlight on one segment and is then cancelled by a second pointer, pointercancel, lost capture, layout change, or deactivation
+- **THEN** the already-erased highlight stays deleted, untouched highlights remain, and only later erasing stops
+
+#### Scenario: PDF and comic behavior is unchanged
+- **WHEN** the Eraser is used in a PDF or a CBZ/CBR comic
+- **THEN** PDF keeps its existing highlight/ink/text-note deletion behavior and comics remain ink-only without invoking reflow highlight removal
+
+### Requirement: Eraser drag pointer capture and ink safety
+Eraser drags SHALL use pointer capture on the active input surface, which is the parent-document input surface for reflowable content, keep erasing touched marks across the surface, and never create an ink stroke.
 
 #### Scenario: Eraser drag uses pointer capture across the surface
-- **WHEN** the Eraser is active and the user drags across multiple ink strokes and near the page/surface edge
-- **THEN** the drag keeps erasing touched strokes while captured on the active input surface and never creates an ink stroke; an unfinished Pen stroke still cancels on pointercancel, lost pointer capture, or true window deactivation
+- **WHEN** the Eraser is active and the user drags across multiple ink strokes, highlights, or near the page/surface edge
+- **THEN** the drag keeps erasing touched marks while captured on the active input surface and never creates an ink stroke; an unfinished Pen stroke still cancels on pointercancel, lost pointer capture, or true window deactivation
+
+### Requirement: Eraser path hit testing
+`Overlayer.hitTestPath(points, padding)` SHALL return every unique non-search range key whose cached rects intersect the point or segment polyline using closed four-sided padding (Chebyshev/L∞ distance; boundary points and corners count). Invalid points SHALL split the polyline into valid runs; invalid or empty rects and `foliate-search:` keys SHALL be excluded; non-positive or non-finite padding SHALL act as `0`; `hitTest(point)` SHALL be unchanged.
+
+#### Scenario: Fast drag and padding boundaries erase
+- **WHEN** a drag segment crosses a highlight cached rect or a point/corner lies exactly at the padding boundary
+- **THEN** the highlight is erased, while points just beyond the boundary, invalid-only paths, and search overlays are not
+
+#### Scenario: Invalid middle point does not bridge a drag
+- **WHEN** the point polyline contains an invalid coordinate between two valid points
+- **THEN** segments are tested only inside contiguous valid runs and the invalid point never creates a false bridging hit
+
+### Requirement: Eraser targeting and overlay removal
+Reflow erasure SHALL resolve content by exact `doc`/`sectionIndex`, falling back to the bridge layer only on matching doc/index and returning no hits on mismatch. Hit padding SHALL be `4 / geometry.scale` for a matching current bridge layer with finite positive scale, otherwise `4 / normalizeViewScale(viewScale)`. `Overlayer.remove(key)` SHALL NOT throw for a detached element.
+
+#### Scenario: No exact content and mismatched bridge removes nothing
+- **WHEN** an eraser gesture has no loaded content matching its exact `doc`/`sectionIndex` and the bridge layer's doc/index also does not match the gesture
+- **THEN** no text-highlight annotations are removed and no highlight annotation map entry or highlight overlay key is mutated, while ink erasing behavior remains unchanged
+
+#### Scenario: Matching bridge layer fallback and padding
+- **WHEN** an eraser gesture has no exact loaded content match but the bridge layer's doc/index matches the gesture
+- **THEN** the bridge layer is used as fallback, with hit padding `4 / geometry.scale` when its scale is finite positive and `4 / normalizeViewScale(viewScale)` otherwise
+
+#### Scenario: Detached overlay removal is safe
+- **WHEN** `Overlayer.remove(key)` is called for an entry whose element is already detached (or the key is missing)
+- **THEN** it deletes the map entry if present and does not throw
+
+### Requirement: Eraser highlight failure isolation
+`eraseAlongSegment` SHALL contain failures from `eraseReflowHighlights` and `onHighlightRemove` to the current segment. It SHALL catch the error (DEV warning only), SHALL NOT let it escape the gesture, and SHALL continue ink erasing and later segments.
+
+#### Scenario: Host or callback failure does not abort the gesture
+- **WHEN** `eraseReflowHighlights` throws or `onHighlightRemove` throws for one eraser segment
+- **THEN** the exception is caught and reported only as a DEV warning, ink erasing still runs, later segments continue, and the gesture remains alive
+
+### Requirement: Eraser exact-location engine removal
+Reflow erasure SHALL resolve hit keys by exact location from live text annotations only, remove every duplicate at that exact location, preserve prefix-related annotations, remove overlay keys synchronously from all loaded overlayers, and delete the location index entry. It SHALL NOT call async `view.deleteAnnotation` or routine `redraw()`.
+
+#### Scenario: Exact-location duplicates are removed together
+- **WHEN** multiple text-annotation records share the touched exact location
+- **THEN** all of them are removed so the mark does not reappear on reload, while annotations or bookmarks sharing only a location prefix remain
+
+#### Scenario: Erased key and index are removed synchronously
+- **WHEN** every text annotation at a touched exact location is removed
+- **THEN** the overlay key is removed synchronously from every loaded overlayer (including a bridge fallback layer) and the location index entry is deleted without redraw
+
+### Requirement: Eraser batch store cleanup
+The engine SHALL report each segment's non-empty sorted removals once and SHALL NOT invoke the callback for an empty batch. Reader SHALL read one fresh active-document store snapshot, sweep exact-location text duplicates, dedupe ids, and for each id present as a text annotation SHALL call `removeAnnotation` once plus local filter; absent or non-text ids SHALL be skipped without tombstones or re-running engine removal, History, or search.
+
+#### Scenario: Unloaded exact-location store duplicates are swept
+- **WHEN** the engine reports a removed segment batch and the active store still has a text annotation at that exact location
+- **THEN** Reader removes each present text annotation once and does not resurrect the mark on reload
+
+#### Scenario: Store-absent and non-text engine ids are skipped
+- **WHEN** a removed engine record is absent from the store or the store record is not a text annotation
+- **THEN** Reader creates no store deletion, tombstone, or UI cleanup for that id
+
+### Requirement: Eraser matching UI cleanup
+When an erased id matches `editingHighlightId`, Reader SHALL close the matching note editor and highlight popover without saving while preserving the current engine selection. When it matches only `activeAnnotation?.id`, Reader SHALL close the popover without saving and preserve the selection. Unrelated UI, selections, and a non-bound new-highlight editor SHALL stay open.
+
+#### Scenario: Matching open editor closes without saving
+- **WHEN** the open popover or note editor targets the erased annotation (`editingHighlightId`) and has an unsaved note draft
+- **THEN** both the matching editor and popover close, discard the draft, and preserve the current engine selection
+
+#### Scenario: Active annotation-only match closes the popover
+- **WHEN** only `activeAnnotation?.id` matches the erased annotation while the popover is open
+- **THEN** the popover closes, preserves the current selection, and leaves unrelated UI untouched
+
+#### Scenario: Unrelated UI stays open
+- **WHEN** another annotation, selection, or non-bound new-highlight editor is open while the Eraser removes a different annotation
+- **THEN** the unrelated UI, selection, and draft remain untouched
 
 ### Requirement: Session ink history and shortcuts
 Undo and Redo SHALL cover every ink change in the current reading session, including erasing previously saved strokes and deleting ink from the reader annotations panel, and SHALL survive exiting/re-entering drawing mode and page/chapter changes. History SHALL clear when the book closes. Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z or Ctrl+Y SHALL undo/redo when focus is not in a text field.
@@ -674,3 +755,115 @@ The annotation panel content SHALL be ordered as Mode, Color, Thickness, History
 - **WHEN** the annotation panel is open with no active annotation tool
 - **THEN** no Mode button is pressed, all Color and Thickness controls are disabled, and no swatch is marked selected
 - **AND** History and fixed-layout Page controls remain usable
+
+### Requirement: Annotation tool icon cursors on book content
+
+The book content area SHALL show the active annotation tool's icon cursor instead of the hover-target cursor while a tool is active: Pen, Eraser, and Highlight where available, and PDF Text in PDFs. Reflowable content (including RSS), PDF, and comic content SHALL use the same icon set with native fallbacks (`crosshair`, `text`, or `copy`). Reader chrome, panels, popovers, scrollbars, and space outside content SHALL keep normal cursors, and inactive-tool hover cursors SHALL remain unchanged.
+
+#### Scenario: Reflowable tool cursor overrides hover targets
+
+- **WHEN** Pen, Eraser, or Highlighter is active in a reflowable book or RSS article and the pointer moves over text, a link, an existing highlight, or blank page content
+- **THEN** the content area shows that tool's icon cursor rather than the text, pointer, or default hover-target cursor
+- **AND** moving onto reader chrome, the annotation panel, a popover, or a scrollbar shows the normal cursor for that element
+- **AND** closing the annotation panel while the tool remains active keeps the tool icon cursor
+
+#### Scenario: PDF tools show their icon cursors over the page
+
+- **WHEN** Pen, Eraser, Highlight, or Text is active in a PDF and the pointer moves over a PDF page
+- **THEN** the page shows the matching Pen, Eraser, Highlight, or Text note icon cursor over the entire page surface, including over page text while PDF Highlight remains a text-selection tool (the link layer is disabled while any annotation tool is active)
+- **AND** the area outside the PDF page, the toolbar, the annotation panel, the note editor panel (`default`) with its textarea (`text`) and Cancel/Save buttons (`pointer`), existing text-note markers (`pointer`), and other chrome keep their normal cursors
+
+#### Scenario: Comic tools show their icon cursors over comic pages
+
+- **WHEN** Pen or Eraser is active in a CBZ/CBR comic and the pointer moves over a comic page in paged or continuous scroll display
+- **THEN** the comic page shows the matching Pen or Eraser icon cursor
+- **AND** space outside the comic page (including blank scroll-viewport space beyond the pages) and all reader chrome keep their normal cursors
+- **AND** unloaded comic page placeholders and failed-page retry controls keep their normal cursors
+
+#### Scenario: Inactive tools leave existing cursors unchanged
+
+- **WHEN** no annotation tool is active and the pointer moves over a link, selectable text, or blank content in a reflowable book, PDF, or comic
+- **THEN** the existing pointer, text, or default cursor behavior is unchanged
+
+#### Scenario: Native keyword fallback backs each icon cursor
+
+- **WHEN** an icon cursor cannot be displayed as an image cursor
+- **THEN** Pen and Eraser fall back to `crosshair`, Highlight falls back to `text`, and PDF Text falls back to `copy`
+
+### Requirement: Annotation tool cursor hotspots align with their action points
+
+Each annotation tool icon cursor's hotspot SHALL coincide with that tool's action point: the Pen tip, Eraser leading corner, Highlight working edge, or PDF Text note anchor.
+
+#### Scenario: Tool icon hotspots align with their action points
+
+- **WHEN** an annotation tool is active and the pointer rests at the icon cursor's hotspot
+- **THEN** the cursor's visual anchor coincides with the point where the tool draws, erases, selects, or places a note
+- **AND** nudging icon geometry does not change the action point relative to the hotspot
+
+### Requirement: Annotation tool cursor restoration and surface lifecycle
+
+Switching tools SHALL replace the content cursor with the newly active tool's icon cursor immediately. Exiting the active tool SHALL restore the pre-existing content cursors, including PDF text and link cursors and comic page inline cursors, without leaving a tool icon behind. Newly loaded sections, PDF pages, or comic pages while a tool is active SHALL receive that active tool cursor, and evicted or unloaded comic pages SHALL not retain or corrupt inline cursor styles.
+
+#### Scenario: Switching tools replaces the cursor without a stale icon
+
+- **WHEN** the active annotation tool changes from Pen to Eraser, from Pen or Eraser to Highlight or Text, from Highlight to Text or from Text to Highlight, or from Highlight or Text to Pen or Eraser
+- **THEN** the content cursor immediately becomes the newly active tool's icon cursor
+- **AND** the previous tool's icon cursor is not left on the annotation layer, page containers, text layers, note controls/markers, the PDF page-container Highlight attribute or custom property, or comic pages
+
+#### Scenario: Exiting the tool restores pre-existing cursors
+
+- **WHEN** an annotation tool exits to no active tool
+- **THEN** reflowable content returns to pointer, text, or default hover cursors, PDF text spans and links return to their text and pointer cursors with no page-wide highlight cursor remaining, and comic pages regain their pre-existing inline cursor values and priorities
+- **AND** no tool icon cursor remains visible on book content
+
+#### Scenario: Reflow sections loaded while a tool is active receive its cursor
+
+- **WHEN** Pen, Eraser, or Highlighter is active and a reflowable section loads or is replaced, including across loading/error state changes
+- **THEN** the reflow input surface keeps the active tool's icon cursor rather than reverting to a hover-target or default cursor
+- **AND** switching tools or exiting the tool updates or restores the cursor without leaving a stale icon
+
+#### Scenario: PDF pages mounted while a tool is active receive its cursor
+
+- **WHEN** Pen, Eraser, Highlight, or Text is active and a PDF page mounts or scrolls into view from virtualization
+- **THEN** that page surface shows the active tool's icon cursor
+- **AND** switching or exiting the tool updates or restores every mounted PDF page surface without leaving a stale icon
+
+#### Scenario: Comic pages loaded while a tool is active receive its cursor
+
+- **WHEN** Pen or Eraser is active and a new comic page loads, scrolls into the active surface, or reopens after eviction
+- **THEN** that comic page receives the current active tool's icon cursor
+- **AND** a comic page evicted or unloaded from the active surface has its original cursor restored, including its persistent page placeholder and any detached image element, and does not leak the tool cursor onto other pages
+- **AND** an unloaded page placeholder or failed-page retry control does not receive the tool cursor, reopening the page after eviction reapplies the active tool cursor, and tearing down the comic strip/session restores all tracked cursors
+
+#### Scenario: Repeated comic tool switches preserve the original cursor
+
+- **WHEN** a comic page has a pre-existing inline cursor value before Pen is activated and the user switches among Pen and Eraser several times before exiting to no active tool
+- **THEN** the final exit restores the original cursor value and priority rather than a previously written Pen or Eraser cursor
+- **AND** a page or image with no pre-existing inline cursor returns to not carrying an inline cursor override
+
+### Requirement: Panel-aligned annotation tool cursor glyphs
+
+While an annotation tool is active over book content where available, its cursor SHALL use a 32×32 canvas with an unfilled outline matching the panel tool (pencil, eraser, highlighter, or `T`). Outline paths SHALL use ink (`#141416`) and paper (`#f7f7f2`), use `fill="none"`, and each glyph path SHALL be drawn once in the paper halo pass and once in the ink pass; lime (`#c6f135`) SHALL appear only in Pen/Eraser/Highlight action dots, and PDF Text SHALL use ink and paper only with no dot.
+
+#### Scenario: Each active tool shows its panel-aligned outline cursor
+
+- **WHEN** Pen, Eraser, or Highlight is active over reflowable book or RSS content, Pen, Eraser, Highlight, or PDF Text is active over a PDF page, or Pen or Eraser is active over a comic page
+- **THEN** the cursor shows the corresponding annotation-panel outline motif on a 32×32 canvas with `fill="none"` outline paths, each path copied once into the halo pass and once into the ink pass, round caps/joins, all 5px paper halo paths drawn before all 2.25px ink paths, and no gradients or filters
+- **AND** Pen, Eraser, and Highlight draw, after the outline, three concentric filled action-dot circles in order — paper r=3.0, ink r=2.2, lime r=1.3 — centred on their hotspot, filled respectively with paper, ink, and lime; the action-dot circles are the only filled elements and use `stroke="none"`
+- **AND** PDF Text uses ink and paper only and shows a plain outline `T` with no action dot
+
+#### Scenario: Panel-aligned glyphs stay legible over page content
+
+- **WHEN** the pointer moves over light, sepia, dark, or image page backgrounds at 100%, 150%, or 200% display scaling
+- **THEN** the halo, dark stroke, and any action dot keep the glyph distinguishable from the page without relying on the page theme
+- **AND** the unfilled glyph does not cover page text, and the Highlight glyph remains compact above the text line
+
+### Requirement: Annotation cursor footprint stays inside its canvas
+
+Every annotation tool cursor's complete footprint, including the 5px halo and any action dot, SHALL remain inside the 32×32 canvas with at least 2px of transparent margin on every side and no edge clipping.
+
+#### Scenario: Cursor glyph stays unclipped inside the 32×32 canvas
+
+- **WHEN** any annotation tool cursor is rendered over book content
+- **THEN** the complete glyph, its 5px halo, and any action dot stay inside the 32×32 canvas within `[2, 30] × [2, 30]` without touching the canvas edge
+- **AND** PDF Text's dot-free `T` keeps the same transparent margin
