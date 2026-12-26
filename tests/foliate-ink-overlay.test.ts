@@ -17,15 +17,27 @@ type InkOverlayer = Overlayer & {
     ): void;
 };
 
-const makeOverlayer = () => new Overlayer() as InkOverlayer;
+type RangeOverlayer = InkOverlayer & {
+    hitTestPath(points: unknown, padding?: number): string[];
+};
+
+type RectFixture = { left: number; top: number; right: number; bottom: number };
+
+const makeOverlayer = () => new Overlayer() as RangeOverlayer;
 const inkPaths = (overlayer: InkOverlayer) =>
     Array.from(overlayer.element.querySelectorAll<SVGPathElement>("[data-ink-id]"));
-const rectRange = (rect: { left: number; top: number; right: number; bottom: number }) => ({
-    getClientRects: () => [{
+const toClientRects = (rects: RectFixture[]) =>
+    rects.map((rect) => ({
         ...rect,
         width: rect.right - rect.left,
         height: rect.bottom - rect.top,
-    }],
+    }));
+const rectsRange = (rects: RectFixture[]) => ({
+    getClientRects: () => toClientRects(rects),
+});
+const rectRange = (rect: RectFixture) => rectsRange([rect]);
+const dynamicRectRange = (getRects: () => RectFixture[]) => ({
+    getClientRects: () => toClientRects(getRects()),
 });
 
 describe("Overlayer ink layer", () => {
@@ -276,5 +288,315 @@ describe("Overlayer ink layer", () => {
 
         overlayer.redrawInk();
         assertOrder();
+    });
+});
+
+describe("Overlayer path hit testing", () => {
+    const addRange = (
+        overlayer: RangeOverlayer,
+        key: string,
+        rects: RectFixture[] | ReturnType<typeof dynamicRectRange>,
+    ) => {
+        overlayer.add(
+            key,
+            Array.isArray(rects) ? rectsRange(rects) : rects,
+            Overlayer.highlight,
+            { color: "yellow" },
+        );
+    };
+
+    it("returns no hits for empty or non-array point input", () => {
+        const overlayer = makeOverlayer();
+        addRange(overlayer, "hl-1", [{ left: 0, top: 0, right: 20, bottom: 20 }]);
+
+        expect(overlayer.hitTestPath([], 4)).toEqual([]);
+        expect(overlayer.hitTestPath(undefined, 4)).toEqual([]);
+    });
+
+    it("hits a single point inside a cached rect and misses outside", () => {
+        const overlayer = makeOverlayer();
+        addRange(overlayer, "hl-1", [{ left: 10, top: 10, right: 20, bottom: 20 }]);
+
+        expect(overlayer.hitTestPath([{ x: 15, y: 15 }], 0)).toEqual(["hl-1"]);
+        expect(overlayer.hitTestPath([{ x: 25, y: 25 }], 0)).toEqual([]);
+        expect(overlayer.hitTestPath([{ x: 5, y: 15 }], 0)).toEqual([]);
+    });
+
+    it("hits a fast drag segment whose endpoints are outside the rect but which crosses it", () => {
+        const overlayer = makeOverlayer();
+        addRange(overlayer, "hl-1", [{ left: 10, top: 10, right: 20, bottom: 20 }]);
+
+        expect(
+            overlayer.hitTestPath([{ x: 0, y: 15 }, { x: 30, y: 15 }], 0),
+        ).toEqual(["hl-1"]);
+        expect(
+            overlayer.hitTestPath([{ x: 0, y: 0 }, { x: 30, y: 30 }], 0),
+        ).toEqual(["hl-1"]);
+        expect(
+            overlayer.hitTestPath([{ x: 0, y: 0 }, { x: 10, y: 0 }], 0),
+        ).toEqual([]);
+        // The segment's infinite line crosses the rect, but the segment ends before it.
+        expect(
+            overlayer.hitTestPath([{ x: 0, y: 15 }, { x: 9, y: 15 }], 0),
+        ).toEqual([]);
+    });
+
+    it("uses closed boundaries for padding and the original rect", () => {
+        const overlayer = makeOverlayer();
+        addRange(overlayer, "hl-1", [{ left: 10, top: 10, right: 20, bottom: 20 }]);
+
+        for (const point of [
+            { x: 6, y: 15 },
+            { x: 15, y: 6 },
+            { x: 24, y: 15 },
+            { x: 15, y: 24 },
+            { x: 6, y: 6 },
+            { x: 24, y: 24 },
+            { x: 6, y: 24 },
+            { x: 24, y: 6 },
+        ]) {
+            expect(overlayer.hitTestPath([point], 4)).toEqual(["hl-1"]);
+        }
+        for (const point of [
+            { x: 5.999, y: 15 },
+            { x: 15, y: 5.999 },
+            { x: 24.001, y: 15 },
+            { x: 15, y: 24.001 },
+            { x: 5.999, y: 5.999 },
+            { x: 24.001, y: 24.001 },
+        ]) {
+            expect(overlayer.hitTestPath([point], 4)).toEqual([]);
+        }
+
+        for (const point of [
+            { x: 10, y: 10 },
+            { x: 20, y: 10 },
+            { x: 10, y: 20 },
+            { x: 20, y: 20 },
+            { x: 10, y: 15 },
+            { x: 20, y: 15 },
+            { x: 15, y: 10 },
+            { x: 15, y: 20 },
+        ]) {
+            expect(overlayer.hitTestPath([point], 0)).toEqual(["hl-1"]);
+        }
+        for (const point of [
+            { x: 9.999, y: 15 },
+            { x: 20.001, y: 15 },
+            { x: 15, y: 9.999 },
+            { x: 15, y: 20.001 },
+            { x: 9.999, y: 9.999 },
+            { x: 20.001, y: 20.001 },
+        ]) {
+            expect(overlayer.hitTestPath([point], 0)).toEqual([]);
+        }
+    });
+
+    it("treats invalid or non-positive padding as zero", () => {
+        const overlayer = makeOverlayer();
+        addRange(overlayer, "hl-1", [{ left: 10, top: 10, right: 20, bottom: 20 }]);
+
+        for (const padding of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+            expect(overlayer.hitTestPath([{ x: 10, y: 10 }], padding)).toEqual(["hl-1"]);
+            expect(overlayer.hitTestPath([{ x: 20, y: 20 }], padding)).toEqual(["hl-1"]);
+            expect(overlayer.hitTestPath([{ x: 9.999, y: 10 }], padding)).toEqual([]);
+            expect(overlayer.hitTestPath([{ x: 20.001, y: 10 }], padding)).toEqual([]);
+        }
+    });
+
+    it("splits point runs across invalid entries and never bridges them", () => {
+        const overlayer = makeOverlayer();
+        addRange(overlayer, "left", [{ left: 0, top: 0, right: 5, bottom: 20 }]);
+        addRange(overlayer, "middle", [{ left: 12, top: 0, right: 18, bottom: 20 }]);
+        addRange(overlayer, "right", [{ left: 25, top: 0, right: 35, bottom: 20 }]);
+
+        for (const invalid of [
+            { x: Number.NaN, y: 5 },
+            { y: 5 },
+            { x: 5 },
+            null,
+            undefined,
+            { x: Number.POSITIVE_INFINITY, y: 5 },
+            { x: "5", y: 5 },
+        ]) {
+            const points = [
+                { x: -10, y: 10 },
+                { x: 10, y: 10 },
+                invalid,
+                { x: 20, y: 10 },
+                { x: 40, y: 10 },
+            ];
+            expect(overlayer.hitTestPath(points, 0).sort()).toEqual(["left", "right"]);
+        }
+
+        // Without the invalid separator the middle rect is crossed by the bridged path.
+        expect(overlayer.hitTestPath([{ x: 10, y: 10 }, { x: 20, y: 10 }], 0)).toEqual([
+            "middle",
+        ]);
+    });
+
+    it("returns no hits when every point is invalid", () => {
+        const overlayer = makeOverlayer();
+        addRange(overlayer, "hl-1", [{ left: 0, top: 0, right: 20, bottom: 20 }]);
+
+        expect(overlayer.hitTestPath([], 4)).toEqual([]);
+        expect(
+            overlayer.hitTestPath(
+                [
+                    null,
+                    undefined,
+                    { x: Number.NaN, y: 5 },
+                    { x: 5, y: Number.POSITIVE_INFINITY },
+                    { x: 5 },
+                    { y: 5 },
+                    { x: "5", y: 5 },
+                ],
+                4,
+            ),
+        ).toEqual([]);
+    });
+
+    it("skips invalid and empty rects without throwing", () => {
+        const overlayer = makeOverlayer();
+        const invalidRects: Array<Record<string, unknown>> = [
+            { left: Number.NaN, top: 0, right: 20, bottom: 20 },
+            { left: 0, top: 0, right: Number.POSITIVE_INFINITY, bottom: 20 },
+            { left: 0, top: Number.NEGATIVE_INFINITY, right: 20, bottom: 20 },
+            { left: 0, top: 0, right: 20, bottom: Number.NaN },
+            { left: 5, top: 0, right: 5, bottom: 20 },
+            { left: 0, top: 5, right: 20, bottom: 5 },
+            { left: 20, top: 0, right: 10, bottom: 20 },
+            { left: 0, top: 20, right: 20, bottom: 10 },
+            { left: 0, top: 0, right: 20 },
+        ];
+        for (const [index, rect] of invalidRects.entries()) {
+            overlayer.add(
+                `bad-${index}`,
+                rectsRange([rect as unknown as RectFixture]),
+                Overlayer.highlight,
+                { color: "yellow" },
+            );
+        }
+
+        expect(() => overlayer.hitTestPath([{ x: 5, y: 5 }], 10)).not.toThrow();
+        expect(overlayer.hitTestPath([{ x: 5, y: 5 }], 10)).toEqual([]);
+
+        addRange(overlayer, "ok", [{ left: 0, top: 0, right: 20, bottom: 20 }]);
+        expect(overlayer.hitTestPath([{ x: 5, y: 5 }], 10)).toEqual(["ok"]);
+    });
+
+    it("returns a key once when several cached rects hit and returns every distinct key", () => {
+        const overlayer = makeOverlayer();
+        addRange(overlayer, "multi", [
+            { left: 0, top: 0, right: 20, bottom: 20 },
+            { left: 5, top: 5, right: 25, bottom: 25 },
+        ]);
+        addRange(overlayer, "a", [{ left: 0, top: 0, right: 20, bottom: 20 }]);
+        addRange(overlayer, "b", [{ left: 10, top: 10, right: 30, bottom: 30 }]);
+
+        const hits = overlayer.hitTestPath([{ x: 15, y: 15 }], 0);
+        expect(hits).toHaveLength(3);
+        expect(hits.slice().sort()).toEqual(["a", "b", "multi"]);
+
+        expect(overlayer.hitTestPath([{ x: 15, y: 15 }], 0).filter((key) => key === "multi"))
+            .toHaveLength(1);
+
+        // A single polyline touching two different rects of the same key still returns it once.
+        const splitOverlayer = makeOverlayer();
+        addRange(splitOverlayer, "two-rects", [
+            { left: 100, top: 0, right: 110, bottom: 10 },
+            { left: 0, top: 100, right: 10, bottom: 110 },
+        ]);
+        expect(
+            splitOverlayer.hitTestPath([{ x: 105, y: 5 }, { x: 5, y: 105 }], 0),
+        ).toEqual(["two-rects"]);
+    });
+
+    it("excludes foliate-search keys even when their rects hit", () => {
+        const overlayer = makeOverlayer();
+        overlayer.add(
+            "foliate-search:/6/2",
+            rectRange({ left: 0, top: 0, right: 20, bottom: 20 }),
+            Overlayer.outline,
+            { color: "orange" },
+        );
+        expect(overlayer.hitTestPath([{ x: 10, y: 10 }], 4)).toEqual([]);
+
+        addRange(overlayer, "hl-1", [{ left: 0, top: 0, right: 20, bottom: 20 }]);
+        expect(overlayer.hitTestPath([{ x: 10, y: 10 }], 4)).toEqual(["hl-1"]);
+    });
+
+    it("uses refreshed cached rects after redraw for hits and misses", () => {
+        const overlayer = makeOverlayer();
+        let rects: RectFixture[] = [{ left: 100, top: 100, right: 110, bottom: 110 }];
+        addRange(overlayer, "hl-1", dynamicRectRange(() => rects));
+
+        expect(overlayer.hitTestPath([{ x: 25, y: 25 }], 0)).toEqual([]);
+        expect(overlayer.hitTestPath([{ x: 105, y: 105 }], 0)).toEqual(["hl-1"]);
+
+        rects = [{ left: 20, top: 20, right: 30, bottom: 30 }];
+        expect(overlayer.hitTestPath([{ x: 25, y: 25 }], 0)).toEqual([]);
+        expect(overlayer.hitTestPath([{ x: 105, y: 105 }], 0)).toEqual(["hl-1"]);
+
+        overlayer.redraw();
+        expect(overlayer.hitTestPath([{ x: 25, y: 25 }], 0)).toEqual(["hl-1"]);
+        expect(overlayer.hitTestPath([{ x: 105, y: 105 }], 0)).toEqual([]);
+    });
+
+    it("preserves hitTest topmost selection and half-open edges", () => {
+        const overlayer = makeOverlayer();
+        const under = rectRange({ left: 10, top: 10, right: 20, bottom: 20 });
+        const over = rectRange({ left: 10, top: 10, right: 20, bottom: 20 });
+        overlayer.add("under", under, Overlayer.highlight, { color: "yellow" });
+        overlayer.add("over", over, Overlayer.highlight, { color: "green" });
+
+        expect(overlayer.hitTest({ x: 15, y: 15 })).toEqual(["over", over]);
+        expect(overlayer.hitTest({ x: 10, y: 10 })).toEqual(["over", over]);
+        expect(overlayer.hitTest({ x: 19.99, y: 19.99 })).toEqual(["over", over]);
+        expect(overlayer.hitTest({ x: 20, y: 15 })).toEqual([]);
+        expect(overlayer.hitTest({ x: 15, y: 20 })).toEqual([]);
+        expect(overlayer.hitTest({ x: 20, y: 20 })).toEqual([]);
+        expect(overlayer.hitTest({ x: 9.99, y: 15 })).toEqual([]);
+        expect(overlayer.hitTest({ x: 15, y: 9.99 })).toEqual([]);
+    });
+});
+
+describe("Overlayer range removal", () => {
+    it("removes missing, repeated, and already-detached entries without throwing", () => {
+        const overlayer = makeOverlayer();
+        expect(() => overlayer.remove("missing")).not.toThrow();
+
+        overlayer.add(
+            "hl-1",
+            rectRange({ left: 0, top: 0, right: 20, bottom: 20 }),
+            Overlayer.highlight,
+            { color: "yellow" },
+        );
+        expect(overlayer.hitTest({ x: 10, y: 10 })[0]).toBe("hl-1");
+        expect(overlayer.hitTestPath([{ x: 10, y: 10 }], 0)).toEqual(["hl-1"]);
+
+        overlayer.remove("hl-1");
+        expect(overlayer.hitTest({ x: 10, y: 10 })).toEqual([]);
+        expect(overlayer.hitTestPath([{ x: 10, y: 10 }], 0)).toEqual([]);
+        expect(overlayer.element.querySelectorAll("[data-highlight]")).toHaveLength(0);
+        expect(() => overlayer.remove("hl-1")).not.toThrow();
+
+        overlayer.add(
+            "detached",
+            rectRange({ left: 30, top: 30, right: 40, bottom: 40 }),
+            Overlayer.highlight,
+            { color: "yellow" },
+        );
+        expect(overlayer.hitTestPath([{ x: 35, y: 35 }], 0)).toEqual(["detached"]);
+        const element = overlayer.element.querySelector("[data-highlight]");
+        expect(element).not.toBeNull();
+        element!.remove();
+        expect(element!.parentNode).toBeNull();
+        expect(() => overlayer.remove("detached")).not.toThrow();
+        expect(overlayer.hitTest({ x: 35, y: 35 })).toEqual([]);
+        expect(overlayer.element.querySelectorAll("[data-highlight]")).toHaveLength(0);
+
+        expect(overlayer.hitTestPath([{ x: 10, y: 10 }], 0)).toEqual([]);
+        expect(overlayer.hitTestPath([{ x: 35, y: 35 }], 0)).toEqual([]);
     });
 });

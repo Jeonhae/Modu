@@ -5,6 +5,54 @@ const createSVGElement = tag =>
 // overlays paint above ink; text annotations/highlights stay below it.
 const SEARCH_PREFIX = 'foliate-search:'
 
+const isFinitePoint = point =>
+    Boolean(point) && typeof point === 'object'
+    && Number.isFinite(point.x) && Number.isFinite(point.y)
+
+const isValidRect = rect => {
+    if (!rect || typeof rect !== 'object') return false
+    const { left, top, right, bottom } = rect
+    return Number.isFinite(left) && Number.isFinite(top)
+        && Number.isFinite(right) && Number.isFinite(bottom)
+        && right > left && bottom > top
+}
+
+const pointInRect = (point, rect) =>
+    rect.left <= point.x && point.x <= rect.right
+    && rect.top <= point.y && point.y <= rect.bottom
+
+// Closed Liang-Barsky clip: a segment touching any edge or corner counts.
+const segmentIntersectsRect = (a, b, rect) => {
+    let t0 = 0
+    let t1 = 1
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    const clip = (p, q) => {
+        if (p === 0) return q >= 0
+        const r = q / p
+        if (p < 0) {
+            if (r > t1) return false
+            if (r > t0) t0 = r
+        } else {
+            if (r < t0) return false
+            if (r < t1) t1 = r
+        }
+        return true
+    }
+    return clip(-dx, a.x - rect.left)
+        && clip(dx, rect.right - a.x)
+        && clip(-dy, a.y - rect.top)
+        && clip(dy, rect.bottom - a.y)
+        && t0 <= t1
+}
+
+const runIntersectsRect = (run, rect) => {
+    if (run.length === 1) return pointInRect(run[0], rect)
+    for (let i = 1; i < run.length; i++)
+        if (segmentIntersectsRect(run[i - 1], run[i], rect)) return true
+    return false
+}
+
 export class Overlayer {
     #svg = createSVGElement('svg')
     #map = new Map()
@@ -38,8 +86,10 @@ export class Overlayer {
         this.#map.set(key, { range, draw, options, element, rects })
     }
     remove(key) {
-        if (!this.#map.has(key)) return
-        this.#svg.removeChild(this.#map.get(key).element)
+        const entry = this.#map.get(key)
+        if (!entry) return
+        const parent = entry.element?.parentNode
+        if (parent) parent.removeChild(entry.element)
         this.#map.delete(key)
     }
     #insertRangeElement(key, element) {
@@ -185,6 +235,47 @@ export class Overlayer {
             }
         }
         return []
+    }
+    // Modu: hit-test a pointer polyline against cached range rects. Invalid
+    // points split the polyline into independent runs so they never bridge a
+    // gap. Padding expands every cached rect with closed boundaries.
+    hitTestPath(points, padding) {
+        if (!Array.isArray(points) || points.length === 0) return []
+        const pad = typeof padding === 'number'
+            && Number.isFinite(padding) && padding > 0 ? padding : 0
+        const runs = []
+        let run = []
+        for (const point of points) {
+            if (isFinitePoint(point)) {
+                run.push({ x: point.x, y: point.y })
+            } else if (run.length) {
+                runs.push(run)
+                run = []
+            }
+        }
+        if (run.length) runs.push(run)
+        if (!runs.length) return []
+
+        const hits = new Set()
+        for (const [key, obj] of this.#map) {
+            if (typeof key === 'string' && key.startsWith(SEARCH_PREFIX)) continue
+            const rects = obj.rects
+            if (!rects) continue
+            for (const rect of rects) {
+                if (!isValidRect(rect)) continue
+                const expanded = {
+                    left: rect.left - pad,
+                    top: rect.top - pad,
+                    right: rect.right + pad,
+                    bottom: rect.bottom + pad,
+                }
+                if (!runs.some(current => runIntersectsRect(current, expanded)))
+                    continue
+                hits.add(key)
+                break
+            }
+        }
+        return Array.from(hits)
     }
     static underline(rects, options = {}) {
         const { color = 'red', width: strokeWidth = 2, writingMode } = options
