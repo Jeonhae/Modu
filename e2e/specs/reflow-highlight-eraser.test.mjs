@@ -28,6 +28,7 @@ const file = makeEpub(join(box.files, "reflow-highlight-eraser.epub"), {
 let app;
 
 const annotationPanel = { role: "dialog", name: "Annotation settings" };
+const closeAnnotationSettings = { role: "button", name: "Close annotation settings" };
 const penTool = { role: "button", name: "Pen" };
 const eraserTool = { role: "button", name: "Eraser" };
 const undoButton = { role: "button", name: "Undo" };
@@ -57,6 +58,12 @@ async function openAnnotationPanel() {
     await app.revealReaderChrome();
     await app.click({ role: "button", name: "Annotation settings" });
     await app.find(annotationPanel, { timeout: 3000 });
+}
+
+async function closeAnnotationPanel() {
+    if (!(await app.exists(annotationPanel))) return;
+    await app.click(closeAnnotationSettings);
+    await app.waitGone(annotationPanel, { timeout: 3000 });
 }
 
 before(async () => {
@@ -158,6 +165,12 @@ test("Reflow Eraser removes highlight, note and ink; Undo restores ink only and 
     );
 
     // 5. Restart the app and verify the note stays removed while the ink stroke persists.
+    // Close the panel and exit the active Eraser tool so Back to Library navigates
+    // instead of dismissing one annotation layer at a time.
+    await closeAnnotationPanel();
+    await app.revealReaderChrome();
+    await app.click({ role: "button", name: "Eraser tool" });
+    await app.find({ role: "button", name: "Pen tool", checked: false }, { timeout: 3000 });
     await backToLibrary(app);
     await box.quit();
     app = await box.launch();
