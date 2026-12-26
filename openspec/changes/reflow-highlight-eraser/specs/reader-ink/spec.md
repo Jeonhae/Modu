@@ -27,6 +27,13 @@ PDF Eraser SHALL remove touched highlights, ink strokes, and text notes as befor
 - **WHEN** the Eraser is used in a PDF or a CBZ/CBR comic
 - **THEN** PDF keeps its existing highlight/ink/text-note deletion behavior and comics remain ink-only without invoking reflow highlight removal
 
+### Requirement: Eraser drag pointer capture and ink safety
+Eraser drags SHALL use pointer capture on the active input surface, which is the parent-document input surface for reflowable content, keep erasing touched marks across the surface, and never create an ink stroke.
+
+#### Scenario: Eraser drag uses pointer capture across the surface
+- **WHEN** the Eraser is active and the user drags across multiple ink strokes, highlights, or near the page/surface edge
+- **THEN** the drag keeps erasing touched marks while captured on the active input surface and never creates an ink stroke; an unfinished Pen stroke still cancels on pointercancel, lost pointer capture, or true window deactivation
+
 ### Requirement: Eraser path hit testing
 `Overlayer.hitTestPath(points, padding)` SHALL return every unique non-search range key whose cached rects intersect the point or segment polyline using closed four-sided padding (Chebyshev/L∞ distance; boundary points and corners count). Invalid points SHALL split the polyline into valid runs; invalid or empty rects and `foliate-search:` keys SHALL be excluded; non-positive or non-finite padding SHALL act as `0`; `hitTest(point)` SHALL be unchanged.
 
