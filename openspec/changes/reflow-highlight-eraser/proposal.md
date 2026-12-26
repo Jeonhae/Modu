@@ -10,7 +10,7 @@ In reflowable books and RSS articles, the Eraser currently removes only freehand
 - Removal is whole-annotation and exact-location only. Annotations sharing only a location prefix stay untouched. Every text record sharing the exact touched location is removed so the mark cannot reappear on reload.
 - Ink strokes touched by the same gesture are still erased and remain undoable through session History. Text erasure is not added to History Undo/Redo.
 - The Reader erasure callback merges engine removals with unloaded exact-location store duplicates from the current store snapshot and deletes each present text annotation once through the existing store/tombstone path. Store-absent or non-text ids do not create tombstones or cleanup.
-- If the open highlight popover or note editor targets an erased annotation, Reader closes it without saving; unrelated UI and selections stay untouched.
+- If the open highlight popover or note editor targets an erased annotation, Reader closes it without saving while preserving the current engine selection; unrelated UI and selections stay untouched.
 - Freehand ink erasing, PDF Eraser behavior, CBZ/CBR ink-only erasing, pointer capture, gesture cancellation, and cross-section boundaries remain unchanged. No annotation schema, sync protocol, storage schema, or backup format changes.
 
 ## Non-Goals
@@ -34,6 +34,6 @@ None.
 ## Impact
 
 - Reader runtime/engine: `src/features/reader/foliate-js-runtime/overlayer.js` (and refreshed runtime patch), `src/features/reader/engines/reflow-input-bridge.ts`, `src/features/reader/engines/foliate-ink-interaction.ts`, `src/features/reader/engines/foliate-engine.ts`.
-- Reader wiring/UI: `src/features/reader/components/ReaderViewport.tsx`, `src/features/reader/Reader.tsx` (reusing existing hook close actions; no hook state rewrite).
+- Reader wiring/UI: `src/features/reader/components/ReaderViewport.tsx`, `src/features/reader/Reader.tsx`, and a minimal `clearSelection` option on the hook's existing popover-close action in `src/features/reader/hooks/useReaderAnnotationsAndDictionary.ts` (no hook state rewrite).
 - Tests: `tests/foliate-ink-overlay.test.ts`, `tests/reflow-input-engine.test.tsx`, `tests/ink-browser.test.tsx`, `tests/reader-ink-wiring.test.tsx`, `tests/reader-ink-live-sync.test.tsx`, plus a focused real-app E2E spec.
 - Docs: user highlight/format docs, `docs/annotations.md`, `docs/reader.md`, `docs/modules.md`, and the `Unreleased` `CHANGELOG.md` entry.

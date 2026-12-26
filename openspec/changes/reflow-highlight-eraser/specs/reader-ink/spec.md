@@ -28,7 +28,7 @@ PDF Eraser SHALL remove touched highlights, ink strokes, and text notes as befor
 - **THEN** PDF keeps its existing highlight/ink/text-note deletion behavior and comics remain ink-only without invoking reflow highlight removal
 
 ### Requirement: Eraser path hit testing
-`Overlayer.hitTestPath(points, padding)` SHALL return every unique non-search range key whose cached rects intersect the point or segment polyline using closed padding (`padding` finite positive else `0`). Invalid points SHALL split the polyline into valid runs; invalid or empty rects and `foliate-search:` keys SHALL be excluded; `hitTest(point)` SHALL be unchanged.
+`Overlayer.hitTestPath(points, padding)` SHALL return every unique non-search range key whose cached rects intersect the point or segment polyline using closed padding (`padding` finite positive else `0`). Invalid points SHALL split the polyline into valid runs; invalid or empty rects and `foliate-search:` keys SHALL be excluded; non-positive or non-finite padding SHALL act as `0`; `hitTest(point)` SHALL be unchanged.
 
 #### Scenario: Fast drag and padding boundaries erase
 - **WHEN** a drag segment crosses a highlight cached rect or a point/corner lies exactly at the padding boundary
@@ -39,18 +39,18 @@ PDF Eraser SHALL remove touched highlights, ink strokes, and text notes as befor
 - **THEN** segments are tested only inside contiguous valid runs and the invalid point never creates a false bridging hit
 
 ### Requirement: Eraser exact-location engine removal
-Reflow erasure SHALL resolve hit keys by exact location from live text annotations only, remove every duplicate at that exact location, preserve prefix-related annotations, remove overlay keys synchronously, and update the location index to a remaining live sibling or remove it. It SHALL NOT call async `view.deleteAnnotation` or routine `redraw()`.
+Reflow erasure SHALL resolve hit keys by exact location from live text annotations only, remove every duplicate at that exact location, preserve prefix-related annotations, remove overlay keys synchronously from all loaded overlayers, and delete the location index entry. It SHALL NOT call async `view.deleteAnnotation` or routine `redraw()`.
 
 #### Scenario: Exact-location duplicates are removed together
 - **WHEN** multiple text-annotation records share the touched exact location
 - **THEN** all of them are removed so the mark does not reappear on reload, while annotations or bookmarks sharing only a location prefix remain
 
-#### Scenario: Shared location keeps a live sibling overlay
-- **WHEN** a nonmatching or remaining live text annotation still occupies the erased key's exact location
-- **THEN** the overlay key remains and the location index points to that live sibling; otherwise the key and index entry are deleted synchronously
+#### Scenario: Erased key and index are removed synchronously
+- **WHEN** every text annotation at a touched exact location is removed
+- **THEN** the overlay key is removed synchronously from every loaded overlayer (including a bridge fallback layer) and the location index entry is deleted without redraw
 
 ### Requirement: Eraser batch store cleanup
-The engine SHALL report each segment's non-empty sorted removals once. Reader SHALL read one fresh active-document store snapshot, sweep exact-location text duplicates, dedupe ids, and for each id present as a text annotation SHALL call `removeAnnotation` once plus local filter; absent or non-text ids SHALL be skipped without tombstones or re-running engine removal, History, or search.
+The engine SHALL report each segment's non-empty sorted removals once and SHALL NOT invoke the callback for an empty batch. Reader SHALL read one fresh active-document store snapshot, sweep exact-location text duplicates, dedupe ids, and for each id present as a text annotation SHALL call `removeAnnotation` once plus local filter; absent or non-text ids SHALL be skipped without tombstones or re-running engine removal, History, or search.
 
 #### Scenario: Unloaded exact-location store duplicates are swept
 - **WHEN** the engine reports a removed segment batch and the active store still has a text annotation at that exact location
@@ -61,15 +61,15 @@ The engine SHALL report each segment's non-empty sorted removals once. Reader SH
 - **THEN** Reader creates no store deletion, tombstone, or UI cleanup for that id
 
 ### Requirement: Eraser matching UI cleanup
-When an erased id matches `editingHighlightId`, Reader SHALL close the matching note editor and highlight popover without saving. When it matches only `activeAnnotation?.id`, Reader SHALL close the popover without saving. Unrelated UI, selections, and a non-bound new-highlight editor SHALL stay open.
+When an erased id matches `editingHighlightId`, Reader SHALL close the matching note editor and highlight popover without saving while preserving the current engine selection. When it matches only `activeAnnotation?.id`, Reader SHALL close the popover without saving and preserve the selection. Unrelated UI, selections, and a non-bound new-highlight editor SHALL stay open.
 
 #### Scenario: Matching open editor closes without saving
 - **WHEN** the open popover or note editor targets the erased annotation (`editingHighlightId`) and has an unsaved note draft
-- **THEN** both the matching editor and popover close and discard the draft
+- **THEN** both the matching editor and popover close, discard the draft, and preserve the current engine selection
 
 #### Scenario: Active annotation-only match closes the popover
 - **WHEN** only `activeAnnotation?.id` matches the erased annotation while the popover is open
-- **THEN** the popover closes and unrelated UI stays untouched
+- **THEN** the popover closes, preserves the current selection, and leaves unrelated UI untouched
 
 #### Scenario: Unrelated UI stays open
 - **WHEN** another annotation, selection, or non-bound new-highlight editor is open while the Eraser removes a different annotation
