@@ -576,6 +576,59 @@ describe("reflow Highlighter", () => {
         expect(harness.latest.selectedCfi).toBe("");
     });
 
+    it("clears the selection by default when closing the highlight popover", () => {
+        const existing = makeAnnotation({
+            location: "epubcfi(/6/2!/4/2,/1:0,/1:20)",
+            selectedText: "hello world",
+        });
+        const harness = mountHook({ activeTool: "none", initialAnnotations: [existing] });
+        cleanup = harness.unmount;
+        const activation = {
+            ...selection(existing.location, existing.selectedText ?? "", { x: 90, y: 70, height: 24 }),
+            annotationId: existing.id,
+        };
+        act(() => harness.latest.handleHighlightActivated(activation));
+        expect(harness.latest.showColorPicker).toBe(true);
+        expect(harness.latest.editingHighlightId).toBe(existing.id);
+        harness.readerHandle.clearSelection.mockClear();
+
+        act(() => harness.latest.closeHighlightPopover());
+        expect(harness.latest.showColorPicker).toBe(false);
+        expect(harness.latest.colorPickerMode).toBe("actions");
+        expect(harness.latest.editingHighlightId).toBeNull();
+        expect(harness.latest.activeAnnotation).toBeNull();
+        expect(harness.latest.selectedCfi).toBe("");
+        expect(harness.latest.selectedText).toBe("");
+        expect(harness.readerHandle.clearSelection).toHaveBeenCalledTimes(1);
+    });
+
+    it("closes the highlight popover without clearing the engine selection when asked", () => {
+        const existing = makeAnnotation({
+            location: "epubcfi(/6/2!/4/2,/1:0,/1:20)",
+            selectedText: "hello world",
+        });
+        const harness = mountHook({ activeTool: "none", initialAnnotations: [existing] });
+        cleanup = harness.unmount;
+        const activation = {
+            ...selection(existing.location, existing.selectedText ?? "", { x: 90, y: 70, height: 24 }),
+            annotationId: existing.id,
+        };
+        act(() => harness.latest.handleHighlightActivated(activation));
+        expect(harness.latest.showColorPicker).toBe(true);
+        expect(harness.latest.editingHighlightId).toBe(existing.id);
+        expect(harness.latest.activeAnnotation?.id).toBe(existing.id);
+        harness.readerHandle.clearSelection.mockClear();
+
+        act(() => harness.latest.closeHighlightPopover({ clearSelection: false }));
+        expect(harness.latest.showColorPicker).toBe(false);
+        expect(harness.latest.colorPickerMode).toBe("actions");
+        expect(harness.latest.editingHighlightId).toBeNull();
+        expect(harness.latest.activeAnnotation).toBeNull();
+        expect(harness.latest.selectedCfi).toBe("");
+        expect(harness.latest.selectedText).toBe("");
+        expect(harness.readerHandle.clearSelection).not.toHaveBeenCalled();
+    });
+
     it("opens ordinary-selection Define in the dictionary and dismisses from Back or close", async () => {
         const harness = mountHook({ activeTool: "none" });
         cleanup = harness.unmount;

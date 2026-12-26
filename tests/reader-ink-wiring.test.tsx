@@ -301,6 +301,8 @@ describe("ReaderViewport ink engine wiring", () => {
         hookMocks.useDocumentReader.mockImplementation(() => hookResult);
         const onAdd = vi.fn();
         const onRemove = vi.fn();
+        const onHighlightRemove = vi.fn();
+        const nextOnHighlightRemove = vi.fn();
         const onShortcut = vi.fn((_action: "undo" | "redo") => true);
         const onEscape = vi.fn(() => true);
         const settings = useSettingsStore.getState().settings.readerSettings;
@@ -325,7 +327,7 @@ describe("ReaderViewport ink engine wiring", () => {
             });
         };
 
-        render({});
+        render({ onHighlightRemove });
         const hookOptions = hookMocks.useDocumentReader.mock.calls.at(-1)?.[0] as {
             onInkShortcut?: (action: "undo" | "redo") => boolean;
             onInkEscape?: () => boolean;
@@ -342,11 +344,23 @@ describe("ReaderViewport ink engine wiring", () => {
         const firstOptions = engine.setInkDrawing.mock.calls.at(-1)?.[0] as {
             onAdd: (annotation: Annotation) => void;
             onRemove: (annotation: Annotation) => void;
+            onHighlightRemove: (removed: Annotation[]) => void;
         };
         firstOptions.onAdd(annotation);
         firstOptions.onRemove(annotation);
+        firstOptions.onHighlightRemove([annotation]);
         expect(onAdd).toHaveBeenCalledWith(annotation);
         expect(onRemove).toHaveBeenCalledWith(annotation);
+        expect(onHighlightRemove).toHaveBeenCalledWith([annotation]);
+
+        // A new callback prop updates the latest ref without re-running the
+        // ink configuration effect or re-registering the engine callback.
+        const inkDrawingCallsBeforePropChange = engine.setInkDrawing.mock.calls.length;
+        render({ onHighlightRemove: nextOnHighlightRemove });
+        expect(engine.setInkDrawing).toHaveBeenCalledTimes(inkDrawingCallsBeforePropChange);
+        firstOptions.onHighlightRemove([annotation]);
+        expect(nextOnHighlightRemove).toHaveBeenCalledWith([annotation]);
+        expect(onHighlightRemove).toHaveBeenCalledTimes(1);
 
         render({ inkTool: "eraser", inkColor: "blue", inkWidth: 1, activeDocId: "book-1" });
         expect(engine.setInkDrawing).toHaveBeenLastCalledWith(expect.objectContaining({

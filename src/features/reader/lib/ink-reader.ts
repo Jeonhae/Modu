@@ -1,4 +1,4 @@
-import { isInkAnnotation, isSupportedInkPayload } from "../../../core/lib/ink-annotation";
+import { isInkAnnotation, isSupportedInkPayload, isTextAnnotation } from "../../../core/lib/ink-annotation";
 import { getInkLocationTarget } from "../../../core/lib/ink-navigation";
 import type { Annotation } from "../../../core/types";
 import type { InkHistoryOperation } from "../hooks/useReaderAnnotationController";
@@ -74,6 +74,87 @@ export function applyReaderReflowInkRemove(
 ): void {
     handlers.recordHistory({ kind: "remove", annotation });
     handlers.applyRemove(annotation.id);
+}
+
+export interface ReaderReflowHighlightRemoveHandlers {
+    removeAnnotation: (id: string) => void;
+    removeLocalAnnotation: (id: string) => void;
+    clearLastCreatedHighlight: () => void;
+    closeNoteEditor: () => void;
+    closeHighlightPopover: (options: { clearSelection?: boolean }) => void;
+}
+
+export interface ApplyReaderReflowHighlightRemoveInput {
+    removed: readonly Annotation[];
+    snapshot: readonly Annotation[];
+    editingHighlightId: string | null;
+    activeAnnotationId: string | null;
+    lastCreatedHighlightId: string | null;
+    handlers: ReaderReflowHighlightRemoveHandlers;
+}
+
+/**
+ * Reader-level cleanup for a reflow Eraser highlight-removal batch. Sweeps
+ * every present text record from one store snapshot at the removed ids and
+ * exact locations, skips store-absent/non-text ids, and closes only matching
+ * highlight UI without clearing the current engine selection. Text cleanup
+ * never records ink history or calls engine/search/bookmark helpers.
+ */
+export function applyReaderReflowHighlightRemove({
+    removed,
+    snapshot,
+    editingHighlightId,
+    activeAnnotationId,
+    lastCreatedHighlightId,
+    handlers,
+}: ApplyReaderReflowHighlightRemoveInput): void {
+    if (removed.length === 0) return;
+
+    const candidateIds = new Set<string>();
+    const removedLocations = new Set<string>();
+    for (const annotation of removed) {
+        candidateIds.add(annotation.id);
+        if (typeof annotation.location === "string") {
+            removedLocations.add(annotation.location);
+        }
+    }
+
+    const snapshotById = new Map<string, Annotation>();
+    for (const annotation of snapshot) {
+        snapshotById.set(annotation.id, annotation);
+    }
+    for (const annotation of snapshot) {
+        if (isTextAnnotation(annotation) && removedLocations.has(annotation.location)) {
+            candidateIds.add(annotation.id);
+        }
+    }
+
+    const presentTextIds: string[] = [];
+    for (const id of candidateIds) {
+        const record = snapshotById.get(id);
+        if (!record || !isTextAnnotation(record)) continue;
+        presentTextIds.push(id);
+    }
+    if (presentTextIds.length === 0) return;
+
+    let closeNoteEditorNeeded = false;
+    let closePopoverNeeded = false;
+    for (const id of presentTextIds) {
+        handlers.removeAnnotation(id);
+        handlers.removeLocalAnnotation(id);
+        if (lastCreatedHighlightId === id) {
+            handlers.clearLastCreatedHighlight();
+        }
+        if (editingHighlightId === id) {
+            closeNoteEditorNeeded = true;
+            closePopoverNeeded = true;
+        } else if (activeAnnotationId === id) {
+            closePopoverNeeded = true;
+        }
+    }
+
+    if (closeNoteEditorNeeded) handlers.closeNoteEditor();
+    if (closePopoverNeeded) handlers.closeHighlightPopover({ clearSelection: false });
 }
 
 export interface ReaderInkShortcutHandlers {

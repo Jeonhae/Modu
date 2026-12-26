@@ -8,6 +8,7 @@ import {
   useInkEngineSync,
 } from "../src/features/reader/hooks/useReactiveDocumentAnnotations";
 import {
+  applyReaderReflowHighlightRemove,
   navigateToInkAnnotation,
   removeAnnotationFromPanel,
   resolveInkReaderNavigation,
@@ -57,6 +58,18 @@ function makeReflowInk(overrides: Partial<Annotation> & { id: string; bookId: st
     ink,
     ...overrides,
   });
+}
+
+function makeText(overrides: Partial<Annotation> & { id: string; bookId: string }): Annotation {
+  return {
+    referenceId: overrides.bookId,
+    type: "highlight",
+    location: "epubcfi(/6/2!/4/2,/1:0,/1:5)",
+    selectedText: "highlighted text",
+    color: "yellow",
+    createdAt: created,
+    ...overrides,
+  } as Annotation;
 }
 
 function makeEngineSpies() {
@@ -425,6 +438,310 @@ describe("panel ink deletion and session history", () => {
     act(() => document.querySelector<HTMLButtonElement>("[data-undo]")?.click());
     expect(useLibraryStore.getState().annotations.some((annotation) => annotation.id === "pdf-stroke-1")).toBe(true);
     expect(document.querySelector("[data-undo-depth]")?.textContent).toBe("0");
+  });
+});
+
+interface ReflowHighlightCleanupInput {
+  removed: Annotation[];
+  activeDocId?: string;
+  snapshot?: Annotation[];
+  localAnnotations?: Annotation[];
+  editingHighlightId?: string | null;
+  activeAnnotationId?: string | null;
+  lastCreatedHighlight?: {
+    annotationId: string;
+    text: string;
+    cfi: string;
+    sectionIndex: number;
+    timestamp: number;
+  } | null;
+  extraHandlers?: Record<string, ReturnType<typeof vi.fn>>;
+}
+
+function runReaderReflowHighlightCleanup(input: ReflowHighlightCleanupInput) {
+  const docId = input.activeDocId ?? "book-1";
+  const snapshot = input.snapshot ?? useLibraryStore.getState().getBookAnnotations(docId);
+  let localAnnotations = [...(input.localAnnotations ?? snapshot)];
+  const lastCreatedHighlightRef: {
+    current: ReflowHighlightCleanupInput["lastCreatedHighlight"];
+  } = { current: input.lastCreatedHighlight ?? null };
+  const callOrder: string[] = [];
+  const removeAnnotation = vi.fn((id: string) => {
+    callOrder.push(`remove:${id}`);
+    useLibraryStore.getState().removeAnnotation(id);
+  });
+  const removeLocalAnnotation = vi.fn((id: string) => {
+    callOrder.push(`local:${id}`);
+    localAnnotations = localAnnotations.filter((annotation) => annotation.id !== id);
+  });
+  const clearLastCreatedHighlight = vi.fn(() => {
+    callOrder.push("clear-last-created");
+    lastCreatedHighlightRef.current = null;
+  });
+  const closeNoteEditor = vi.fn(() => {
+    callOrder.push("close-note-editor");
+  });
+  const closeHighlightPopover = vi.fn((_options: { clearSelection?: boolean }) => {
+    callOrder.push("close-popover");
+  });
+  const handlers = {
+    removeAnnotation,
+    removeLocalAnnotation,
+    clearLastCreatedHighlight,
+    closeNoteEditor,
+    closeHighlightPopover,
+    ...(input.extraHandlers ?? {}),
+  };
+  applyReaderReflowHighlightRemove({
+    removed: input.removed,
+    snapshot,
+    editingHighlightId: input.editingHighlightId ?? null,
+    activeAnnotationId: input.activeAnnotationId ?? null,
+    lastCreatedHighlightId: lastCreatedHighlightRef.current?.annotationId ?? null,
+    handlers: handlers as Parameters<typeof applyReaderReflowHighlightRemove>[0]["handlers"],
+  });
+  return {
+    snapshot,
+    localAnnotations: () => localAnnotations,
+    lastCreatedHighlightRef,
+    removeAnnotation,
+    removeLocalAnnotation,
+    clearLastCreatedHighlight,
+    closeNoteEditor,
+    closeHighlightPopover,
+    callOrder,
+  };
+}
+
+describe("Reader reflow highlight eraser cleanup", () => {
+  const baseLocation = "epubcfi(/6/2!/4/2,/1:0,/1:5)";
+
+  it("sweeps one snapshot for present text records, exact-location duplicates, dedupe, and skips absent or non-text ids", () => {
+    const removedA = makeText({ id: "hl-a", bookId: "book-1", location: baseLocation });
+    const unloadedDuplicate = makeText({
+      id: "hl-dup",
+      bookId: "book-1",
+      location: baseLocation,
+      type: "note",
+      noteContent: "duplicate note",
+    });
+    const secondDuplicate = makeText({
+      id: "hl-dup-2",
+      bookId: "book-1",
+      location: baseLocation,
+      color: "green",
+    });
+    const prefixRelative = makeText({
+      id: "hl-prefix",
+      bookId: "book-1",
+      location: `${baseLocation}!prefix`,
+    });
+    const bookmark = makeText({ id: "bm-1", bookId: "book-1", location: baseLocation, type: "bookmark" });
+    const inkAtLocation = makeReflowInk({ id: "ink-1", bookId: "book-1", location: baseLocation });
+    const otherText = makeText({
+      id: "hl-other",
+      bookId: "book-1",
+      location: "epubcfi(/6/2!/4/2,/1:10,/1:20)",
+    });
+    const absent = makeText({ id: "hl-absent", bookId: "book-1", location: `${baseLocation}!absent` });
+    useLibraryStore.setState({
+      annotations: [
+        removedA,
+        unloadedDuplicate,
+        secondDuplicate,
+        prefixRelative,
+        bookmark,
+        inkAtLocation,
+        otherText,
+      ],
+      deletionTombstones: [],
+    });
+
+    const harness = runReaderReflowHighlightCleanup({
+      removed: [removedA, removedA, secondDuplicate, absent, bookmark, inkAtLocation],
+    });
+
+    const removedIds = harness.removeAnnotation.mock.calls.map((call) => call[0] as string);
+    expect(removedIds).toHaveLength(3);
+    expect(removedIds.slice().sort()).toEqual(["hl-a", "hl-dup", "hl-dup-2"]);
+    const localRemovedIds = harness.removeLocalAnnotation.mock.calls.map((call) => call[0] as string);
+    expect(localRemovedIds).toHaveLength(3);
+    expect(localRemovedIds.slice().sort()).toEqual(["hl-a", "hl-dup", "hl-dup-2"]);
+
+    const tombstones = useLibraryStore.getState().deletionTombstones
+      .filter((tombstone) => tombstone.entityType === "annotation")
+      .map((tombstone) => tombstone.entityId);
+    expect(tombstones.slice().sort()).toEqual(["hl-a", "hl-dup", "hl-dup-2"]);
+
+    const survivors = ["bm-1", "hl-other", "hl-prefix", "ink-1"].sort();
+    expect(useLibraryStore.getState().annotations
+      .map((annotation) => annotation.id)
+      .sort()).toEqual(survivors);
+    expect(harness.localAnnotations()
+      .map((annotation) => annotation.id)
+      .sort()).toEqual(survivors);
+    expect(harness.localAnnotations().some((annotation) =>
+      ["hl-a", "hl-dup", "hl-dup-2"].includes(annotation.id))).toBe(false);
+
+    expect(harness.closeNoteEditor).not.toHaveBeenCalled();
+    expect(harness.closeHighlightPopover).not.toHaveBeenCalled();
+    expect(harness.clearLastCreatedHighlight).not.toHaveBeenCalled();
+  });
+
+  it("does nothing for an empty removed batch", () => {
+    const existing = makeText({ id: "hl-a", bookId: "book-1", location: baseLocation });
+    useLibraryStore.setState({ annotations: [existing], deletionTombstones: [] });
+    const harness = runReaderReflowHighlightCleanup({
+      removed: [],
+      editingHighlightId: "hl-a",
+      activeAnnotationId: "hl-a",
+    });
+    expect(harness.removeAnnotation).not.toHaveBeenCalled();
+    expect(harness.removeLocalAnnotation).not.toHaveBeenCalled();
+    expect(harness.closeNoteEditor).not.toHaveBeenCalled();
+    expect(harness.closeHighlightPopover).not.toHaveBeenCalled();
+    expect(useLibraryStore.getState().annotations.map((annotation) => annotation.id)).toEqual(["hl-a"]);
+    expect(useLibraryStore.getState().deletionTombstones).toEqual([]);
+  });
+
+  it.each([
+    { label: "matching present text id", annotationId: "hl-a", shouldClear: true },
+    { label: "surviving text id", annotationId: "hl-other", shouldClear: false },
+    { label: "store-absent id", annotationId: "hl-absent", shouldClear: false },
+    { label: "non-text store id", annotationId: "bm-1", shouldClear: false },
+  ])("clears lastCreatedHighlightRef only for the $label", ({ annotationId, shouldClear }) => {
+    const removedA = makeText({ id: "hl-a", bookId: "book-1", location: baseLocation });
+    const otherText = makeText({ id: "hl-other", bookId: "book-1", location: "other-location" });
+    const bookmark = makeText({ id: "bm-1", bookId: "book-1", location: baseLocation, type: "bookmark" });
+    const absent = makeText({ id: "hl-absent", bookId: "book-1", location: "absent-location" });
+    useLibraryStore.setState({ annotations: [removedA, otherText, bookmark], deletionTombstones: [] });
+    const lastCreated = {
+      annotationId,
+      text: "text",
+      cfi: baseLocation,
+      sectionIndex: 0,
+      timestamp: 1,
+    };
+    const harness = runReaderReflowHighlightCleanup({
+      removed: [removedA, absent, bookmark],
+      lastCreatedHighlight: lastCreated,
+    });
+    if (shouldClear) {
+      expect(harness.clearLastCreatedHighlight).toHaveBeenCalledTimes(1);
+      expect(harness.lastCreatedHighlightRef.current).toBeNull();
+    } else {
+      expect(harness.clearLastCreatedHighlight).not.toHaveBeenCalled();
+      expect(harness.lastCreatedHighlightRef.current).toEqual(lastCreated);
+    }
+  });
+
+  it.each([
+    {
+      label: "matching editingHighlightId",
+      editingHighlightId: "hl-a",
+      activeAnnotationId: null,
+      closeNote: true,
+      closePopover: true,
+    },
+    {
+      label: "matching editingHighlightId and activeAnnotation id",
+      editingHighlightId: "hl-a",
+      activeAnnotationId: "hl-a",
+      closeNote: true,
+      closePopover: true,
+    },
+    {
+      label: "only matching activeAnnotation id",
+      editingHighlightId: null,
+      activeAnnotationId: "hl-a",
+      closeNote: false,
+      closePopover: true,
+    },
+    {
+      label: "matching activeAnnotation id while editing a different highlight",
+      editingHighlightId: "hl-other",
+      activeAnnotationId: "hl-a",
+      closeNote: false,
+      closePopover: true,
+    },
+    {
+      label: "unrelated open highlight UI",
+      editingHighlightId: "hl-other",
+      activeAnnotationId: "hl-other",
+      closeNote: false,
+      closePopover: false,
+    },
+    {
+      label: "non-bound new-highlight editor",
+      editingHighlightId: null,
+      activeAnnotationId: null,
+      closeNote: false,
+      closePopover: false,
+    },
+  ])("closes matching UI for $label while preserving selection", ({
+    editingHighlightId,
+    activeAnnotationId,
+    closeNote,
+    closePopover,
+  }) => {
+    const removedA = makeText({ id: "hl-a", bookId: "book-1", location: baseLocation });
+    const otherText = makeText({ id: "hl-other", bookId: "book-1", location: "other-location" });
+    useLibraryStore.setState({ annotations: [removedA, otherText], deletionTombstones: [] });
+    const harness = runReaderReflowHighlightCleanup({
+      removed: [removedA],
+      editingHighlightId,
+      activeAnnotationId,
+    });
+    expect(harness.closeNoteEditor).toHaveBeenCalledTimes(closeNote ? 1 : 0);
+    expect(harness.closeHighlightPopover).toHaveBeenCalledTimes(closePopover ? 1 : 0);
+    if (closePopover) {
+      expect(harness.closeHighlightPopover).toHaveBeenCalledWith({ clearSelection: false });
+    }
+    if (closeNote && closePopover) {
+      expect(harness.callOrder.filter((entry) =>
+        entry === "close-note-editor" || entry === "close-popover"))
+        .toEqual(["close-note-editor", "close-popover"]);
+    }
+  });
+
+  it("does not record ink history, call engine highlight removal, search, or bookmark logic", () => {
+    const removedA = makeText({ id: "hl-a", bookId: "book-1", location: baseLocation });
+    useLibraryStore.setState({ annotations: [removedA], deletionTombstones: [] });
+    const recordHistory = vi.fn();
+    const removeHighlight = vi.fn();
+    const removeInkAnnotation = vi.fn();
+    const search = vi.fn();
+    const toggleBookmark = vi.fn();
+    const engine = {
+      addInkAnnotation: vi.fn(async () => undefined),
+      updateInkAnnotation: vi.fn(async () => undefined),
+      removeInkAnnotation,
+    };
+    act(() => {
+      root?.render(<LiveSyncHarness activeDocId="book-1" engine={engine} />);
+    });
+    engine.addInkAnnotation.mockClear();
+
+    act(() => {
+      runReaderReflowHighlightCleanup({
+        removed: [removedA],
+        extraHandlers: {
+          recordHistory,
+          removeHighlight,
+          removeInkAnnotation,
+          search,
+          toggleBookmark,
+        },
+      });
+    });
+
+    expect(useLibraryStore.getState().annotations.some((annotation) => annotation.id === "hl-a")).toBe(false);
+    expect(recordHistory).not.toHaveBeenCalled();
+    expect(removeHighlight).not.toHaveBeenCalled();
+    expect(removeInkAnnotation).not.toHaveBeenCalled();
+    expect(search).not.toHaveBeenCalled();
+    expect(toggleBookmark).not.toHaveBeenCalled();
+    expect(document.querySelector("[data-reader-props]")?.textContent).toBe("");
   });
 });
 

@@ -97,6 +97,7 @@ interface ReaderViewportProps {
     activeDocId?: string | null;
     onInkAnnotationAdd?: (annotation: Annotation) => void;
     onInkAnnotationRemove?: (annotation: Annotation) => void;
+    onHighlightRemove?: (removed: Annotation[]) => void;
     onInkShortcut?: (action: InkShortcutAction) => boolean;
     onInkEscape?: () => boolean;
 }
@@ -129,6 +130,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
     activeDocId = null,
     onInkAnnotationAdd,
     onInkAnnotationRemove,
+    onHighlightRemove,
     onInkShortcut,
     onInkEscape,
 }, ref) => {
@@ -256,6 +258,8 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
     onInkAnnotationAddRef.current = onInkAnnotationAdd;
     const onInkAnnotationRemoveRef = useRef(onInkAnnotationRemove);
     onInkAnnotationRemoveRef.current = onInkAnnotationRemove;
+    const onHighlightRemoveRef = useRef(onHighlightRemove);
+    onHighlightRemoveRef.current = onHighlightRemove;
     const onZoomGestureChangeRef = useRef(onZoomGestureChange);
     onZoomGestureChangeRef.current = onZoomGestureChange;
 
@@ -313,6 +317,7 @@ export const ReaderViewport = memo(forwardRef<ReaderViewportHandle, ReaderViewpo
             bookId: activeDocId ?? "",
             onAdd: (annotation) => onInkAnnotationAddRef.current?.(annotation),
             onRemove: (annotation) => onInkAnnotationRemoveRef.current?.(annotation),
+            onHighlightRemove: (removed) => onHighlightRemoveRef.current?.(removed),
         });
         const reflowTool = inkTool === "pen" || inkTool === "eraser"
             ? inkTool

@@ -79,6 +79,7 @@ import { immersionSource, immersionUsesTts } from "./lib/immersion-source";
 import { buildAnnotationsByLocation, resolveTextAnnotationAtLocation } from "./lib/annotation-index";
 import { INK_WIDTH_VALUES, isInkAnnotation } from "../../core/lib/ink-annotation";
 import {
+    applyReaderReflowHighlightRemove,
     applyReaderReflowInkAdd,
     applyReaderReflowInkRemove,
     dispatchReaderInkShortcut,
@@ -1591,6 +1592,37 @@ const BookReaderPage = memo(function BookReaderPage() {
         }
     }, [editingHighlightId, readerRef, setEditingNote, setShowNoteEditor]);
 
+    const handleReflowHighlightRemove = useCallback((removed: Annotation[]) => {
+        if (!activeDocId || removed.length === 0) return;
+        const snapshot = getBookAnnotations(activeDocId);
+        applyReaderReflowHighlightRemove({
+            removed,
+            snapshot,
+            editingHighlightId,
+            activeAnnotationId: activeAnnotation?.id ?? null,
+            lastCreatedHighlightId: lastCreatedHighlightRef.current?.annotationId ?? null,
+            handlers: {
+                removeAnnotation,
+                removeLocalAnnotation: (id) => {
+                    setAnnotations((previous) => previous.filter((annotation) => annotation.id !== id));
+                },
+                clearLastCreatedHighlight: () => {
+                    lastCreatedHighlightRef.current = null;
+                },
+                closeNoteEditor,
+                closeHighlightPopover,
+            },
+        });
+    }, [
+        activeDocId,
+        activeAnnotation?.id,
+        closeHighlightPopover,
+        closeNoteEditor,
+        editingHighlightId,
+        getBookAnnotations,
+        removeAnnotation,
+    ]);
+
     const dismissAnnotationLayer = useCallback((): boolean => {
         return dismissAnnotationLayers({
             annotationPanelOpen: annotationController.panelOpen,
@@ -2429,6 +2461,7 @@ const BookReaderPage = memo(function BookReaderPage() {
                         activeDocId={activeDocId}
                         onInkAnnotationAdd={handleReflowInkAdd}
                         onInkAnnotationRemove={handleReflowInkRemove}
+                        onHighlightRemove={handleReflowHighlightRemove}
                         onInkShortcut={handleReaderInkShortcut}
                         onInkEscape={handleReaderInkEscape}
                         className="w-full h-full"

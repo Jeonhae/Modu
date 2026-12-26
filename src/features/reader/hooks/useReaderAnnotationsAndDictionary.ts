@@ -150,10 +150,12 @@ export function useReaderAnnotationsAndDictionary({
         resetTransientSelectionUi();
     }, [resetTransientSelectionUi]);
 
-    const closeHighlightPopover = useCallback(() => {
+    const closeHighlightPopover = useCallback((options: { clearSelection?: boolean } = {}) => {
         selectionInteractionSeqRef.current += 1;
         resetTransientSelectionUi();
-        readerRef.current?.clearSelection?.();
+        if (options.clearSelection !== false) {
+            readerRef.current?.clearSelection?.();
+        }
     }, [readerRef, resetTransientSelectionUi]);
 
     const clearReflowSelection = useCallback(() => {
